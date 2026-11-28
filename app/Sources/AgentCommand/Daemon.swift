@@ -176,6 +176,14 @@ nonisolated struct SessionGroup: Decodable, Identifiable, Equatable {
     /// It's a folder: a group with a path.
     var isFolder: Bool { !path.isEmpty }
 
+    /// A folder's path as the sidebar shows it: this Mac's home as ~, a host's
+    /// as the host gave it, since this Mac's home means nothing there. nil for
+    /// a group.
+    var shownPath: String? {
+        guard isFolder else { return nil }
+        return host.isEmpty ? (path as NSString).abbreviatingWithTildeInPath : path
+    }
+
     /// The SF Symbol for its kind: a folder, or a dot for a group.
     var symbol: String { isFolder ? "folder" : "circle.fill" }
 
