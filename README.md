@@ -1,34 +1,74 @@
 # Agent Command
 
-A native macOS app for running Claude Code sessions and terminals side by side, built on [libghostty](https://github.com/ghostty-org/ghostty). Sessions keep running when you close a pane or quit the app, and show live status: busy, waiting on you, done, paused or error.
+Run Claude Code and Antigravity sessions, and terminals, side by side, in a native macOS app built on [libghostty](https://github.com/ghostty-org/ghostty). Sessions run in a daemon, so they keep running when you close a pane or quit the app. Each one shows its live status: busy, waiting on you, done, paused or error.
+
+![Agent Command: groups and folders in the sidebar, a Claude session and a terminal split side by side](docs/images/demo.png)
+
+> **Status:** beta.
 
 ## Features
 
-- **Panes:** split sessions horizontally and vertically to any depth. Sessions created with splits stay together as a set.
-- **Keyboard:** click a session or press ⇧⌘B to move the keyboard to the sidebar. The sidebar, the Inbox, the popup and Scheduled share their list keys: the arrow keys, ⌃J and ⌃K, or j and k move, X marks, Return opens, Tab goes to the next that needs you (a session in the sidebar, an unread message in the Inbox), ⌫ dismisses or deletes and Esc goes back. In the sidebar, 1 to 9 open that session. ⌘R renames and ⇧⌘⌫ archives (for a session added from a Remote host, ⌥⌘⌫ removes it from this Mac and leaves it running there), acting on what's marked, the row in the sidebar, or the session you're in; in Scheduled, the same keys edit and delete the job, and ⌘W closes the Inbox or Scheduled. Renaming several numbers them: `name - 1`, `name - 2`.
-- **Keyboard shortcuts** (⌘/, or **Keyboard Shortcuts** in the Help menu): every shortcut in one list, grouped by where it works. `acmd keys` prints the same list in a terminal (`--markdown` or `--json` too). Click **+** beside one and press a key to add or change it, **×** on a key to remove it, or the arrow to put back the default. It says when two actions share a key, and won't take a key that would stop a terminal or a text field getting it.
-- **Settings** (⌘,): every setting in one window. **General:** open at login, the menu bar icon, Agent Remote Control for new sessions, and warnings you dismissed. **Harnesses:** what sessions and jobs run in: add, rename and remove them. Each is Claude or Antigravity with its own name, program and extra arguments; each Claude harness has its own folder (`CLAUDE_CONFIG_DIR`, with a folder picker and New Folder), so two can be signed in to different accounts. `acmd harness` does the same from a terminal. **Notifications:** what to be told about, how long a turn must take, how often per session, and the sound. **Reply Popup:** on or off, what opens it, its style, and reading aloud. **Read Aloud:** speech on or off, the voice, the speed and a sample. **Scheduled Jobs:** waking the Mac. **Appearance:** the theme, and the terminal's font and size. **Keyboard:** the shortcuts list. **Editor:** where `acmd` opens folders. **Remote:** Hosting, this Mac's identity, clients and known hosts for Remote sessions. **Advanced:** checking and repairing the setup, and the settings files. acmd's settings live in `~/.config/agent-command/config.toml`, which `acmd config show` lists and `acmd config set` changes (`acmd config set notify.cooldown 1m`). The daemon is the file's only writer and keeps its comments; a change, in the app, with `acmd` or by hand, applies straight away.
-- **Menu bar icon:** opens the app, the Inbox (with how many messages are waiting), Scheduled Jobs, a new Claude session, Settings and the keyboard shortcuts, and turns the reply popup on or off, from any app, even with the window closed. Turn it off in Settings → General.
-- **Going to a session:** ⌘1 to ⌘9 show a session, counting down the sidebar, from anywhere in the app. ⇧⌘A goes to the next one that needs you: waiting, then errors, then finished turns you haven't seen. ⌃⌘A brings the app forward from any app, and hides it again when you're in it.
-- **Your editor:** ⇧⌘E (or **Open in Editor** in a session's menu, the File menu or the command popup) opens the session's folder in the editor chosen in Settings → Editor: VS Code, Cursor, Zed, IntelliJ IDEA or your own command. ⌘-click a file path in a terminal, such as `src/app/main.swift:42` in Claude's output, and it opens at that line, in the session's folder's window. A path is only ever opened in your editor, never run. From a terminal: `acmd open <session>` and `acmd edit <file[:line[:col]]>`.
-- **Live status** in the sidebar, including an agent you start by typing `claude` in a terminal.
-- **Sessions that last:** closing a pane only detaches. Only archiving ends a session, and agents can be unarchived and resumed.
-- **Runs in the background:** closing the main window keeps the app running, so the popup and Dock badge still work. Click the Dock icon to bring the window back, and press ⌘Q to quit.
-- **Inbox** (⇧⌘I) with what your agents have sent you: finished turns, questions, permissions and errors. Read, reply, answer or go to the session, by session, by set or as one queue.
-- **Scheduled jobs** (⇧⌘J, or **Scheduled** in the status bar): run a prompt on a schedule. Choose how often (every few minutes or hours, every day, weekdays, days of the week or of the month, or once) and when, and the form writes the cron; or type cron, and the choices follow it. Either way it shows the schedule in plain English and its next runs. A job runs in a folder, in a new git worktree of a repo so it can't touch your own work, or in an existing session, continuing its conversation. Write the prompt in a Markdown editor with a toolbar, shortcuts and a preview, or point it at a Markdown file that's read at each run. Set Claude Code's model, effort, permission mode, tools, extra folders, system prompt, MCP config and settings file per job. Each run is a session like any other, with a clock beside its name in the sidebar and the Inbox (so is a session a job continues); its tooltip names the job. Runs the Mac sleeps through show as missed, or run when it wakes if the job says so. Or have acmd wake the Mac two minutes before a run, for every job or the jobs you choose: turning it on (when the app is first set up, from the warning it shows while jobs can't wake the Mac, from **Wake the Mac** below the job list, at the end of `acmd init` in a terminal, or with `acmd schedule wake on`) asks for your password once, to add a sudoers rule (`/etc/sudoers.d/agent-command`) that lets you set and cancel acmd's own wakes, and nothing else, without one. The Mac stays awake while a woken run works. A MacBook with its lid closed on battery may not wake. `acmd schedule wake off` clears acmd's wakes and removes the rule, as does `acmd uninstall`. acmd's daemon runs them, so they run with the window closed, and its service starts it at login, so they run after a restart too. From the terminal, `acmd schedule` lists, adds, edits, pauses, resumes, runs and deletes jobs (`acmd schedule add "Morning triage" --cron "0 9 * * 1-5" --prompt "Triage new issues"`), and `acmd schedule explain "<cron>"` says a schedule in English.
-- **Reply popup:** when you're in another app, what your agents send opens in a window over everything, without taking your typing. Click another app and it drops behind so you can carry on; a new message brings it back. Click it or press ⌃⌘O to use it, and ⌃⌘O opens it from any app. The bell can keep it always on top over a dimmed screen instead. Move through the queue, then answer, reply or go to the session. Turn it off with ⌥⌘I or the bell in the status bar, which also chooses what opens it. While it's off, or for what it doesn't open, you get notifications instead.
-- **Read aloud:** a local voice ([Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) on MLX) reads messages in the popup, the Inbox and the agent view, with the speaker button or ⇧⌘S. Turn it on from the bell, which downloads the model (about 360 MB). The popup can read each message as it's shown. American English voices only for now.
-- **Dock icon:** shows how many messages are unread, and its right-click menu opens the Inbox. Clicking it brings up the popup if that's open, otherwise the main window.
-- **Notifications** when a session needs you, fails or finishes a long turn. Work Claude runs in the background counts too: when a 10-minute build it started in the background finishes, you hear about it, and until then its row says `done · background work`. Clicking one opens that session. After quitting with ⌘Q, they still appear, but a click can't open the session.
-- **Resume** a session from the palette's Resume session: the stopped and archived sessions here and on your Remote hosts, and Claude and Antigravity sessions acmd never ran (one from a plain terminal, or a purged one). **Where** at the top (All, Local, Remote or a host, as the sidebar has it; Tab moves through it) picks which machines to list. A search matches the name first, then the id, then the folder. A session resumes on the machine it's on. Paste an agent's session id to look it up.
-- **Harness names:** each session's harness ("Claude", "Work", "Terminal") shows under its status in the sidebar, and after its status over its pane. A host's session shows the host's name for its harness.
-- **Command popup** and a live **theme picker**, using Ghostty's themes.
-- **Agent Remote Control:** when it's on, every Claude and Antigravity session starts with `--remote-control`, so you can use it from claude.ai, the Claude app or Antigravity. Turn it on in Settings or with `acmd agent-remote-control on` (it was `acmd remote-control`, and the `remote_control` setting is now `agent_remote_control`).
-- **Remote sessions:** use the sessions that run on another Mac's Agent Command, or let another Mac use yours. See [Remote sessions](#remote-sessions) below.
-- **Report a bug or request a feature** from the Help menu or the command popup. It opens a filled-in GitHub issue in your browser for you to submit. A bug report can include the last 200 lines of the daemon log, with secrets, your account name and your home folder taken out, and you see what will be included first.
-- `acmd` brings up the app, or its window if it's already running. `acmd --new-instance` starts another copy, and its subcommands list and manage sessions.
+[docs/features.md](docs/features.md) has the detail: every key, setting and option.
 
-> **Status:** early development.
+**Sessions**
+
+- **Sessions that last:** closing a pane or quitting the app only detaches. Archiving ends a session, and agents can be unarchived and resumed.
+- **Live status** for every session, even an agent you start by typing `claude` in a terminal.
+- **Panes and sets:** split sessions to any depth. Sessions made from splits stay together as a set.
+- **Terminals** sit beside agent sessions, and last the same way.
+- **Harnesses:** run agents in Claude or Antigravity. Each harness has its own program, arguments and, for Claude, its own config folder, so two can use different accounts.
+- **Resume** a stopped or archived session, here or on a Remote host, or a Claude or Antigravity session acmd never ran.
+- **Agent Remote Control:** start sessions with `--remote-control`, to use them from claude.ai, the Claude app or Antigravity.
+
+**Groups and folders**
+
+- **Groups:** named, coloured groups in the sidebar, which you can collapse, focus, archive and nest two levels deep. A session can also be in no group.
+- **Folders:** a group with a path. New sessions and scheduled jobs in it start there.
+
+**Attention**
+
+- **Inbox** (⇧⌘I): finished turns, questions, permissions and errors from every agent. Read, reply, answer or go to the session.
+- **Reply popup:** messages open over other apps without taking your typing. Answer or reply from there.
+- **Notifications** when a session needs you, fails or finishes a long turn, including background work Claude started.
+- **Read aloud:** a local voice ([Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) on MLX) reads messages.
+- **Dock and menu bar:** the unread count on the Dock icon, and a menu bar icon that opens the Inbox, jobs, a new session or Settings from any app.
+
+**Scheduled jobs** (⇧⌘J)
+
+- Run a prompt on a schedule, chosen in a form or as cron, and shown in plain English with its next runs.
+- A job runs in a folder, a new git worktree, or an existing session, with its own model, effort, permission mode, tools and MCP config.
+- Missed runs are shown, or run on wake. acmd can wake the Mac before a run.
+
+**Navigation and editing**
+
+- **Keyboard first:** the same list keys in the sidebar, Inbox, popup and Scheduled. ⌘1–9, ⇧⌘A for the next session that needs you, and ⌃⌘A to show or hide the app from anywhere.
+- **Shortcuts editor** (⌘/): every shortcut in one list, rebindable, with conflict checks.
+- **Your editor:** open a session's folder in VS Code, Cursor, Zed, IntelliJ IDEA or your own command. ⌘-click a file path in a terminal to open it at that line.
+- **Command popup** and a live **theme picker**, using Ghostty's themes.
+
+**Remote sessions**
+
+- Use another machine's sessions, groups and sets as if they were here: open, type, resume and get notifications. See [Remote sessions](#remote-sessions).
+- Mutual TLS with pinned fingerprints, and the host approves each new client. Hosting is off by default.
+- Disconnect a host without removing it, and connect it again later.
+
+**acmd, the CLI**
+
+- `acmd` opens the right UI: the Mac app or the Linux UI at a desktop, otherwise a terminal UI (over SSH, on Windows, or headless).
+- Attach, answer, schedule, group and more from any terminal. `--host <name>` runs any command on a Remote host.
+- Built for scripts: commands take ids (`acmd find` prints them), `--json` on every command, `acmd events` streams changes, and exit codes are documented. See [Scripting with acmd](#scripting-with-acmd).
+
+**Settings and upkeep**
+
+- **Settings** (⌘,): every setting in one window, backed by `config.toml`. A change applies straight away.
+- **Upgrades:** the app upgrades acmd when it's older, and sessions keep running.
+- **Bug reports:** open a filled-in GitHub issue, with a scrubbed daemon log if you choose.
+
+**Platforms**
+
+- **macOS:** the app and acmd.
+- **Linux and WSL2:** acmd and its terminal UI. A GTK4 Linux UI can be [built from source](#the-linux-ui).
+- **Windows:** acmd as a client only: it connects to hosts, but runs no sessions.
 
 ## Remote sessions
 
