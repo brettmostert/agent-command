@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.101.1](https://github.com/brettmostert/agent-command/compare/v0.101.0...v0.101.1) (2026-11-28)
+
+
+### Bug Fixes
+
+* a folder's header shows its path under its name, like a session ([#229](https://github.com/brettmostert/agent-command/issues/229)) ([df51ad9](https://github.com/brettmostert/agent-command/commit/df51ad9d401a7a7c7d186fd4113631a4785f7eb4))
+
 ## [0.101.0](https://github.com/brettmostert/agent-command/compare/v0.100.0...v0.101.0) (2026-11-28)
 
 
