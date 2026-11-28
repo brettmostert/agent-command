@@ -439,15 +439,49 @@ struct GroupHeaderRow: View {
     static func color(_ name: String, theme: AppTheme) -> Color { GroupColor.color(name, theme: theme) }
 
     var body: some View {
-        HStack(spacing: 6) {
-            if isMarked {
-                Text("x").fontWeight(.bold).foregroundStyle(isSelected ? theme.bg : theme.red)
+        VStack(alignment: .leading, spacing: 1) {
+            titleLine
+            if let path = header.group.shownPath {
+                // Lined up with the name, as a session's folder is: what's
+                // before the name, hidden, holds its place. The end of a long
+                // path matters most.
+                HStack(spacing: 6) {
+                    beforeName.hidden()
+                    Text(path)
+                        .font(AppFont.ui(11))
+                        .foregroundStyle(isSelected ? theme.bg : theme.dim)
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                        .help(header.group.path)
+                    Spacer(minLength: 0)
+                }
             }
-            Text(header.collapsed ? "▸" : "▾").foregroundStyle(isSelected ? theme.bg : theme.dim)
-                .contentShape(Rectangle())
-                .onTapGesture(perform: toggle)
-                .help(header.collapsed ? "Expand" : "Collapse")
-            Self.icon(header.group, color: isSelected ? theme.bg : Self.color(header.group.color, theme: theme))
+        }
+        .padding(.leading, 12 + CGFloat(header.depth) * 16) // a group inside another, a level in
+        .padding(.trailing, 12)
+        .padding(.top, 10)
+        .padding(.bottom, 2)
+        .background(isSelected ? theme.yellow : Color.clear)
+        .overlay {
+            if isCursor { Rectangle().strokeBorder(isSelected ? theme.bg : theme.fg, lineWidth: 1) }
+        }
+    }
+
+    /// What's before its name: the x mark, the arrow and the icon.
+    @ViewBuilder private var beforeName: some View {
+        if isMarked {
+            Text("x").fontWeight(.bold).foregroundStyle(isSelected ? theme.bg : theme.red)
+        }
+        Text(header.collapsed ? "▸" : "▾").foregroundStyle(isSelected ? theme.bg : theme.dim)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: toggle)
+            .help(header.collapsed ? "Expand" : "Collapse")
+        Self.icon(header.group, color: isSelected ? theme.bg : Self.color(header.group.color, theme: theme))
+    }
+
+    private var titleLine: some View {
+        HStack(spacing: 6) {
+            beforeName
             Text(header.group.title).fontWeight(.bold)
                 .foregroundStyle(isSelected ? theme.bg : Self.color(header.group.color, theme: theme)).lineLimit(1)
             if isFocused {
@@ -460,14 +494,6 @@ struct GroupHeaderRow: View {
                     .foregroundStyle(urgent.rank == 1 ? theme.yellow : urgent.rank == 2 ? theme.red : theme.green)
             }
             Text("\(header.count)").foregroundStyle(theme.dim)
-        }
-        .padding(.leading, 12 + CGFloat(header.depth) * 16) // a group inside another, a level in
-        .padding(.trailing, 12)
-        .padding(.top, 10)
-        .padding(.bottom, 2)
-        .background(isSelected ? theme.yellow : Color.clear)
-        .overlay {
-            if isCursor { Rectangle().strokeBorder(isSelected ? theme.bg : theme.fg, lineWidth: 1) }
         }
     }
 }

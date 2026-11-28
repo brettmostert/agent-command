@@ -416,6 +416,16 @@ extension UsesSharedSpeech.GroupCallsTests {
     #expect(!group.isFolder && group.symbol == "circle.fill")
 }
 
+// A folder's header shows its path, as a session's row does (PAN-196).
+@Test func aFolderShowsItsPathAndAGroupShowsNone() {
+    let home = NSHomeDirectory()
+    #expect(SessionGroup(id: "f", name: "api", path: home + "/w/api").shownPath == "~/w/api")
+    #expect(SessionGroup(id: "f", name: "api", path: "/srv/api").shownPath == "/srv/api")
+    // A host's home isn't this Mac's: its path is as the host gave it.
+    #expect(SessionGroup(id: "f", name: "api", host: "box", path: home + "/w/api").shownPath == home + "/w/api")
+    #expect(SessionGroup(id: "g", name: "Backend").shownPath == nil)
+}
+
 // MARK: Nested groups (PAN-189)
 
 private let family = [
