@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.102.0](https://github.com/brettmostert/agent-command/compare/v0.101.1...v0.102.0) (2026-11-29)
+
+
+### Features
+
+* mute a session or group in the macOS app ([#233](https://github.com/brettmostert/agent-command/issues/233)) ([e1ab705](https://github.com/brettmostert/agent-command/commit/e1ab7056819f8b1be5e32aab9be6a51ac86215b0))
+
 ## [0.101.1](https://github.com/brettmostert/agent-command/compare/v0.101.0...v0.101.1) (2026-11-28)
 
 
