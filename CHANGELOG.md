@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.103.3](https://github.com/brettmostert/agent-command/compare/v0.103.2...v0.103.3) (2026-11-29)
+
+
+### Bug Fixes
+
+* upgrading with Homebrew leaves the daemon running, and acmd sets itself up ([#242](https://github.com/brettmostert/agent-command/issues/242)) ([00a8a17](https://github.com/brettmostert/agent-command/commit/00a8a179f2736ae3ac17ecb60b59a743f2c3dc1f))
+
 ## [0.103.2](https://github.com/brettmostert/agent-command/compare/v0.103.1...v0.103.2) (2026-11-29)
 
 
