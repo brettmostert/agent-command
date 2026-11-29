@@ -125,6 +125,7 @@ func TestLosingFocusDoesNotTakeTheSize(t *testing.T) {
 	if err := Send(sock, []byte{0x15}); err != nil {
 		t.Fatal(err)
 	}
+	settle() // each Send is its own connection: let this one land first
 	wantSize(t, sock, a.out, "30x100")
 }
 
