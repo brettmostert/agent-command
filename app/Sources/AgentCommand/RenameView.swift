@@ -68,13 +68,24 @@ struct RenameView: View {
 /// A popup to name a group: a new one, or one being renamed.
 struct GroupNameView: View {
     let title: String
+    /// Whether it offers the Mute notifications checkbox: for a new group or folder.
+    let offersMute: Bool
     let close: () -> Void
-    let done: (String) -> Void
+    let done: (String, Bool) -> Void
 
     @State private var name: String
+    @State private var mute = false
+
+    private var theme: AppTheme { .shared }
 
     init(title: String, name: String = "", close: @escaping () -> Void, done: @escaping (String) -> Void) {
+        self.init(title: title, name: name, offersMute: false, close: close) { name, _ in done(name) }
+    }
+
+    /// done gets the name, and whether to mute it (MuteList), which starts off.
+    init(title: String, name: String = "", offersMute: Bool, close: @escaping () -> Void, done: @escaping (String, Bool) -> Void) {
         self.title = title
+        self.offersMute = offersMute
         self.close = close
         self.done = done
         _name = State(initialValue: name)
@@ -90,10 +101,15 @@ struct GroupNameView: View {
             onMove: { _ in },
             onSubmit: {
                 let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty { done(trimmed) }
+                if !trimmed.isEmpty { done(trimmed, mute) }
             }
         ) {
-            EmptyView()
+            if offersMute {
+                Toggle(MuteList.checkboxTitle, isOn: $mute)
+                    .toggleStyle(.checkbox)
+                    .foregroundStyle(theme.fg)
+                    .padding(.horizontal, 24)
+            }
         }
     }
 }

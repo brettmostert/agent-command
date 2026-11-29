@@ -11,6 +11,8 @@ final class AppNotifier: NSObject, UNUserNotificationCenterDelegate {
     @ObservationIgnored var isLooking: (String) -> Bool = { _ in false }
     /// This app's id with the daemon: it shows the notices for it.
     @ObservationIgnored var clientID = ClientIdentity.id()
+    /// Whether you muted this session here (MuteList): it posts no banner.
+    @ObservationIgnored var isMuted: (String) -> Bool = { _ in false }
     /// Whether the popup shows this kind of notice, so a banner would repeat it.
     @ObservationIgnored var popupShows: (String) -> Bool = { _ in false }
     /// Called with the session of a clicked notification.
@@ -194,9 +196,10 @@ final class AppNotifier: NSObject, UNUserNotificationCenterDelegate {
         return fresh
     }
 
-    /// Whether a notice becomes a banner: not if you're looking, or the popup shows it.
+    /// Whether a notice becomes a banner: not if you're looking, you muted its
+    /// session, or the popup shows it.
     func shouldShow(_ notice: Notice) -> Bool {
-        notice.isFor(clientID) && !isLooking(notice.sessionID) && !popupShows(notice.kind)
+        notice.isFor(clientID) && !isLooking(notice.sessionID) && !isMuted(notice.sessionID) && !popupShows(notice.kind)
     }
 
     /// Shows it even with the app in front: you may be looking at another session.

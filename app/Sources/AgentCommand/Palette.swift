@@ -53,6 +53,10 @@ nonisolated enum PaletteAction: Equatable {
     case remoteSettings
     /// Remote on or off for this Mac's sessions.
     case setRemote([Session], Bool)
+    /// Mutes or unmutes sessions in this app (MuteList).
+    case setMuted([Session], Bool)
+    /// Mutes or unmutes a group in this app, by key.
+    case setGroupMuted(String, Bool)
     /// Removes sessions added from a host that it no longer has.
     /// The Remote Hosts browser.
     case remoteHosts
@@ -95,6 +99,8 @@ struct PaletteState {
     var group: SessionGroup?
     /// The group you focused.
     var focusedGroup: SessionGroup?
+    /// What this app has muted.
+    var muted = MuteList()
     var paneCount = 0
     /// Whether a terminal is showing, for the Screen commands.
     var showsScreen = false
@@ -144,6 +150,17 @@ enum Palette {
         return list
     }
 
+    /// Unmute when every session is muted itself, else Mute. None when their
+    /// groups mute them all: unmuting the group is what helps.
+    static func muteEntries(_ sessions: [Session], section: String, state: PaletteState) -> [PaletteEntry] {
+        let reasons = sessions.map { state.muted.reason(session: $0, groups: state.groups) }
+        if reasons.allSatisfy({ $0 == .group }) { return [] }
+        if reasons.allSatisfy({ $0 != nil }) {
+            return [PaletteEntry(section: section, title: "Unmute", action: .setMuted(sessions, false))]
+        }
+        return [PaletteEntry(section: section, title: "Mute", action: .setMuted(sessions, true))]
+    }
+
     /// What can be done right now: the list depends on what's showing.
     static func entries(_ state: PaletteState) -> [PaletteEntry] {
         let keys = state.keys
@@ -155,6 +172,7 @@ enum Palette {
             list.append(PaletteEntry(section: section, title: "Rename…", shortcut: keys.label(.rename), action: .rename(targets)))
             list.append(PaletteEntry(section: section, title: "Archive…", shortcut: keys.label(.archive), action: .archive(targets)))
             list += remoteEntries(targets, section: section, keys: keys)
+            list += muteEntries(targets, section: section, state: state)
             list += groupEntries(targets, section: section, groups: state.groups)
         }
         if let session = current {
@@ -162,6 +180,7 @@ enum Palette {
             list.append(PaletteEntry(section: section, title: "Rename…", shortcut: keys.label(.rename), action: .rename([session])))
             list.append(PaletteEntry(section: section, title: "Archive…", shortcut: keys.label(.archive), action: .archive([session])))
             list += remoteEntries([session], section: section, keys: keys)
+            list += muteEntries([session], section: section, state: state)
             list += groupEntries([session], section: section, groups: state.groups)
             if state.setMembers.contains(where: { $0.contains(session.id) }) {
                 list.append(PaletteEntry(section: section, title: "Move out of set", action: .moveOut(sessionID: session.id)))
@@ -287,6 +306,14 @@ enum Palette {
         }
         if !group.parent.isEmpty {
             list.append(PaletteEntry(section: "Groups", title: "Move \(group.title) to the top level", key: group.key, action: .nestGroup(group.key, into: nil)))
+        }
+        switch state.muted.reason(group: group, groups: state.groups) {
+        case .itself:
+            list.append(PaletteEntry(section: "Groups", title: "Unmute \(group.title)", key: group.key, action: .setGroupMuted(group.key, false)))
+        case nil:
+            list.append(PaletteEntry(section: "Groups", title: "Mute \(group.title)", key: group.key, action: .setGroupMuted(group.key, true)))
+        case .group:
+            break // its parent mutes it
         }
         list.append(PaletteEntry(section: "Groups", title: "Archive group \(group.title)…", key: group.key, action: .archiveGroup(group.key)))
         return list

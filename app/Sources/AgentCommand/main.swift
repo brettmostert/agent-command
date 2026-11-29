@@ -151,6 +151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         store.onSetsChanged = { [weak pane] sets in pane?.reconcile(sets: sets) }
         store.onLayoutLoaded = { [weak self] json in self?.restorePanes(json) }
         notifier.isLooking = { [weak store] id in store?.isInMainWindow == true && store?.visibleIDs.contains(id) == true }
+        notifier.isMuted = { [weak store] id in store?.isMuted(sessionID: id) == true }
         presence.focus = { [weak store] in store?.selectedID ?? "" }
         presenceTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.presence.update() } // a timer on the main run loop
@@ -537,8 +538,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         showMainWindow()
         let title = sessions.isEmpty ? "New group" : sessions.count == 1 ? "New group for \(sessions[0].displayName)"
             : "New group for \(sessions.count) sessions"
-        showPopup(GroupNameView(title: title, close: { [weak self] in self?.closePopup() }) { [weak self] name in
-            self?.store.createGroup(name, moving: sessions.map(\.id))
+        showPopup(GroupNameView(title: title, offersMute: true, close: { [weak self] in self?.closePopup() }) { [weak self] name, mute in
+            self?.store.createGroup(name, moving: sessions.map(\.id)) { [weak self] group in
+                if mute { self?.store.setGroupMuted(group.key, true) }
+            }
             self?.store.clearMarks()
             self?.closePopup()
         })
@@ -687,9 +690,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             self.closePopup()
             self.showMainWindow()
             let name = (path as NSString).lastPathComponent
-            self.showPopup(GroupNameView(title: "New folder at \(JobTime.tilde(path))", name: name, close: { [weak self] in self?.closePopup() }) {
-                [weak self] name in
-                self?.store.createGroup(name, path: path, moving: sessions.map(\.id), on: host)
+            self.showPopup(GroupNameView(title: "New folder at \(JobTime.tilde(path))", name: name, offersMute: true,
+                                         close: { [weak self] in self?.closePopup() }) {
+                [weak self] name, mute in
+                self?.store.createGroup(name, path: path, moving: sessions.map(\.id), on: host) { [weak self] group in
+                    if mute { self?.store.setGroupMuted(group.key, true) }
+                }
                 self?.store.clearMarks()
                 self?.closePopup()
             })
@@ -743,9 +749,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func chooseRemoteFolder(host: String, harness: Harness, group: NewSessionGroup = .existing(nil)) {
         let chooser = RemoteFolderChooser(host: host, client: store.remoteClient)
         chooser.startPath = startPath(group)
+        chooser.offersMute = true
         chooser.choose = { [weak self, weak chooser] dir in
             self?.withGroup(group, on: host, at: dir) { id in
-                self?.store.newRemoteSession(host: host, dir: dir, harness: harness, group: id, done: { failure in
+                self?.store.newRemoteSession(host: host, dir: dir, harness: harness, group: id, mute: chooser?.mute == true, done: { failure in
                     if let failure, let chooser {
                         chooser.fail(failure)
                     } else {
@@ -781,20 +788,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         panel.directoryURL = startPath(group).map { URL(fileURLWithPath: $0) } ?? lastFolder
         let remoteBox = NSButton(
             checkboxWithTitle: "Remote: other Agent Commands using this Mac's Hosting can see and use it", target: nil, action: nil)
+        // Off to start: you mute a session on purpose.
+        let muteBox = NSButton(checkboxWithTitle: MuteList.checkboxTitle, target: nil, action: nil)
+        var boxes = [muteBox]
         if asksRemote {
             remoteBox.state = RemoteDefaults.newSessionsRemote ? .on : .off
-            remoteBox.sizeToFit()
-            let box = NSView(frame: NSRect(x: 0, y: 0, width: remoteBox.frame.width + 40, height: remoteBox.frame.height + 16))
-            remoteBox.frame.origin = NSPoint(x: 20, y: 8)
-            box.addSubview(remoteBox)
-            panel.accessoryView = box
-            panel.isAccessoryViewDisclosed = true
+            boxes.insert(remoteBox, at: 0)
         }
+        let stack = NSStackView(views: boxes)
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 6
+        stack.edgeInsets = NSEdgeInsets(top: 8, left: 20, bottom: 8, right: 20)
+        stack.frame.size = stack.fittingSize
+        panel.accessoryView = stack
+        panel.isAccessoryViewDisclosed = true
         guard panel.runModal() == .OK, let url = panel.url else { return }
         lastFolder = url
         let remote = asksRemote ? remoteBox.state == .on : nil
+        let mute = muteBox.state == .on
         withGroup(group, on: "", at: url.path) { [weak self] id in
-            self?.store.newSession(harness: harness, in: url.path, remote: remote, group: id)
+            self?.store.newSession(harness: harness, in: url.path, remote: remote, group: id, mute: mute)
         }
     }
 
@@ -1294,7 +1308,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             targets: targets, sessions: store.sessions, needsYou: store.nextAttentionID != nil, setMembers: store.setMembers, groups: store.groups,
             group: store.selectedGroupKey.flatMap(store.group(key:))
                 ?? (targets.count == 1 ? targets[0].groupKey.flatMap(store.group(key:)) : nil),
-            focusedGroup: store.focusedGroup,
+            focusedGroup: store.focusedGroup, muted: store.muted,
             paneCount: pane?.tree.shownLeaves.count ?? 0, showsScreen: pane?.shown != nil,
             speechOn: speech.isEnabled, speaking: speech.isSpeaking, agentRemoteControl: AgentRemoteControlSetting.isOn,
             hostingOn: remote.hostingOn,
@@ -1330,6 +1344,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case .chooseGroupPath(let key): chooseGroupPath(key)
         case .clearGroupPath(let key): store.setGroupPath(key, nil)
         case .nestGroup(let key, let parent): store.nestGroup(key, into: parent)
+        case .setMuted(let sessions, let on):
+            store.setMuted(sessions.map(\.id), on)
+            store.clearMarks()
+        case .setGroupMuted(let key, let on): store.setGroupMuted(key, on)
         case .moveToNoGroup(let sessions):
             store.moveToNoGroup(sessions.map(\.id))
             store.clearMarks()

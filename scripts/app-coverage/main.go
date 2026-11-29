@@ -33,6 +33,7 @@ var minimums = map[string]float64{
 	"Keymap.swift":              95,
 	"Links.swift":               95,
 	"Markdown.swift":            90,
+	"Mute.swift":                95,
 	"MarkdownEditing.swift":     95,
 	"Palette.swift":             95,
 	"PaneSets.swift":            95,

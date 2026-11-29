@@ -281,6 +281,10 @@ nonisolated enum NewSessionGroupRow: Equatable, Identifiable {
     @ObservationIgnored var choose: (String) -> Void = { _ in }
     /// Where it opens: a folder's path. nil opens on the recent folders.
     @ObservationIgnored var startPath: String?
+    /// Whether it offers the Mute notifications checkbox: for a new session.
+    @ObservationIgnored var offersMute = false
+    /// The checkbox: mute the new session here (MuteList). It starts off.
+    var mute = false
 
     init(host: String?, picksFile: Bool = false, fileExts: [String]? = nil, client: RemoteHostsClient = RemoteHostsClient()) {
         self.host = host
