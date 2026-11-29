@@ -1,10 +1,11 @@
 # Agent Command
 
+> [!WARNING]
+> **Very early development: not even beta yet.** Expect rough edges, missing pieces and breaking changes between releases, with no upgrade path kept for old versions. Don't rely on it for anything important yet.
+
 Run Claude Code and Antigravity sessions, and terminals, side by side, in a native macOS app built on [libghostty](https://github.com/ghostty-org/ghostty). Sessions run in a daemon, so they keep running when you close a pane or quit the app. Each one shows its live status: busy, waiting on you, done, paused or error.
 
 ![Agent Command: groups and folders in the sidebar, a Claude session and a terminal split side by side](docs/images/demo.png)
-
-> **Status:** beta.
 
 ## Features
 
