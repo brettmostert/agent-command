@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.103.2](https://github.com/brettmostert/agent-command/compare/v0.103.1...v0.103.2) (2026-11-29)
+
+
+### Bug Fixes
+
+* the pane in use sets a terminal's size, not the last to resize ([#240](https://github.com/brettmostert/agent-command/issues/240)) ([ce9faeb](https://github.com/brettmostert/agent-command/commit/ce9faeb17ff7fd74afd9c4daf3f2b82a39394e13))
+
 ## [0.103.1](https://github.com/brettmostert/agent-command/compare/v0.103.0...v0.103.1) (2026-11-29)
 
 
