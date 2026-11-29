@@ -96,7 +96,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 chooseGroupPath: { [weak self] group in self?.chooseGroupPath(group.key) },
                 clickGroup: { [weak self] group in self?.clickSidebarGroup(group) },
                 archiveGroup: { [weak self] group in self?.archiveGroup(group.key) },
-                deleteGroup: { [weak self] group in self?.deleteGroup(group.key) }
+                deleteGroup: { [weak self] group in self?.deleteGroup(group.key) },
+                purge: { [weak self] session in self?.purge(session) },
+                clearArchive: { [weak self] in self?.clearArchive() }
             ))
         store.onUnarchiveClash = { [weak self] group, sessions, name in self?.askUnarchiveName(group, sessions: sessions, suggested: name) }
         let split = NSSplitViewController()
@@ -486,6 +488,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard let group = store.group(key: key) else { return }
         if confirm(Palette.groupDeletePrompt(group, sessions: store.members(ofGroup: key)), button: "Delete") {
             store.deleteGroup(key)
+        }
+    }
+
+    /// Asks, then deletes an archived session for good.
+    private func purge(_ session: Session) {
+        if confirm(Palette.purgePrompt(session), button: "Delete") { store.purge(session.id) }
+    }
+
+    /// Asks, then deletes this Mac's archived sessions and empty archived groups.
+    private func clearArchive() {
+        let clear = store.clearable
+        guard !clear.sessions.isEmpty || !clear.groups.isEmpty else { return }
+        if confirm(Palette.clearArchivePrompt(sessions: clear.sessions.count, groups: clear.groups.count), button: "Delete") {
+            store.clearArchive()
         }
     }
 

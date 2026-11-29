@@ -1380,7 +1380,7 @@
     },
     {
       "name": "session.purge",
-      "description": "Deletes archived sessions for good, with their conversations.",
+      "description": "Deletes archived sessions for good, and an archived group each leaves empty. The agent's conversation is kept, so the session can still be resumed.",
       "scope": "admin",
       "kind": "destructive",
       "grant": "entities",

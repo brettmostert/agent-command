@@ -346,6 +346,24 @@ enum Palette {
                 "To keep a session, move it out first. " + archive.note)
     }
 
+    /// The question and note of the alert that confirms deleting an archived
+    /// session for good.
+    static func purgePrompt(_ session: Session) -> (title: String, note: String) {
+        let note = session.isTerminal ? "This can't be undone."
+            : "This can't be undone. The agent's conversation is kept, so you can still resume it from Resume session."
+        return ("Delete \(session.displayName) for good?", note)
+    }
+
+    /// The question and note of the alert that confirms Clear Archive.
+    static func clearArchivePrompt(sessions: Int, groups: Int) -> (title: String, note: String) {
+        func count(_ n: Int, _ one: String) -> String { n == 1 ? "1 \(one)" : "\(n) \(one)s" }
+        let what = [sessions > 0 ? count(sessions, "archived session") : nil, groups > 0 ? count(groups, "empty archived group") : nil]
+            .compactMap { $0 }.joined(separator: " and ")
+        return ("Delete \(what) for good?",
+                "This can't be undone. Agents' conversations are kept, so you can still resume them from Resume session. " +
+                "acmd also clears what's been archived longer than archive.clear_after, 14 days unless you change it.")
+    }
+
     /// Remote on or off for the targets on this Mac (on, unless all are already),
     /// and Remove for those added from a host, live or gone from there.
     static func remoteEntries(_ targets: [Session], section: String, keys: Keymap = .shared) -> [PaletteEntry] {

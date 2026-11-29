@@ -12,16 +12,22 @@ import (
 	"github.com/brettmostert/agent-command/internal/ipc"
 )
 
-// `acmd purge`: permanently delete archived sessions and run
-// `claude rm` for them. Never automatic.
+// `acmd purge`: permanently delete archived sessions, and archived groups
+// with nothing left in them. The daemon also does it by itself for what's
+// been archived longer than archive.clear_after. An agent's conversation is
+// kept, so its session can still be resumed.
 
 func newPurgeCmd() *cobra.Command {
 	var olderThan string
 	var yes bool
 	cmd := &cobra.Command{
 		Use:   "purge [--older-than 30d]",
-		Short: "Permanently delete archived sessions (an agent's conversation is kept)",
-		Args:  cobra.NoArgs,
+		Short: "Permanently delete archived sessions and empty archived groups (an agent's conversation is kept)",
+		Long: "Permanently delete archived sessions, and archived groups with nothing left in them.\n" +
+			"An agent's conversation is kept, so its session can still be resumed.\n" +
+			"acmd also does this by itself for what's been archived longer than\n" +
+			"archive.clear_after (14 days unless you change it; \"0\" never).",
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			age, err := parseAge(olderThan)
 			if err != nil {
@@ -35,15 +41,31 @@ func newPurgeCmd() *cobra.Command {
 						ids = append(ids, targetOf(s))
 					}
 				}
+				groups := emptyArchivedGroups(snap, cutoff)
 				out := cmd.OutOrStdout()
-				if len(ids) == 0 {
-					_, err := fmt.Fprintln(out, "No archived sessions to purge.")
+				if len(ids) == 0 && len(groups) == 0 {
+					_, err := fmt.Fprintln(out, "Nothing archived to purge.")
 					return err
 				}
-				q := fmt.Sprintf("Permanently delete %d archived session(s)? This can't be undone.", len(ids))
+				q := fmt.Sprintf("Permanently delete %d archived session(s) and %d empty archived group(s)? This can't be undone.", len(ids), len(groups))
+				if len(groups) == 0 {
+					q = fmt.Sprintf("Permanently delete %d archived session(s)? This can't be undone.", len(ids))
+				}
 				if err := confirm(cmd.InOrStdin(), out, yes, q); err != nil {
 					return err
 				}
+				for _, g := range groups {
+					if err := c.mutate(ipc.Mutation{Kind: ipc.MutGroupDelete, GroupID: g}, nil); err != nil {
+						return err
+					}
+				}
+				if len(groups) > 0 {
+					fmt.Fprintf(out, "Deleted %d empty archived group(s).\n", len(groups))
+				}
+				if len(ids) == 0 {
+					return nil
+				}
+				// A group a purge leaves empty goes with its last session.
 				var res ipc.Results
 				if err := c.mutate(ipc.Mutation{Kind: ipc.MutPurge, Targets: ids}, &res); err != nil {
 					return err
@@ -52,9 +74,54 @@ func newPurgeCmd() *cobra.Command {
 			})
 		},
 	}
-	cmd.Flags().StringVar(&olderThan, "older-than", "0d", "only sessions archived at least this long ago (e.g. 30d, 12h)")
+	cmd.Flags().StringVar(&olderThan, "older-than", "0d", "only what was archived at least this long ago (e.g. 30d, 12h)")
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "don't ask for confirmation")
 	return cmd
+}
+
+// emptyArchivedGroups are this machine's groups archived before cutoff that
+// have no session in them or in the groups inside them, outermost only: a
+// group's deletion takes the groups inside it.
+func emptyArchivedGroups(snap snapshot, cutoff time.Time) []string {
+	used := map[string]bool{}
+	for _, s := range snap.Sessions {
+		if s.Host == "" && s.GroupID != "" {
+			used[s.GroupID] = true
+		}
+	}
+	parent := map[string]string{}
+	for _, g := range snap.Groups {
+		if g.Host == "" {
+			parent[g.ID] = g.ParentID
+		}
+	}
+	for id := range used { // a session in an inner group uses its parent too
+		if p := parent[id]; p != "" {
+			used[p] = true
+		}
+	}
+	empty := map[string]bool{}
+	for _, g := range snap.Groups {
+		if g.Host == "" && !g.ArchivedAt.IsZero() && !g.ArchivedAt.After(cutoff) && !used[g.ID] {
+			empty[g.ID] = true
+		}
+	}
+	var out []string
+	for _, g := range snap.Groups {
+		// An inner group goes with an outer one that's going; the outer one
+		// stays if an inner one isn't archived.
+		if !empty[g.ID] || empty[g.ParentID] {
+			continue
+		}
+		live := false
+		for _, inner := range snap.Groups {
+			live = live || inner.Host == "" && inner.ParentID == g.ID && !empty[inner.ID]
+		}
+		if !live {
+			out = append(out, g.ID)
+		}
+	}
+	return out
 }
 
 // parseAge parses durations with a day unit ("30d") as well as Go's.

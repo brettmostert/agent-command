@@ -223,6 +223,19 @@ private func model(_ fake: FakeCalls, _ given: FakeAcmd? = nil) -> SettingsModel
     #expect(m.waitChoices(current: "1m0s") == SettingsModel.waits)
 }
 
+@Test func clearingTheArchiveIsSaidInDays() throws {
+    #expect(GoDuration.seconds("0") == 0, "Go's 0, which keeps the archive for good")
+    let m = SettingsModel()
+    #expect(m.clearChoices(current: "336h") == SettingsModel.clearDays)
+    #expect(m.clearChoices(current: "0") == SettingsModel.clearDays)
+    #expect(m.clearChoices(current: "12h") == [0, 0.5, 1, 7, 14, 30, 90], "one set in config.toml is offered too")
+    #expect(SettingsModel.clearLabel(days: 0) == "Never" && SettingsModel.clearLabel(days: 1) == "1 day")
+    #expect(SettingsModel.clearLabel(days: 14) == "14 days" && SettingsModel.clearLabel(days: 0.5) == "12 hours")
+    #expect(SettingsModel.clearLabel(days: 1.0 / 24) == "1 hour")
+    let values = try JSONDecoder().decode(AcmdSettings.Values.self, from: Data(#"{"archive.clear_after":"720h"}"#.utf8))
+    #expect(values.clearAfter == "720h" && AcmdSettings.Values().clearAfter == "336h")
+}
+
 @Test func argumentsAreWordsWithQuotes() {
     #expect(ShellWords.split(#"--model opus  --x "two words" 'it''s' """#) == ["--model", "opus", "--x", "two words", "its", ""])
     #expect(ShellWords.split("   ") == [])

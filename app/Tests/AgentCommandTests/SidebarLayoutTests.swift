@@ -180,6 +180,19 @@ extension UsesSharedSpeech {
             return daemon.received("mutate")
         }
 
+        @Test func deletingFromTheArchivePurgesByID() async throws {
+            let daemon = try FakeDaemon()
+            defer { daemon.stop() }
+            let store = SessionStore()
+            store.sessions = try [session("a", status: "archived"), session("b", status: "archived"), session("c")]
+            store.purge("a")
+            store.clearArchive()
+            let all = try await sent(daemon, count: 2)
+            #expect(all.map { $0["kind"] as? String } == ["session.purge", "session.purge"])
+            let sent = Set(all.compactMap { targetIDs($0) })
+            #expect(sent == [["a"], ["a", "b"]], "only archived sessions are cleared")
+        }
+
         @Test func groupChangesNameTheGroupByID() async throws {
             let daemon = try FakeDaemon()
             defer { daemon.stop() }
@@ -483,4 +496,28 @@ private let family = [
     #expect(SidebarLayout.closestPath(family[2], groups: family, sessions: []) == nil, "else where it starts today")
     let g: SessionGroup = try JSONDecoder().decode(SessionGroup.self, from: Data(#"{"id":"c","name":"W","parent":"p","host":"studio"}"#.utf8))
     #expect(g.parentKey == SessionGroup.key("studio", "p") && SessionGroup(id: "x", name: "x").parentKey == nil)
+}
+
+// MARK: Clearing the archive (PAN-199)
+
+@Test func clearArchiveTakesThisMacsArchivedSessionsAndEmptyArchivedGroups() throws {
+    let at = "2026-11-02T00:00:00Z"
+    let done = SessionGroup(id: "done", name: "done", archivedAt: at, order: 1)
+    let empty = SessionGroup(id: "empty", name: "empty", archivedAt: at, order: 2)
+    let inner = SessionGroup(id: "inner", name: "inner", archivedAt: at, order: 3, parent: "empty")
+    let held = SessionGroup(id: "held", name: "held", archivedAt: at, order: 4)
+    let heldInner = SessionGroup(id: "kid", name: "kid", archivedAt: at, order: 5, parent: "held")
+    let half = SessionGroup(id: "half", name: "half", archivedAt: at, order: 6)
+    let halfLive = SessionGroup(id: "live", name: "live", order: 7, parent: "half")
+    let hosts = SessionGroup(id: "h", name: "h", archivedAt: at, host: "studio")
+    var onStudio = try makeSession(id: "s", status: "archived", capabilities: [])
+    onStudio.host = "studio"
+    let sessions = [try session("a", group: "done", status: "archived"), try session("b", status: "archived"),
+                    try session("c", group: "kid", status: "busy"), onStudio]
+    let clear = SidebarLayout.clearable(sessions: sessions, groups: [done, empty, inner, held, heldInner, half, halfLive, hosts])
+    // Only this Mac's archived sessions; a host's can't be purged from here.
+    #expect(clear.sessions.map(\.id) == ["a", "b"])
+    // "done" goes with its last session, by the daemon; "empty" takes "inner";
+    // "held" has a session in a group inside it, and "half" a live group in it.
+    #expect(clear.groups.map(\.id) == ["empty"])
 }

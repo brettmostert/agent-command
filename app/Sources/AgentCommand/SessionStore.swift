@@ -1086,6 +1086,24 @@ final class SessionStore {
     /// Lists an archived agent again. It starts when it's activated.
     func unarchive(_ id: String) { mutate("session.unarchive", id, failure: "Couldn't unarchive the session") }
 
+    /// Deletes an archived session for good, and its group if that's archived
+    /// and left empty. An agent's conversation is kept.
+    func purge(_ id: String) { mutate("session.purge", id, failure: "Couldn't delete the session") }
+
+    /// What Clear Archive deletes.
+    var clearable: (sessions: [Session], groups: [SessionGroup]) {
+        SidebarLayout.clearable(sessions: sessions + archived, groups: allGroups)
+    }
+
+    /// Deletes this Mac's archived sessions and empty archived groups for good.
+    func clearArchive() {
+        let clear = clearable
+        mutateMany("session.purge", clear.sessions.map(\.id), failure: "Couldn't delete")
+        for group in clear.groups {
+            mutateGroup(GroupMutation(kind: "group.delete", on: group.host, group_id: group.id), failure: "Couldn't delete the group")
+        }
+    }
+
     /// One change to many sessions: the daemon answers for each, and what didn't
     /// change is said, with why.
     private func mutateMany(_ kind: String, _ ids: [String], text: String? = nil, flag: Bool? = nil, failure: String) {

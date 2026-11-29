@@ -27,6 +27,7 @@ nonisolated struct AcmdSettings: Equatable {
         var hostPortFallback = true
         var hostCert = ""
         var clientCert = ""
+        var clearAfter = "336h"
 
         enum CodingKeys: String, CodingKey {
             case agentRemoteControl = "agent_remote_control"
@@ -38,6 +39,7 @@ nonisolated struct AcmdSettings: Equatable {
             case newSessionsRemote = "remote.new_sessions_remote", hostEnabled = "remote.host.enabled"
             case hostListen = "remote.host.listen", hostPort = "remote.host.port", hostPortFallback = "remote.host.port_fallback"
             case hostCert = "remote.host.cert", clientCert = "remote.client.cert"
+            case clearAfter = "archive.clear_after"
         }
 
         init() {}
@@ -67,6 +69,7 @@ nonisolated struct AcmdSettings: Equatable {
             hostPortFallback = try c.decodeIfPresent(Bool.self, forKey: .hostPortFallback) ?? d.hostPortFallback
             hostCert = try c.decodeIfPresent(String.self, forKey: .hostCert) ?? d.hostCert
             clientCert = try c.decodeIfPresent(String.self, forKey: .clientCert) ?? d.clientCert
+            clearAfter = try c.decodeIfPresent(String.self, forKey: .clearAfter) ?? d.clearAfter
         }
     }
 
@@ -93,6 +96,7 @@ nonisolated struct AcmdSettings: Equatable {
 nonisolated enum GoDuration {
     static func seconds(_ text: String) -> Double? {
         guard !text.isEmpty else { return nil }
+        if text == "0" { return 0 } // Go's one duration without a unit
         var total = 0.0
         var number = ""
         var units = Substring(text)
@@ -283,6 +287,27 @@ nonisolated enum ShellWords {
     }
 
     /// The choices for a wait: the usual ones, and the one set if it's another.
+    /// How many days archive.clear_after may be, with the current one if it's
+    /// another; 0 keeps the archive for good.
+    static let clearDays: [Double] = [0, 1, 7, 14, 30, 90]
+
+    func clearChoices(current: String) -> [Double] {
+        var list = Self.clearDays
+        if let now = GoDuration.seconds(current).map({ $0 / 86400 }), !list.contains(now) { list.append(now) }
+        return list.sorted()
+    }
+
+    /// archive.clear_after as the Settings form says it: "Never", "1 day", "14 days", "12 hours".
+    static func clearLabel(days: Double) -> String {
+        if days == 0 { return "Never" }
+        if days == 1 { return "1 day" }
+        if days == days.rounded() { return "\(Int(days)) days" }
+        let hours = days * 24
+        if hours == 1 { return "1 hour" }
+        if hours == hours.rounded() { return "\(Int(hours)) hours" }
+        return GoDuration.label(days * 86400)
+    }
+
     func waitChoices(current: String) -> [Double] {
         var list = Self.waits
         if let now = GoDuration.seconds(current), !list.contains(now) { list.append(now) }

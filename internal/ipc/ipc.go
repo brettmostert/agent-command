@@ -307,7 +307,7 @@ const (
 	MutGroupMove      = "group.move"        // GroupID, After or Before: the group it goes next to
 	MutInboxRead      = "inbox.read"        // ItemIDs, Flag = read (else unread)
 	MutInboxDismiss   = "inbox.dismiss"     // ItemIDs: take them out of the queue
-	MutPurge          = "session.purge"     // IDs: archived sessions to delete for good (claude rm) -> returns the count
+	MutPurge          = "session.purge"     // IDs: archived sessions to delete for good, with an archived group each leaves empty; the agent's conversation is kept
 	MutRemote         = "session.remote"    // ID, Flag = Remote: clients of Hosting may see and use it
 	// Sets: sessions made together by splitting panes (section 7 of the
 	// design). A session is in one set at most; a set has at least two

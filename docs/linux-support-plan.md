@@ -89,7 +89,7 @@ The Go Linux UI imports `internal/ipc`, `internal/catalog`, and `internal/core` 
 ### 3.3 Delivery Scope
 1. **Trial (3 days):** Go + GTK4/libadwaita + VTE spike on Debian stable and Arch.
 2. **First release (Required):** Window, sidebar, VTE panes and splits, pane sets, keymap (`Ctrl+Shift` / `Alt`), status bar, Ghostty color themes, `GNotification` notifications.
-3. **Parity (Recommended):** Inbox, scheduled jobs, settings, command popup, mute for sessions and groups (PAN-198), shortcuts editor, the Resume window (session.list with resumable), bug report, Remote hosts UI.
+3. **Parity (Recommended):** Inbox, scheduled jobs, settings, command popup, mute for sessions and groups (PAN-198), the Archived section with Delete and Clear Archive (PAN-200), shortcuts editor, the Resume window (session.list with resumable), bug report, Remote hosts UI.
 4. **Desktop-dependent (Optional):** Reply popup (layer shell on KDE/Sway/Hyprland; normal window / notification actions on GNOME Wayland), `StatusNotifierItem` tray icon, `GlobalShortcuts` portal.
 
 ---
