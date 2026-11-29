@@ -254,7 +254,7 @@ func (p *proxy) serve(local net.Conn) {
 			}
 			if f.typ == frameResize && len(f.payload) >= 4 && len(attach) >= 6 {
 				sizeMu.Lock()
-				attach = append(attach[:2:2], f.payload[:4]...)
+				attach = append(append(append([]byte(nil), attach[:2]...), f.payload[:4]...), attach[6:]...)
 				sizeMu.Unlock()
 			}
 			select {
@@ -264,13 +264,13 @@ func (p *proxy) serve(local net.Conn) {
 			}
 		}
 	}()
-	for {
+	for again := false; ; again = true {
 		s, conn, err := p.open(nil, frames)
 		if err != nil {
 			return
 		}
 		sizeMu.Lock()
-		hello := frame{frameAttach, append([]byte(nil), attach...)}
+		hello := helloFrames(attach, again)
 		sizeMu.Unlock()
 		if !p.pump(local, s, conn, hello, frames) {
 			return
@@ -278,16 +278,30 @@ func (p *proxy) serve(local net.Conn) {
 	}
 }
 
+// helloFrames are what an attach starts with: the pane's attach frame, with
+// the latest size. Attaching again, after the connection dropped, sends the
+// size as a resize instead: the host's terminal then keeps the size of a pane
+// that is active there, and takes this one only if none is.
+func helloFrames(attach []byte, again bool) []byte {
+	p := append([]byte(nil), attach...)
+	if !again || len(p) < 6 {
+		return frame{frameAttach, p}.bytes()
+	}
+	size := append([]byte(nil), p[2:6]...)
+	clear(p[2:6])
+	return append(frame{frameAttach, p}.bytes(), frame{frameResize, size}.bytes()...)
+}
+
 // pump relays an attach until one end goes. It reports whether the
 // connection to the host dropped, so the pane should attach again.
-func (p *proxy) pump(local net.Conn, s *wire.Stream, conn *wire.Conn, hello frame, frames <-chan frame) bool {
+func (p *proxy) pump(local net.Conn, s *wire.Stream, conn *wire.Conn, hello []byte, frames <-chan frame) bool {
 	defer func() { _ = s.Close() }()
 	out := make(chan struct{})
 	go func() {
 		defer close(out)
 		_, _ = io.Copy(local, s)
 	}()
-	if _, err := s.Write(hello.bytes()); err != nil {
+	if _, err := s.Write(hello); err != nil {
 		<-out
 		return p.lost(conn)
 	}

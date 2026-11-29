@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -764,4 +765,67 @@ func TestPresenceAndTheUIGoToTheHost(t *testing.T) {
 		t.Error("fingerprint")
 	}
 	(*Client)(nil).SetPresence(ipc.PresenceActive)
+}
+
+// ptySize asks the host's shell for its PTY's size, and reads the answer from
+// a pane's output.
+func ptySize(t *testing.T, sock string, out *buf, tag string) string {
+	t.Helper()
+	must(t, term.Send(sock, []byte("echo "+tag+"-$(stty size | tr ' ' x)\n")))
+	re := regexp.MustCompile(tag + `-(\d+x\d+)`)
+	var got string
+	eventually(t, "the PTY's size", func() bool {
+		m := re.FindStringSubmatch(out.String())
+		if m != nil {
+			got = m[1]
+		}
+		return m != nil
+	})
+	return got
+}
+
+func TestARemotePaneDoesNotResizeTheHostsPane(t *testing.T) {
+	realShell(t)
+	l := newLaptop(t)
+	r := newRemoteHost(t, "studio")
+	r.authorize(l.fingerprint())
+	r.b.add(remoteSession("r1", "api"))
+	sock := r.terminal("r1")
+	l.know(r)
+	eventually(t, "its socket", func() bool { return l.c.Is("r1") })
+
+	remote := attachPane(t, l.o.Socket("r1")) // 30×100, through the proxy
+	eventually(t, "the remote pane", func() bool { return remote.out.String() != "" })
+	local := attachPane(t, sock) // the host's own pane, attached last: active
+	eventually(t, "the host's pane", func() bool { return local.out.String() != "" })
+	local.size <- [2]int{24, 80}
+	time.Sleep(200 * time.Millisecond)
+	if got := ptySize(t, sock, local.out, "s1"); got != "24x80" {
+		t.Fatalf("size = %s, want the host pane's 24x80", got)
+	}
+
+	remote.size <- [2]int{40, 120} // the laptop's window changes
+	time.Sleep(200 * time.Millisecond)
+	if got := ptySize(t, sock, local.out, "s2"); got != "24x80" {
+		t.Errorf("after the remote pane resized, size = %s, want 24x80", got)
+	}
+
+	// The connection drops and comes back: the proxy attaches again, and
+	// doesn't take the size.
+	r.h.Close()
+	l.waitState("studio", ipc.HostUnreachable)
+	r.start()
+	l.waitState("studio", ipc.HostConnected)
+	eventually(t, "the replay after it", func() bool { return strings.Count(remote.out.String(), "s2-24x80") >= 2 })
+	time.Sleep(300 * time.Millisecond)
+	if got := ptySize(t, sock, local.out, "s3"); got != "24x80" {
+		t.Errorf("after a reconnect, size = %s, want 24x80", got)
+	}
+
+	// Typing on the laptop takes the size it last asked for.
+	remote.in <- []byte("\n")
+	time.Sleep(200 * time.Millisecond)
+	if got := ptySize(t, sock, local.out, "s4"); got != "40x120" {
+		t.Errorf("after the remote pane typed, size = %s, want 40x120", got)
+	}
 }
