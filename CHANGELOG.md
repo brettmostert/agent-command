@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.103.1](https://github.com/brettmostert/agent-command/compare/v0.103.0...v0.103.1) (2026-11-29)
+
+
+### Bug Fixes
+
+* line up the sidebar's paths and sessions under the icons ([#238](https://github.com/brettmostert/agent-command/issues/238)) ([d87aacf](https://github.com/brettmostert/agent-command/commit/d87aacf08df1051751d94d5d7d89d68e9e684201))
+
 ## [0.103.0](https://github.com/brettmostert/agent-command/compare/v0.102.0...v0.103.0) (2026-11-29)
 
 
