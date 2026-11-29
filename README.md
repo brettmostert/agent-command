@@ -31,6 +31,7 @@ Run Claude Code and Antigravity sessions, and terminals, side by side, in a nati
 - **Inbox** (⇧⌘I): finished turns, questions, permissions and errors from every agent. Read, reply, answer or go to the session.
 - **Reply popup:** messages open over other apps without taking your typing. Answer or reply from there.
 - **Notifications** when a session needs you, fails or finishes a long turn, including background work Claude started.
+- **Mute** a session or a group, so it opens no popup and posts no notification in this app.
 - **Read aloud:** a local voice ([Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) on MLX) reads messages.
 - **Dock and menu bar:** the unread count on the Dock icon, and a menu bar icon that opens the Inbox, jobs, a new session or Settings from any app.
 

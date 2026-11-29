@@ -16,6 +16,7 @@ The [README](../README.md#features) lists what Agent Command does. This page say
 
 - **Groups** have a name and a colour. Create, rename, recolour and reorder them, by dragging, from a menu or from the palette. Drag sessions into them, or use a menu, the palette or `acmd move`. Marked sessions move together, with their sets.
 - **Collapse** a group to its header, which shows how many sessions it has and the most urgent status in it. **Focus** a group to collapse the others.
+- **Mute** a group to keep every session in it quiet, including ones added later. See **Mute** under the popup and notifications below.
 - **No group:** a session can be in no group. Those sessions sit at the bottom of the sidebar, under a dimmed "No group" line.
 - **Folders** are groups with a path. New sessions and scheduled jobs in a folder start in its path. A folder's header shows its path under its name. A group's menu has **Make Folder…**, and a folder's has **Change Path…** and **Make Group**.
 - **Nesting:** a group or folder can be inside another, two levels deep. **Move Into ▸** and **Move to Top Level** are in a group's menu and the palette.
