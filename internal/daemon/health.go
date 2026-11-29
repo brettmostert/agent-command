@@ -39,10 +39,13 @@ type healthState struct {
 
 func (d *Daemon) startHealth(ctx context.Context) {
 	if d.cfg.CheckHealth == nil {
+		go d.firstSetup(ctx)
 		return
 	}
 	d.healthFilesChanged() // how the files are now: a change after this checks again
 	go func() {
+		// First, so the first health has no offer to set up that's being done.
+		d.firstSetup(ctx)
 		d.checkHealth(ctx)
 		every := time.NewTicker(healthEvery)
 		files := time.NewTicker(healthFilesEvery)
@@ -63,6 +66,23 @@ func (d *Daemon) startHealth(ctx context.Context) {
 			}
 		}
 	}()
+}
+
+// firstSetup sets acmd up, as the init op does, when it never was here.
+func (d *Daemon) firstSetup(ctx context.Context) {
+	if d.cfg.Init == nil || d.cfg.NeedsSetup == nil || !d.cfg.NeedsSetup() {
+		return
+	}
+	d.cfg.Log.Printf("setup: acmd isn't set up here, so the daemon is setting it up")
+	res, err := d.cfg.Init(context.WithValue(ctx, harnessesKey{}, d.harnessList(ctx)))
+	switch {
+	case err != nil:
+		d.cfg.Log.Printf("setup: %v", err)
+	case !res.Done:
+		d.cfg.Log.Printf("setup didn't finish: %s", strings.TrimSpace(res.Output))
+	default:
+		d.cfg.Log.Printf("setup: done")
+	}
 }
 
 // healthFilesChanged says whether an agent's settings file changed since

@@ -126,6 +126,10 @@ type Config struct {
 	OpenEditor func(ctx context.Context, r ipc.EditorOpen) error
 	// Init sets acmd up as `acmd init` does (the init op). nil refuses.
 	Init func(ctx context.Context) (ipc.InitResult, error)
+	// NeedsSetup says whether acmd was never set up here, so the daemon runs
+	// Init by itself once it starts: installing and opening acmd, the app or
+	// the Linux UI is all it takes. nil never sets up by itself.
+	NeedsSetup func() bool
 	// OSVersion is the OS and its version, for reports, such as "macOS 27.2"
 	// ("" when unknown).
 	OSVersion func(ctx context.Context) string

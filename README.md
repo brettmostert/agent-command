@@ -158,7 +158,7 @@ acmd is the one program every machine needs. It runs the daemon, the sessions an
 | **acmd only, with the install script** | [`install.sh`](#acmd-only-with-the-install-script) | [`install.sh`](#acmd-only-with-the-install-script) | [`install.ps1`](#windows) |
 | **acmd only, with Scoop** | No | No | [Scoop](#windows) |
 
-**Homebrew, Scoop or the install script?** Each installs the same acmd from the same release, and each runs `acmd init`. Homebrew and Scoop upgrade it with the rest of what they manage. The install scripts need no Homebrew, no Scoop, no sudo and no admin, and upgrade acmd when you run them again. Use one of them per machine: two copies of acmd would mean two daemons, so an install script stops if acmd from Homebrew or Scoop is installed. The Mac app comes only as a cask, so it needs Homebrew.
+**Homebrew, Scoop or the install script?** Each installs the same acmd from the same release. Scoop and the install scripts run `acmd init`; with Homebrew, acmd sets itself up the first time it runs. Homebrew and Scoop upgrade it with the rest of what they manage. The install scripts need no Homebrew, no Scoop, no sudo and no admin, and upgrade acmd when you run them again. Use one of them per machine: two copies of acmd would mean two daemons, so an install script stops if acmd from Homebrew or Scoop is installed. The Mac app comes only as a cask, so it needs Homebrew.
 
 ### The app and acmd
 
@@ -168,7 +168,7 @@ macOS 26 or later, on Apple Silicon:
 brew install --cask brettmostert/tap/agent-command
 ```
 
-The cask installs the acmd formula, and runs `acmd init`, which adds the Claude Code hooks (removing any old ones first) and the service. Agent Command isn't notarized, so the cask also clears macOS's quarantine flag for it. Run `acmd` to open it (over SSH it opens the terminal UI instead).
+The cask installs the acmd formula. The first time the app opens, acmd sets itself up: it adds the Claude Code hooks (removing any old ones first) and the service. Agent Command isn't notarized, so the cask also clears macOS's quarantine flag for it. Run `acmd` to open it (over SSH it opens the terminal UI instead).
 
 **Upgrade:**
 
@@ -186,10 +186,9 @@ Linux (amd64 and arm64), WSL2, or macOS 26 or later on Apple Silicon:
 
 ```sh
 brew install brettmostert/tap/acmd
-acmd init
 ```
 
-`acmd init` adds the Claude Code hooks and installs the service, which runs acmd's daemon from boot on Linux and WSL2 and from login on macOS (see [The service](#the-service)). The install tries it too, but Homebrew's sandbox may stop it, so run it once yourself: it's safe to rerun. WSL2 is Linux here, and needs systemd turned on for the service. A headless Mac needs automatic login (System Settings → Users & Groups), since a launchd agent starts at login. To use the machine from another, see [A headless host](docs/remote-sessions.md#a-headless-host). Without a screen, `acmd` opens the terminal UI.
+acmd sets itself up the first time it runs: any acmd command, the app or the Linux UI. It adds the Claude Code hooks and installs the service, which runs acmd's daemon from boot on Linux and WSL2 and from login on macOS (see [The service](#the-service)). `acmd init` does the same by hand, and is safe to rerun. Homebrew doesn't run it: its sandbox gives install steps a throwaway home folder. WSL2 is Linux here, and needs systemd turned on for the service. A headless Mac needs automatic login (System Settings → Users & Groups), since a launchd agent starts at login. To use the machine from another, see [A headless host](docs/remote-sessions.md#a-headless-host). Without a screen, `acmd` opens the terminal UI.
 
 **Upgrade:**
 

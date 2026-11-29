@@ -173,3 +173,38 @@ func TestTheServicesDaemonMakesWayForAnUpgrade(t *testing.T) {
 		t.Errorf("logged %q", logs.String())
 	}
 }
+
+// What brew upgrade does to the path the service runs: the link moves from
+// the old keg to the new one, and the old keg goes.
+func TestBinaryWatchFollowsBrewsLinkToTheNewKeg(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in binary is a shell script")
+	}
+	dir := t.TempDir()
+	keg := func(v string) string {
+		bin := filepath.Join(dir, "Cellar", "acmd", v, "bin")
+		must(t, os.MkdirAll(bin, 0o755))
+		acmd := filepath.Join(bin, "acmd")
+		must(t, os.WriteFile(acmd, []byte("#!/bin/sh\necho 'agent-command "+v+" (commit abc)'\n"), 0o755))
+		return acmd
+	}
+	link := filepath.Join(dir, "bin", "acmd")
+	must(t, os.MkdirAll(filepath.Dir(link), 0o755))
+	must(t, os.Symlink(keg("0.90.0"), link))
+	w, err := newBinaryWatch(link, "0.90.0")
+	must(t, err)
+	ctx := context.Background()
+	if v, ok := w.upgraded(ctx); ok {
+		t.Fatalf("an upgrade to %s before brew ran", v)
+	}
+	newKeg := keg("0.91.0")
+	must(t, os.Remove(link)) // brew unlinks the old keg…
+	if _, ok := w.upgraded(ctx); ok {
+		t.Error("no binary is an upgrade")
+	}
+	must(t, os.Symlink(newKeg, link))                                     // …links the new one…
+	must(t, os.RemoveAll(filepath.Join(dir, "Cellar", "acmd", "0.90.0"))) // …and cleans up the old
+	if v, ok := w.upgraded(ctx); !ok || v != "0.91.0" {
+		t.Errorf("after brew upgrade: %q %v", v, ok)
+	}
+}

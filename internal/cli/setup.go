@@ -439,9 +439,10 @@ func isInteractive(cmd *cobra.Command) bool {
 // needsSetup marks commands that trigger the automatic first run.
 const needsSetup = "acmd/needs-setup"
 
-// autoInit runs before user-facing commands: on first use it shows what
-// `acmd init` would change and asks (decision: show the plan, ask Y/n).
-// Without a terminal it only prints a hint.
+// autoInit runs before user-facing commands: on first use it sets acmd up,
+// and says what it did. A daemon does the same when it starts (firstSetup).
+// In a terminal, setup also offers to let jobs wake the Mac: that needs your
+// password, so it can't happen by itself.
 func autoInit(cmd *cobra.Command) error {
 	marked := false
 	for c := cmd; c != nil; c = c.Parent() {
@@ -449,27 +450,34 @@ func autoInit(cmd *cobra.Command) error {
 			marked = true
 		}
 	}
-	if !marked || os.Getenv("ACMD_NO_AUTO_INIT") != "" {
+	if !marked {
 		return nil
 	}
 	p, err := paths.Default()
 	if err != nil {
 		return nil //nolint:nilerr // the command itself reports path problems
 	}
-	if _, ok, _ := setup.ReadRecord(p.Setup()); ok {
+	if !needsFirstSetup(p) {
 		return nil
 	}
-	if !isInteractive(cmd) {
-		fmt.Fprintln(cmd.ErrOrStderr(), "acmd isn't set up yet: run `acmd init` (or `acmd init --dry-run` to preview the changes).")
-		return nil
+	out := cmd.ErrOrStderr() // the command's own output stays as it is
+	fmt.Fprintln(out, "acmd isn't set up yet, so it's setting itself up.")
+	if _, err := runInit(cmd.Context(), cmd.InOrStdin(), out, initOptions{noWake: !isInteractive(cmd)}); err != nil {
+		fmt.Fprintln(out, "setup failed:", err)
 	}
-	fmt.Fprintln(cmd.OutOrStdout(), "acmd isn't set up yet. This is what setup changes:")
-	_, err = runInit(cmd.Context(), cmd.InOrStdin(), cmd.OutOrStdout(), initOptions{ask: true})
-	if err != nil {
-		fmt.Fprintln(cmd.ErrOrStderr(), "setup failed:", err)
-	}
-	fmt.Fprintln(cmd.OutOrStdout())
+	fmt.Fprintln(out)
 	return nil
+}
+
+// needsFirstSetup says whether acmd was never set up here, and it's for this
+// acmd to do: on the default folders, from your own home, and not turned off
+// (ACMD_NO_AUTO_INIT).
+func needsFirstSetup(p paths.Paths) bool {
+	if os.Getenv("ACMD_NO_AUTO_INIT") != "" || !onDefaultFolders() || foreignHome() != "" {
+		return false
+	}
+	_, ok, _ := setup.ReadRecord(p.Setup())
+	return !ok
 }
 
 // daemonRunning says whether a daemon answers on p's socket, without starting
@@ -489,6 +497,10 @@ func daemonRunning(parent context.Context, p paths.Paths) bool {
 func writeServicePlan(out io.Writer, binary, home string) bool {
 	if !onDefaultFolders() {
 		fmt.Fprintf(out, "  %-9s the service: %s.\n", "skip", otherFoldersService)
+		return false
+	}
+	if why := foreignHome(); why != "" {
+		fmt.Fprintf(out, "  %-9s the service: %s.\n", "skip", why)
 		return false
 	}
 	svc, err := localService()

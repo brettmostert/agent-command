@@ -457,7 +457,7 @@
     <tr><td>Flatpak, Snap</td><td>Sandboxed installs</td><td>Not planned</td><td>The sandbox blocks what acmd does: hosts with PTYs, hooks in <code>~/.claude</code>, the user's shell and editor</td></tr>
   </tbody>
 </table></div>
-<p>A package installs the two binaries, a <code>.desktop</code> file, the icon, Ghostty's themes, the bundled fonts, shell completions and the optional systemd user service. Hooks are per user, so a package cannot add them. The app offers them on first launch, as it does on macOS, and <code>acmd init</code> adds them from a terminal.</p>
+<p>A package installs the two binaries, a <code>.desktop</code> file, the icon, Ghostty's themes, the bundled fonts, shell completions and the optional systemd user service. Hooks are per user, so a package cannot add them. acmd adds them the first time its daemon starts, as it does on macOS, and <code>acmd init</code> adds them from a terminal.</p>
 
 <h3>CI and release</h3>
 <div class="tbl"><table>

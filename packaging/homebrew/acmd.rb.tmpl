@@ -36,22 +36,18 @@ class Acmd < Formula
     libexec.install "libexec/acmd-speech", "libexec/mlx.metallib" if OS.mac?
   end
 
-  # acmd init writes in your home folder, which Homebrew's sandbox allows only
-  # for the folders named here. If it fails anyway, the caveats say to run it.
-  post_install_steps do
-    run "bin/acmd", args: ["init"], base: :opt_prefix, must_succeed: false, print_stderr: false,
-        writable_paths: [".claude", ".config", ".local/state", ".gemini", "Library/LaunchAgents"],
-        writable_base: :home
-  end
+  # No acmd init here: Homebrew runs install steps with HOME set to a
+  # throwaway folder, so it would set up nothing, and it would stop the
+  # service you have. acmd sets itself up the first time it runs.
 
   def caveats
     <<~EOS
-      If `acmd doctor` says acmd isn't set up, run:
-        acmd init
-      It adds the Claude Code hooks, saves your login shell's environment and
-      installs the service that runs acmd's daemon: from boot on Linux and WSL2,
-      from login on macOS. It's safe to run again. WSL2 needs systemd turned on
-      for the service ([boot] systemd=true in /etc/wsl.conf).
+      acmd sets itself up the first time it runs: it adds the Claude Code hooks,
+      saves your login shell's environment and installs the service that runs
+      acmd's daemon, from boot on Linux and WSL2 and from login on macOS. Run
+      any acmd command, or open the app, to start it. `acmd init` does the same
+      by hand, and is safe to run again. WSL2 needs systemd turned on for the
+      service ([boot] systemd=true in /etc/wsl.conf).
 
       Upgrades need nothing more: within a minute the daemon restarts on the
       new version by itself, and sessions keep running.
