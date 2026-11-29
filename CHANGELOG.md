@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.103.0](https://github.com/brettmostert/agent-command/compare/v0.102.0...v0.103.0) (2026-11-29)
+
+
+### Features
+
+* clear the archive after 14 days, and on demand ([#236](https://github.com/brettmostert/agent-command/issues/236)) ([2b37021](https://github.com/brettmostert/agent-command/commit/2b37021242b076548176cec5246aadfae0239d19))
+
 ## [0.102.0](https://github.com/brettmostert/agent-command/compare/v0.101.1...v0.102.0) (2026-11-29)
 
 
