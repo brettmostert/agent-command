@@ -42,6 +42,7 @@ func TestMain(m *testing.M) {
 	ruleInstalled = func() bool { return false }
 	// The sandbox stands in for the default folders, which a service runs.
 	onDefaultFolders = func() bool { return true }
+	foreignHome = func() string { return "" }
 	// No service manager, unless a test brings a fake one (withService).
 	localService = func() (service.Env, error) {
 		return servicetest.New("plan9", os.Getenv("HOME")).Env(), nil

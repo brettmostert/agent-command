@@ -440,3 +440,48 @@ func TestSpeechSetupFailsAndUnsupported(t *testing.T) {
 		t.Error("took a say that isn't one")
 	}
 }
+
+// A daemon where acmd was never set up sets it up by itself, once, before
+// its first health: a client never sees an offer for what's being done.
+func TestADaemonSetsUpWhereItNeverWas(t *testing.T) {
+	for _, needs := range []bool{true, false} {
+		p := settingsPaths(t)
+		var order []string
+		var mu sync.Mutex
+		note := func(s string) { mu.Lock(); order = append(order, s); mu.Unlock() }
+		checked := make(chan struct{}, 1)
+		start(t, p, withConfig(p, func(c *Config) {
+			c.NeedsSetup = func() bool { return needs }
+			c.Init = func(ctx context.Context) (ipc.InitResult, error) {
+				if _, ok := ctx.Value(harnessesKey{}).([]core.Harness); !ok {
+					t.Error("setup wasn't given the harnesses")
+				}
+				note("init")
+				return ipc.InitResult{Output: "Done.", Done: true}, nil
+			}
+			c.CheckHealth = func(context.Context) []ipc.Health {
+				note("health")
+				select {
+				case checked <- struct{}{}:
+				default:
+				}
+				return nil
+			}
+		}))
+		select {
+		case <-checked:
+		case <-time.After(5 * time.Second):
+			t.Fatal("health was never checked")
+		}
+		mu.Lock()
+		got := strings.Join(order, ",")
+		mu.Unlock()
+		want := "health"
+		if needs {
+			want = "init,health"
+		}
+		if got != want {
+			t.Errorf("needs setup %v: %s, want %s", needs, got, want)
+		}
+	}
+}

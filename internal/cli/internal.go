@@ -99,6 +99,7 @@ the service, or without one runs the daemon in the foreground.`,
 			}
 			cfg.ConfigFile = p.Config()
 			cfg.Init = daemonInit
+			cfg.NeedsSetup = func() bool { return needsFirstSetup(p) }
 			cfg.Doctor = daemonDoctor
 			if clientOnly {
 				// Windows: it connects to hosts and runs no sessions of its own.

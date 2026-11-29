@@ -7,6 +7,8 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/user"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -48,6 +50,31 @@ var onDefaultFolders = func() bool { return !paths.Overridden() }
 // alone. It has no full stop, so it can end an error.
 const otherFoldersService = "there's one service for you, and it runs the acmd on the default folders. " +
 	"This acmd is on other folders (ACMD_STATE_DIR, ACMD_RUNTIME_DIR or ACMD_CONFIG_DIR), so it runs its own daemon"
+
+// foreignHome says why HOME isn't yours to set the service up from, or "" when
+// it is. Homebrew runs its install steps with HOME set to a throwaway folder.
+// The service manager keeps one service for you, whatever HOME says, so a
+// service set up from there would replace yours with one it can't start.
+// Swappable in tests, whose sandbox stands in for your home.
+var foreignHome = func() string {
+	home, err := os.UserHomeDir()
+	u, uerr := user.Current()
+	if err != nil || uerr != nil || u.HomeDir == "" || samePath(home, u.HomeDir) {
+		return "" // yours, or no way to tell
+	}
+	return fmt.Sprintf("HOME is %s, not your home folder (%s), as in Homebrew's sandbox, "+
+		"and there's one service for you, which a service set up from here would replace", home, u.HomeDir)
+}
+
+// samePath says whether a and b are the same folder.
+func samePath(a, b string) bool {
+	if filepath.Clean(a) == filepath.Clean(b) {
+		return true
+	}
+	sa, errA := os.Stat(a)
+	sb, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(sa, sb)
+}
 
 // installedService is the service when it's installed here and its daemon is
 // this acmd's. The service runs the default folders, so an acmd pointed at
@@ -92,6 +119,9 @@ type serviceOptions struct {
 func installService(ctx context.Context, p paths.Paths, binary string, o serviceOptions) ([]string, error) {
 	if !onDefaultFolders() {
 		return []string{"The service was left alone: " + otherFoldersService + "."}, nil
+	}
+	if why := foreignHome(); why != "" {
+		return []string{"The service was left alone: " + why + "."}, nil
 	}
 	svc, err := localService()
 	if err != nil {
@@ -229,6 +259,9 @@ func newServiceInstallCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if !onDefaultFolders() {
 				return &ExitError{Code: exitInvalid, Err: errors.New("acmd service install doesn't run here: " + otherFoldersService)}
+			}
+			if why := foreignHome(); why != "" {
+				return &ExitError{Code: exitInvalid, Err: errors.New("acmd service install doesn't run here: " + why)}
 			}
 			p, err := paths.Default()
 			if err != nil {
