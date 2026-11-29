@@ -26,7 +26,7 @@ private func render(_ rows: [SidebarRow]) -> String {
         switch row {
         case .header(let h): "[\(h.group.name)\(h.collapsed ? "+" : "")]"
         case .noGroup(let h): "[\(h.title)]"
-        case .session(let s, _): s.id
+        case .session(let s, _, _): s.id
         }
     }.joined(separator: " ")
 }
@@ -88,7 +88,7 @@ private func render(_ rows: [SidebarRow]) -> String {
     let rows = SidebarLayout.rows(sessions: sessions, groups: [], sets: [["a", "b"]], options: options)
     // By name: b (a), x (b), a (c). The set a,b goes where b sorts, in the set's order.
     #expect(render(rows) == "a b x")
-    let links: [SetLink] = rows.compactMap { if case .session(_, let link) = $0 { link } else { nil } }
+    let links: [SetLink] = rows.compactMap { if case .session(_, let link, _) = $0 { link } else { nil } }
     #expect(links == [SetLink.first, .last, .none])
 }
 
@@ -337,7 +337,7 @@ extension UsesSharedSpeech.GroupCallsTests {
             switch row {
             case .header(let h): current = h.group.key
             case .noGroup(let h): current = h.dropKey
-            case .session(let s, _): under[current, default: []].append(s.id)
+            case .session(let s, _, _): under[current, default: []].append(s.id)
             }
         }
         #expect(under["nogroup:"] == ["a"] && under["nogroup:studio"] == ["h"])
@@ -464,6 +464,17 @@ private let family = [
     // Filtering keeps a parent whose child has a match.
     let filtered = SidebarLayout.rows(sessions: [try session("b", group: "c")], groups: family, sets: [], options: options, filtering: true)
     #expect(render(filtered) == "[Backend] [Workers] b")
+}
+
+@Test func aSessionIsALevelInFromItsGroup() throws {
+    let sessions = try [session("a", group: "p"), session("b", group: "c"), session("n")]
+    let rows = SidebarLayout.rows(sessions: sessions, groups: family, sets: [], options: SidebarOptions())
+    let depths = rows.compactMap { row -> String? in
+        if case .session(let s, _, let depth) = row { "\(s.id)\(depth)" } else { nil }
+    }
+    #expect(depths == ["a1", "b2", "n0"], "a session in no group is at the edge")
+    let list = SidebarLayout.rows(sessions: sessions, groups: [], sets: [], options: SidebarOptions())
+    #expect(list.allSatisfy { if case .session(_, _, 0) = $0 { true } else { false } }, "with no groups, all are at the edge")
 }
 
 @Test func groupsNestTwoLevelsAndMoveAmongTheirSiblings() {

@@ -112,18 +112,20 @@ nonisolated struct ArchivedSection: Equatable, Identifiable {
 nonisolated enum SidebarRow: Equatable, Identifiable {
     case header(GroupHeader)
     case noGroup(NoGroupHeader)
-    case session(Session, link: SetLink)
+    /// depth: how many levels in it sits, one more than its group's header.
+    /// A session in no group, or in list view, is at 0.
+    case session(Session, link: SetLink, depth: Int)
 
     var id: String {
         switch self {
         case .header(let header): "group:" + header.group.key
         case .noGroup(let header): header.dropKey
-        case .session(let session, _): session.id
+        case .session(let session, _, _): session.id
         }
     }
 
     var session: Session? {
-        if case .session(let session, _) = self { return session }
+        if case .session(let session, _, _) = self { return session }
         return nil
     }
 }
@@ -163,7 +165,7 @@ enum SidebarLayout {
             let collapsed = options.collapsed.contains(group.key) && !filtering
             rows.append(.header(GroupHeader(group: group, count: all.count, urgent: mostUrgent(all), collapsed: collapsed, depth: depth)))
             if collapsed { return } // a collapsed parent hides its children too
-            rows += sessionRows(byGroup[group.key] ?? [], sets: sets)
+            rows += sessionRows(byGroup[group.key] ?? [], sets: sets, depth: depth + 1)
             for child in inside { add(child, depth: depth + 1) }
         }
         for host in hosts {
@@ -263,10 +265,10 @@ enum SidebarLayout {
         return (purged, outer.sorted(by: inOrder))
     }
 
-    private static func sessionRows(_ sessions: [Session], sets: [[String]]) -> [SidebarRow] {
+    private static func sessionRows(_ sessions: [Session], sets: [[String]], depth: Int = 0) -> [SidebarRow] {
         let byID = Dictionary(sessions.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         return PaneSets.rows(order: sessions.map(\.id), sets: sets).compactMap { row in
-            byID[row.id].map { SidebarRow.session($0, link: row.link) }
+            byID[row.id].map { SidebarRow.session($0, link: row.link, depth: depth) }
         }
     }
 
