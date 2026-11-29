@@ -142,8 +142,8 @@ struct SidebarView: View {
                             groupHeader(header)
                         case .noGroup(let header):
                             noGroupLine(header)
-                        case .session(let session, let link):
-                            sessionRow(session, link: link)
+                        case .session(let session, let link, let depth):
+                            sessionRow(session, link: link, depth: depth)
                         }
                     }
                     if !store.archivedSections.isEmpty {
@@ -292,11 +292,11 @@ struct SidebarView: View {
         }
     }
 
-    @ViewBuilder private func sessionRow(_ session: Session, link: SetLink) -> some View {
+    @ViewBuilder private func sessionRow(_ session: Session, link: SetLink, depth: Int) -> some View {
                         let row = (session: session, link: link)
                         let place = store.place(of: session, clients: attached)
                         if row.link == .first {
-                            SetLabelRow()
+                            SetLabelRow(depth: depth)
                                 .contentShape(Rectangle())
                                 .simultaneousGesture(TapGesture().onEnded { clickRow(session) })
                                 .simultaneousGesture(TapGesture(count: 2).onEnded { openSet(session) })
@@ -312,6 +312,7 @@ struct SidebarView: View {
                             unread: store.unreadCount(session: session.id),
                             number: store.sidebarFocused ? numbers[session.id] : nil,
                             showsFolder: true,
+                            depth: depth,
                             place: place,
                             scheduled: session.scheduledNote(jobs: store.jobs),
                             muted: store.muteReason(session))
@@ -371,6 +372,7 @@ struct SidebarView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
                 Text(showArchived ? "▾" : "▸").foregroundStyle(theme.dim)
+                    .frame(width: GroupHeaderRow.arrowWidth, alignment: .leading)
                 Text("Archived").fontWeight(.bold).foregroundStyle(theme.magenta)
                 Spacer()
                 Text("\(store.archived.count)").foregroundStyle(theme.dim)
@@ -390,7 +392,7 @@ struct SidebarView: View {
                     archivedHeader(section)
                     ForEach(section.sessions) { session in
                         SessionRow(session: session, link: .none, isSelected: false, isVisible: false, isClosed: false,
-                            isCursor: false, isMarked: false, unread: 0, showsFolder: true,
+                            isCursor: false, isMarked: false, unread: 0, showsFolder: true, depth: 1,
                             scheduled: session.scheduledNote(jobs: store.jobs))
                             .contextMenu {
                                 if session.can(.unarchive) {
@@ -423,7 +425,7 @@ struct SidebarView: View {
             Spacer(minLength: 0)
             Text("\(section.sessions.count)").foregroundStyle(theme.dim)
         }
-        .padding(.leading, 24)
+        .padding(.leading, 12 + GroupHeaderRow.level) // under the Archived arrow, as its sessions are
         .padding(.trailing, 12)
         .padding(.top, 6)
         .contentShape(Rectangle())
@@ -490,15 +492,21 @@ struct GroupHeaderRow: View {
 
     static func color(_ name: String, theme: AppTheme) -> Color { GroupColor.color(name, theme: theme) }
 
+    /// How far in each level is: the arrow and the space after it. So a
+    /// session in a group has its icon under the group's icon, and a group
+    /// inside another has its arrow there too.
+    static let level: CGFloat = 16
+    static let arrowWidth: CGFloat = level - 6
+
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             titleLine
             if let path = header.group.shownPath {
-                // Lined up with the name, as a session's folder is: what's
-                // before the name, hidden, holds its place. The end of a long
+                // Lined up with the icon, as a session's folder is: what's
+                // before the icon, hidden, holds its place. The end of a long
                 // path matters most.
                 HStack(spacing: 6) {
-                    beforeName.hidden()
+                    beforeIcon.hidden()
                     Text(path)
                         .font(AppFont.ui(11))
                         .foregroundStyle(isSelected ? theme.bg : theme.dim)
@@ -509,7 +517,7 @@ struct GroupHeaderRow: View {
                 }
             }
         }
-        .padding(.leading, 12 + CGFloat(header.depth) * 16) // a group inside another, a level in
+        .padding(.leading, 12 + CGFloat(header.depth) * Self.level) // a group inside another, a level in
         .padding(.trailing, 12)
         .padding(.top, 10)
         .padding(.bottom, 2)
@@ -519,21 +527,22 @@ struct GroupHeaderRow: View {
         }
     }
 
-    /// What's before its name: the x mark, the arrow and the icon.
-    @ViewBuilder private var beforeName: some View {
+    /// What's before its icon: the x mark and the arrow.
+    @ViewBuilder private var beforeIcon: some View {
         if isMarked {
             Text("x").fontWeight(.bold).foregroundStyle(isSelected ? theme.bg : theme.red)
         }
         Text(header.collapsed ? "▸" : "▾").foregroundStyle(isSelected ? theme.bg : theme.dim)
+            .frame(width: Self.arrowWidth, alignment: .leading)
             .contentShape(Rectangle())
             .onTapGesture(perform: toggle)
             .help(header.collapsed ? "Expand" : "Collapse")
-        Self.icon(header.group, color: isSelected ? theme.bg : Self.color(header.group.color, theme: theme))
     }
 
     private var titleLine: some View {
         HStack(spacing: 6) {
-            beforeName
+            beforeIcon
+            Self.icon(header.group, color: isSelected ? theme.bg : Self.color(header.group.color, theme: theme))
             Text(header.group.title).fontWeight(.bold)
                 .foregroundStyle(isSelected ? theme.bg : Self.color(header.group.color, theme: theme)).lineLimit(1)
             if isFocused {
@@ -559,6 +568,8 @@ struct SetLabelRow: View {
     /// Unread messages across the set, for the Inbox.
     var unread = 0
     var isCursor = false
+    /// How many levels in it sits, as its sessions do.
+    var depth = 0
 
     private var theme: AppTheme { .shared }
 
@@ -574,7 +585,8 @@ struct SetLabelRow: View {
                     .help(unread == 1 ? "1 unread message in this set" : "\(unread) unread messages in this set")
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.leading, 12 + CGFloat(depth) * GroupHeaderRow.level)
+        .padding(.trailing, 12)
         .frame(height: 22)
         .background(isSelected ? theme.yellow : Color.clear)
         .overlay {
@@ -600,8 +612,10 @@ struct SessionRow: View {
     let unread: Int
     /// The number key that shows it, while the sidebar has the keyboard.
     var number: Int?
-    /// Shows the session's working directory under its name.
+    /// Shows the session's working directory under its icon.
     var showsFolder = false
+    /// How many levels in it sits: in a group, its icon is under the group's.
+    var depth = 0
     /// Where it runs: a host's badge, or shared from this Mac.
     var place: SessionPlace? = nil
     /// A scheduled job started or continues it (Session.scheduledNote): a clock
@@ -676,7 +690,7 @@ struct SessionRow: View {
                     }
                 }
                 if let folder {
-                    // Lined up with the name. The end of a long path matters most.
+                    // Lined up with the icon. The end of a long path matters most.
                     HStack(spacing: 6) {
                         if let badge = place?.hostBadge {
                             Text(badge)
@@ -697,14 +711,14 @@ struct SessionRow: View {
                             .layoutPriority(1)
                     }
                     .font(AppFont.ui(11))
-                    .padding(.leading, 14)
                 }
             }
             .opacity(isClosed || place?.dimmed == true ? 0.4 : 1)
         }
         .help(help)
         .accessibilityLabel(accessibilityName)
-        .padding(.horizontal, 12)
+        .padding(.leading, 12 + CGFloat(depth) * GroupHeaderRow.level)
+        .padding(.trailing, 12)
         .frame(height: folder == nil ? 22 : 38)
         .background(isSelected ? theme.yellow : (isVisible ? Color(nsColor: theme.line) : Color.clear))
         .overlay {
