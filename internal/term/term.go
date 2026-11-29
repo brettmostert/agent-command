@@ -21,6 +21,11 @@
 // the mode (Mode*) as text; any of it may be missing. A server closes an
 // attach for a mode it doesn't have.
 //
+// The PTY has one size, and the active pane sets it: the last to attach with
+// a size or to type. A resize from any other pane is kept for when it becomes
+// active, or applied when no pane is. An attach with rows and cols 0 doesn't
+// take the size.
+//
 // # Modes
 //
 // An attach asks for a mode (design D8). ModeStream, the only one now, is

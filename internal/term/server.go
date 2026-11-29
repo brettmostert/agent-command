@@ -209,6 +209,10 @@ type serverState struct {
 	clients map[net.Conn]*client
 	size    pty.Winsize
 	closed  bool
+	// active is the pane whose size the PTY has: the last to attach with a
+	// size or to type. Nil when it has gone, until another attaches, types
+	// or resizes.
+	active *client
 
 	osc   oscAgentScanner
 	agent AgentState // the agent's last OSC 7501 report
@@ -223,6 +227,7 @@ type client struct {
 	out    chan []byte
 	finish chan struct{} // the server is ending: send what's queued, then close
 	gone   chan struct{} // dropped: stop at once
+	size   pty.Winsize   // the size it asks for, zero until known
 }
 
 func newClient(conn net.Conn) *client {
@@ -276,6 +281,9 @@ func (st *serverState) drop(c net.Conn) {
 		return
 	}
 	delete(st.clients, c)
+	if st.active == cl {
+		st.active = nil // the size stays until another pane takes it
+	}
 	close(cl.gone)
 	_ = c.Close()
 }
@@ -333,17 +341,59 @@ func (st *serverState) attach(a attachRequest) {
 		_ = a.conn.Close()
 		return
 	}
-	if a.rows > 0 && a.cols > 0 {
-		st.resize(pty.Winsize{Rows: a.rows, Cols: a.cols})
-	}
 	cl := newClient(a.conn)
-	cl.out <- st.screen.Replay()
 	st.clients[a.conn] = cl
+	if a.rows > 0 && a.cols > 0 {
+		cl.size = pty.Winsize{Rows: a.rows, Cols: a.cols}
+		st.activate(cl)
+	}
+	cl.out <- st.screen.Replay()
 	go st.writes(cl)
 }
 
-// resize applies the size last asked for: with several clients, the last one
-// to resize decides. Call with mu held.
+// A PTY has one size, and the active pane decides it: the last one to attach
+// with its size, or to type. Other panes keep their own size, and get output
+// laid out for the active pane's. A pane's resize changes the PTY only while
+// it is active, or when no pane is. So resizing one machine's window doesn't
+// reshape the terminal under another, and a pane that attaches again without
+// a size (the Remote proxy, after its connection dropped) doesn't take it.
+
+// activate makes cl the active pane and gives the PTY its size. Call with mu
+// held.
+func (st *serverState) activate(cl *client) {
+	st.active = cl
+	st.resize(cl.size)
+}
+
+// resized records the size a pane asks for, and applies it if the pane is
+// active or no pane is. Call with mu held.
+func (st *serverState) resized(c net.Conn, ws pty.Winsize) {
+	cl, ok := st.clients[c]
+	if !ok {
+		return
+	}
+	cl.size = ws
+	if st.active == cl || st.active == nil {
+		st.activate(cl)
+	}
+}
+
+// typed makes the pane that typed p active, with the size it last asked for.
+// A focus-out report (what a terminal sends as its window loses focus) is not
+// the user typing there, so it changes nothing. Call with mu held.
+func (st *serverState) typed(c net.Conn, p []byte) {
+	cl, ok := st.clients[c]
+	if !ok || st.active == cl || cl.size.Rows == 0 || cl.size.Cols == 0 || string(p) == focusOut {
+		return
+	}
+	st.activate(cl)
+}
+
+// focusOut is the report a terminal sends when it loses focus, with focus
+// events (mode 1004) on.
+const focusOut = "\x1b[O"
+
+// resize gives the PTY a size. Call with mu held.
 func (st *serverState) resize(ws pty.Winsize) {
 	if ws == st.size {
 		if st.screen.Exact() || ws.Rows <= 1 {
@@ -411,14 +461,23 @@ func (st *serverState) frames(c net.Conn, hangup func()) {
 		}
 		switch typ {
 		case frameInput:
+			st.mu.Lock()
+			if !st.closed {
+				st.typed(c, p)
+			}
+			st.mu.Unlock()
 			_, _ = st.ptmx.Write(p)
 		case frameResize:
 			if len(p) != 4 {
 				continue
 			}
+			ws := pty.Winsize{Rows: binary.BigEndian.Uint16(p), Cols: binary.BigEndian.Uint16(p[2:])}
+			if ws.Rows == 0 || ws.Cols == 0 {
+				continue
+			}
 			st.mu.Lock()
 			if !st.closed {
-				st.resize(pty.Winsize{Rows: binary.BigEndian.Uint16(p), Cols: binary.BigEndian.Uint16(p[2:])})
+				st.resized(c, ws)
 			}
 			st.mu.Unlock()
 		case frameKill:
