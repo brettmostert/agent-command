@@ -5,6 +5,7 @@ The [README](../README.md#features) lists what Agent Command does. This page say
 ## Sessions
 
 - **Sessions that last:** closing a pane only detaches. Only archiving ends a session, and agents can be unarchived and resumed.
+- **Clearing the archive:** acmd deletes what's been archived longer than `archive.clear_after`: archived sessions, and archived groups with nothing left in them. It's 14 days unless you change it in Settings → General ("Clear the archive after") or with `acmd config set archive.clear_after 720h`, and "Never" (`0`) keeps everything. To clear it yourself, an archived session's menu has **Delete…**, and the Archived header's menu has **Clear Archive…**. From a terminal, `acmd purge` (with `--older-than 30d` to keep newer ones). Deleting a group's last archived session deletes the group too, if it's archived. An agent's conversation is kept, so you can still resume it from Resume session. Each host clears its own archive.
 - **Runs in the background:** closing the main window keeps the app running, so the popup and Dock badge still work. Click the Dock icon to bring the window back, and press ⌘Q to quit.
 - **Live status** in the sidebar: busy, waiting on you, done, paused or error. That includes an agent you start by typing `claude` in a terminal.
 - **Panes:** split sessions horizontally and vertically to any depth. Sessions created with splits stay together as a set.
@@ -64,7 +65,7 @@ Open them with ⇧⌘J, or **Scheduled** in the status bar.
 ## Settings and upkeep
 
 - **Settings** (⌘,): every setting in one window.
-  - **General:** open at login, the menu bar icon, Agent Remote Control for new sessions, and warnings you dismissed.
+  - **General:** open at login, the menu bar icon, Agent Remote Control for new sessions, when to clear the archive, and warnings you dismissed.
   - **Harnesses:** what sessions and jobs run in: add, rename and remove them. Each is Claude or Antigravity with its own name, program and extra arguments. Each Claude harness has its own folder (`CLAUDE_CONFIG_DIR`, with a folder picker and New Folder), so two can be signed in to different accounts. `acmd harness` does the same from a terminal.
   - **Notifications:** what to be told about, how long a turn must take, how often per session, and the sound.
   - **Reply Popup:** on or off, what opens it, its style, and reading aloud.

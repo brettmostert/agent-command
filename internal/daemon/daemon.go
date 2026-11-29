@@ -278,6 +278,7 @@ func Run(ctx context.Context, cfg Config) error {
 	if !cfg.ClientOnly {
 		go d.background(ctx)
 		go d.scheduler(ctx)
+		go d.keepClearing(ctx) // a client-only daemon has no archive of its own
 	}
 	go d.keepForgetting(ctx)
 	go d.followEvents(ctx)

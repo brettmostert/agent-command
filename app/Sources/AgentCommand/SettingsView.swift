@@ -184,6 +184,20 @@ private struct GeneralSettings: View {
                 note: "Use Claude sessions from claude.ai and the Claude app, and Antigravity sessions from Antigravity's Remote Control. Applies to sessions started or resumed after the change. Remote sessions, between Agent Commands, are under Remote.",
                 key: "agent_remote_control", model: model, value: model.values.agentRemoteControl)
         }
+        Section {
+            Picker(selection: Binding(
+                get: { (GoDuration.seconds(model.values.clearAfter) ?? 0) / 86400 },
+                set: { model.set("archive.clear_after", $0 == 0 ? "0" : "\(Int(($0 * 24).rounded()))h") }
+            )) {
+                ForEach(model.clearChoices(current: model.values.clearAfter), id: \.self) { days in
+                    Text(SettingsModel.clearLabel(days: days)).tag(days)
+                }
+            } label: {
+                Text("Clear the archive after")
+                Text("Deletes archived sessions, and archived groups with nothing left in them. Agents' conversations are kept, so you can still resume them.")
+            }
+            .disabled(model.busy == "archive.clear_after")
+        }
         Section("Warnings") {
             LabeledContent("Warnings you've dismissed") {
                 Button("Show Them Again") { notifier.restoreDismissedWarnings() }

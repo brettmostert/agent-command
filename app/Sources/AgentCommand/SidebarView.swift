@@ -33,6 +33,10 @@ struct SidebarView: View {
     var archiveGroup: (SessionGroup) -> Void = { _ in }
     /// Asks, then deletes a group and archives its sessions.
     var deleteGroup: (SessionGroup) -> Void = { _ in }
+    /// Asks, then deletes an archived session for good.
+    var purge: (Session) -> Void = { _ in }
+    /// Asks, then deletes everything archived on this Mac for good.
+    var clearArchive: () -> Void = {}
     @State private var showArchived = false
 
     private var theme: AppTheme { .shared }
@@ -376,6 +380,11 @@ struct SidebarView: View {
             .padding(.bottom, 2)
             .contentShape(Rectangle())
             .onTapGesture { showArchived.toggle() }
+            .contextMenu {
+                let clear = store.clearable
+                Button("Clear Archive…") { clearArchive() }
+                    .disabled(clear.sessions.isEmpty && clear.groups.isEmpty)
+            }
             if showArchived {
                 ForEach(store.archivedSections) { section in
                     archivedHeader(section)
@@ -386,6 +395,9 @@ struct SidebarView: View {
                             .contextMenu {
                                 if session.can(.unarchive) {
                                     Button("Unarchive") { store.unarchive(session.id) }
+                                }
+                                if session.can(.purge) {
+                                    Button("Delete…") { purge(session) }
                                 }
                             }
                     }

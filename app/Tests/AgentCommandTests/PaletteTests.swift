@@ -246,3 +246,14 @@ private func entry(_ entries: [PaletteEntry], _ section: String, _ title: String
     let none = Palette.groupDeletePrompt(web, sessions: [])
     #expect(none.title == "Delete web?" && none.note == "It has no sessions.")
 }
+
+@Test func deletingFromTheArchiveSaysAnAgentsConversationIsKept() throws {
+    let agent = Palette.purgePrompt(try makeSession(id: "a", name: "auth", status: "archived"))
+    #expect(agent.title == "Delete auth for good?")
+    #expect(agent.note.contains("conversation is kept"))
+    let shell = Palette.purgePrompt(try makeSession(id: "t", name: "shell", harness: "terminal", status: "archived"))
+    #expect(shell.note == "This can't be undone.")
+    #expect(Palette.clearArchivePrompt(sessions: 2, groups: 1).title == "Delete 2 archived sessions and 1 empty archived group for good?")
+    #expect(Palette.clearArchivePrompt(sessions: 1, groups: 0).title == "Delete 1 archived session for good?")
+    #expect(Palette.clearArchivePrompt(sessions: 0, groups: 3).note.contains("archive.clear_after"))
+}

@@ -244,6 +244,25 @@ enum SidebarLayout {
         return out
     }
 
+    /// What Clear Archive deletes: this Mac's archived sessions, and its
+    /// archived groups with no session in them or in the groups inside them,
+    /// outermost only, since deleting a group takes the groups inside it. A
+    /// group a purge leaves empty goes with its last session, by the daemon.
+    static func clearable(sessions: [Session], groups: [SessionGroup]) -> (sessions: [Session], groups: [SessionGroup]) {
+        let purged = sessions.filter { $0.isArchived && $0.can(.purge) }
+        let local = groups.filter { $0.host.isEmpty }
+        var used = Set(sessions.compactMap { $0.hostName.isEmpty ? $0.groupKey : nil })
+        for group in local where used.contains(group.key) {
+            if let parent = group.parentKey { used.insert(parent) }
+        }
+        let empty = Set(local.filter { $0.isArchived && !used.contains($0.key) }.map(\.key))
+        let outer = local.filter { group in
+            guard empty.contains(group.key), !(group.parentKey.map(empty.contains) ?? false) else { return false }
+            return !local.contains { $0.parentKey == group.key && !empty.contains($0.key) }
+        }
+        return (purged, outer.sorted(by: inOrder))
+    }
+
     private static func sessionRows(_ sessions: [Session], sets: [[String]]) -> [SidebarRow] {
         let byID = Dictionary(sessions.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         return PaneSets.rows(order: sessions.map(\.id), sets: sets).compactMap { row in

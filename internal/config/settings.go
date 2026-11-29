@@ -132,6 +132,9 @@ var Specs = []Spec{
 	{Key: "clients.forget_after", Type: TypeDuration, Default: "720h", Where: WhereHost,
 		Description: `Forget an app or other client not seen for this long: its layout, notification choices and dismissed warnings. "0" keeps them for good.`,
 		get:         func(c Config) any { return c.Clients.ForgetAfter }},
+	{Key: "archive.clear_after", Type: TypeDuration, Default: "336h", Where: WhereHost,
+		Description: `Delete sessions archived this long ago, and archived groups this old that have no sessions left. An agent's conversation is kept, so its session can still be resumed. "0" keeps the archive for good.`,
+		get:         func(c Config) any { return c.Archive.ClearAfter }},
 
 	{Key: "inbox.permission_answers", Type: TypeChoice, Default: AnswersPeople,
 		Choices: []string{AnswersPeople, AnswersOutsideSessions, AnswersAnyone}, Where: WhereHost,

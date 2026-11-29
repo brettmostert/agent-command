@@ -147,7 +147,8 @@ func (d *Daemon) mutateOne(ctx context.Context, m ipc.Mutation) error {
 	}
 }
 
-// purge deletes an archived session for good (d.mu is held).
+// purge deletes an archived session for good, and its group if that's
+// archived and now empty (d.mu is held). The agent's conversation is kept.
 func (d *Daemon) purge(ctx context.Context, id string) error {
 	sess, err := d.store.Session(ctx, id)
 	if err != nil {
@@ -160,7 +161,8 @@ func (d *Daemon) purge(ctx context.Context, id string) error {
 		return err
 	}
 	d.forget(id)
-	return nil
+	_, err = d.dropIfEmpty(ctx, sess.GroupID)
+	return err
 }
 
 func nameOf(s *core.Session) string {

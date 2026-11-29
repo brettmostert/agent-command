@@ -36,6 +36,22 @@ type Config struct {
 	Updates        Updates `toml:"updates"`
 	Clients        Clients `toml:"clients"`
 	Inbox          Inbox   `toml:"inbox"`
+	Archive        Archive `toml:"archive"`
+}
+
+// Archive is the [archive] section: archived sessions and groups.
+type Archive struct {
+	// ClearAfter deletes what's been archived this long ("0": never).
+	ClearAfter string `toml:"clear_after"`
+}
+
+// ClearAfterDuration is ClearAfter, 0 for never (or when it doesn't parse).
+func (a Archive) ClearAfterDuration() time.Duration {
+	d, err := time.ParseDuration(a.ClearAfter)
+	if err != nil || d < 0 {
+		return 0
+	}
+	return d
 }
 
 // Inbox is the [inbox] section.
@@ -151,6 +167,7 @@ func Default() Config {
 		Notify: Notify{Enabled: true, OnWaiting: true, OnError: true, OnDone: true,
 			DoneMinDuration: "10s", Cooldown: "20s", Sound: "default", Route: RouteOne},
 		Clients: Clients{ForgetAfter: "720h"},
+		Archive: Archive{ClearAfter: "336h"},
 		Inbox:   Inbox{PermissionAnswers: AnswersPeople},
 		Editor:  Editor{RunIn: "background", Target: "cwd"},
 		Speech:  Speech{Voice: "af_heart:0.6,af_bella:0.4", Speed: 1.0},
@@ -242,6 +259,12 @@ route = "one"
 # Forget an app or other client not seen for this long: its layout,
 # notification choices and dismissed warnings. "0" keeps them for good.
 forget_after = "720h"
+
+[archive]
+# Delete sessions archived this long ago (336h is 14 days), and archived
+# groups this old that have no sessions left. An agent's conversation is
+# kept, so its session can still be resumed. "0" keeps the archive for good.
+clear_after = "336h"
 
 [inbox]
 # Who may answer a permission prompt on this machine: "people" refuses an

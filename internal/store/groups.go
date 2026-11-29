@@ -202,3 +202,11 @@ func scanGroup(row scanner) (*core.Group, error) {
 	g.CreatedAt, g.ArchivedAt = fromMS(created), fromMS(archivedAt)
 	return &g, nil
 }
+
+// GroupIsEmpty says whether no session and no group is in group id.
+func (s *Store) GroupIsEmpty(ctx context.Context, id string) (bool, error) {
+	var n int
+	err := s.q.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM sessions WHERE group_id = ?)
+		+ (SELECT count(*) FROM groups WHERE parent_id = ?)`, id, id).Scan(&n)
+	return n == 0, err
+}

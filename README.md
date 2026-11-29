@@ -14,6 +14,7 @@ Run Claude Code and Antigravity sessions, and terminals, side by side, in a nati
 **Sessions**
 
 - **Sessions that last:** closing a pane or quitting the app only detaches. Archiving ends a session, and agents can be unarchived and resumed.
+- **The archive clears itself:** what's been archived for 14 days is deleted, or clear it yourself. An agent's conversation is kept, so it can still be resumed.
 - **Live status** for every session, even an agent you start by typing `claude` in a terminal.
 - **Panes and sets:** split sessions to any depth. Sessions made from splits stay together as a set.
 - **Terminals** sit beside agent sessions, and last the same way.

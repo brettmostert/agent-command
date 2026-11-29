@@ -564,11 +564,11 @@ func TestConfirmAndHelpers(t *testing.T) {
 
 func TestPurge(t *testing.T) {
 	env(t)
-	if out := mustRun(t, "purge", "--yes"); !strings.Contains(out, "No archived sessions to purge.") {
+	if out := mustRun(t, "purge", "--yes"); !strings.Contains(out, "Nothing archived to purge.") {
 		t.Errorf("nothing archived:\n%s", out)
 	}
 	mustRun(t, "archive", "c-docs", "--yes")
-	if out := mustRun(t, "purge", "--older-than", "30d", "--yes"); !strings.Contains(out, "No archived sessions") {
+	if out := mustRun(t, "purge", "--older-than", "30d", "--yes"); !strings.Contains(out, "Nothing archived") {
 		t.Errorf("recently archived purged:\n%s", out)
 	}
 	if _, err := acmd(t, "purge"); err == nil || !strings.Contains(err.Error(), "--yes") {
@@ -579,6 +579,24 @@ func TestPurge(t *testing.T) {
 	}
 	if rows := listJSON(t, "--archived"); len(rows) != 2 {
 		t.Errorf("%d sessions left", len(rows))
+	}
+	// An archived group goes with its last session; one that was already
+	// empty goes too, with the groups inside it. A live group stays.
+	mustRun(t, "move", "c-auth", "--new-group", "done")
+	done := groupID(t, "done")
+	mustRun(t, "group", "create", "empty")
+	empty := groupID(t, "empty")
+	mustRun(t, "group", "create", "inner", "--parent", empty)
+	mustRun(t, "group", "create", "live")
+	mustRun(t, "group", "archive", done, "--yes")
+	mustRun(t, "group", "archive", empty, "--yes")
+	out := mustRun(t, "purge", "--yes")
+	if !strings.Contains(out, "Deleted 1 empty archived group(s).") || !strings.Contains(out, "Purged 1 session(s).") {
+		t.Errorf("purge with groups:\n%s", out)
+	}
+	if got := mustRun(t, "group", "list", "--archived"); strings.Contains(got, "done") || strings.Contains(got, "empty") ||
+		strings.Contains(got, "inner") || !strings.Contains(got, "live") {
+		t.Errorf("groups left:\n%s", got)
 	}
 	for _, bad := range []string{"x", "-1d", "-5h"} {
 		if _, err := acmd(t, "purge", "--older-than", bad, "--yes"); err == nil {

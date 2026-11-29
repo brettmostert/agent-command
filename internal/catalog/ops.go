@@ -125,7 +125,7 @@ func localOps() []Op {
 		mut(act(ipc.MutFinish, "Stops a session's agent and marks it finished.", entities, nil, nil)),
 		mut(act(ipc.MutUnarchive, "Unarchives sessions.", entities, nil, ipc.Results{})),
 		mut(act(ipc.MutMove, "Moves sessions to a group, or (with no group) out of theirs.", entities, nil, ipc.Results{})),
-		mut(Op{Name: ipc.MutPurge, Description: "Deletes archived sessions for good, with their conversations.",
+		mut(Op{Name: ipc.MutPurge, Description: "Deletes archived sessions for good, and an archived group each leaves empty. The agent's conversation is kept, so the session can still be resumed.",
 			Scope: ScopeAdmin, Kind: KindDestructive, Grant: entities, Output: ipc.Results{}}),
 		mut(admin(ipc.MutRemote, "Turns sessions' Remote switch on or off: whether clients of Hosting may see and use them.", entities, nil, ipc.Results{})),
 
