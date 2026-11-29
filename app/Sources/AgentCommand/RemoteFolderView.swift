@@ -71,6 +71,13 @@ struct RemoteFolderView: View {
                         if rows.indices.contains(model.selected) { proxy.scrollTo(rows[model.selected].id) }
                     }
                 }
+                if model.offersMute {
+                    Toggle(MuteList.checkboxTitle, isOn: Binding(get: { model.mute }, set: { model.mute = $0 }))
+                        .toggleStyle(.checkbox)
+                        .foregroundStyle(theme.fg)
+                        .padding(.horizontal, 24)
+                        .padding(.top, 12)
+                }
                 Text(RemoteFolderChooser.hint)
                     .font(AppFont.ui(11))
                     .foregroundStyle(theme.dim)

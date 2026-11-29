@@ -194,10 +194,11 @@ final class PopupController {
     var hasKeyboard: Bool { panel?.isKeyWindow == true }
 
     /// Takes new items: opens if one of them should, unless you're in the app.
+    /// A muted session's items never open it (MuteList).
     func itemsArrived(_ items: [InboxItem]) {
         let settings = PopupSettings.shared
         guard settings.enabled, !store.isInMainWindow,
-            let first = items.first(where: { settings.opens.opens(forItem: $0.kind) })
+            let first = Self.opener(items, opens: settings.opens, isMuted: store.isMuted(sessionID:))
         else { return }
         if let panel {
             // It may have gone behind another app.
@@ -205,6 +206,12 @@ final class PopupController {
         } else {
             show(focus: false, cursor: first)
         }
+    }
+
+    /// The first item that opens the popup: of a kind it opens for, from a
+    /// session that isn't muted.
+    static func opener(_ items: [InboxItem], opens: PopupOpens, isMuted: (String) -> Bool) -> InboxItem? {
+        items.first { opens.opens(forItem: $0.kind) && !isMuted($0.sessionID) }
     }
 
     /// The app came to the front. The overlay is for when you're elsewhere; a window

@@ -170,6 +170,7 @@ struct SidebarView: View {
                               isCursor: store.sidebarFocused && store.cursorID == headerID,
                               isMarked: store.markedIDs.contains(headerID),
                               isFocused: store.options.focused == group.key,
+                              muted: store.muteReason(group),
                               toggle: { store.toggleCollapsed(group.key) })
             .id(headerID)
             .contentShape(Rectangle())
@@ -183,6 +184,7 @@ struct SidebarView: View {
                 } else {
                     Button("Focus") { store.focusGroup(group.key) }
                 }
+                groupMuteButton(group)
                 Button("Rename…") { renameGroup(group) }
                 if group.isFolder {
                     Button("Change Path…") { chooseGroupPath(group) }
@@ -268,6 +270,24 @@ struct SidebarView: View {
         }
     }
 
+    /// Mute or Unmute; greyed out when its group mutes it.
+    @ViewBuilder private func sessionMuteButton(_ session: Session) -> some View {
+        switch store.muteReason(session) {
+        case .group: Button("Muted by Group") {}.disabled(true)
+        case .itself: Button("Unmute") { store.setMuted(store.actionTargets(forRow: session).map(\.id), false) }
+        case nil: Button("Mute") { store.setMuted(store.actionTargets(forRow: session).map(\.id), true) }
+        }
+    }
+
+    /// The same for a group: one inside a muted group is muted by it.
+    @ViewBuilder private func groupMuteButton(_ group: SessionGroup) -> some View {
+        switch store.muteReason(group) {
+        case .group: Button("Muted by Group") {}.disabled(true)
+        case .itself: Button("Unmute") { store.setGroupMuted(group.key, false) }
+        case nil: Button("Mute") { store.setGroupMuted(group.key, true) }
+        }
+    }
+
     @ViewBuilder private func sessionRow(_ session: Session, link: SetLink) -> some View {
                         let row = (session: session, link: link)
                         let place = store.place(of: session, clients: attached)
@@ -289,7 +309,8 @@ struct SidebarView: View {
                             number: store.sidebarFocused ? numbers[session.id] : nil,
                             showsFolder: true,
                             place: place,
-                            scheduled: session.scheduledNote(jobs: store.jobs))
+                            scheduled: session.scheduledNote(jobs: store.jobs),
+                            muted: store.muteReason(session))
                             .id(session.id)
                             .contentShape(Rectangle())
                             .simultaneousGesture(TapGesture().onEnded { clickRow(session) })
@@ -303,6 +324,7 @@ struct SidebarView: View {
                                     Button("Open in Editor") { openInEditor(session) }
                                 }
                                 Button("Rename…") { rename(session) }
+                                sessionMuteButton(session)
                                 if place.canToggleRemote {
                                     Button(session.isRemote ? "Turn Remote Off" : "Turn Remote On") {
                                         setRemote(session, !session.isRemote)
@@ -415,6 +437,22 @@ struct SidebarView: View {
 
 /// A group's line in the sidebar: open or collapsed, its colour and name, how
 /// many sessions it lists, and, collapsed, what in it needs you.
+/// A muted session's or group's crossed-out bell, saying why on hover.
+struct MutedMark: View {
+    let reason: MuteList.Reason
+    var isSelected = false
+
+    private var theme: AppTheme { .shared }
+
+    var body: some View {
+        Image(systemName: "bell.slash")
+            .font(AppFont.ui(10))
+            .foregroundStyle(isSelected ? theme.bg : theme.dim)
+            .help(reason == .itself ? "Muted: no popup or banner" : "Muted by its group: no popup or banner")
+            .accessibilityLabel("muted")
+    }
+}
+
 struct GroupHeaderRow: View {
     let header: GroupHeader
     var isSelected = false
@@ -422,6 +460,8 @@ struct GroupHeaderRow: View {
     var isMarked = false
     /// It's the group you focused.
     var isFocused = false
+    /// Why it's muted here, if it is.
+    var muted: MuteList.Reason? = nil
     /// Collapses or expands it: what its arrow does.
     var toggle: () -> Void = {}
 
@@ -486,6 +526,9 @@ struct GroupHeaderRow: View {
                 .foregroundStyle(isSelected ? theme.bg : Self.color(header.group.color, theme: theme)).lineLimit(1)
             if isFocused {
                 Text("focused").font(AppFont.ui(11)).foregroundStyle(isSelected ? theme.bg : theme.dim)
+            }
+            if let muted {
+                MutedMark(reason: muted, isSelected: isSelected)
             }
             Spacer(minLength: 0)
             if header.collapsed, let urgent = header.urgent {
@@ -552,6 +595,8 @@ struct SessionRow: View {
     /// A scheduled job started or continues it (Session.scheduledNote): a clock
     /// beside its name, with this as its tooltip.
     var scheduled: String? = nil
+    /// Why it's muted here, if it is: a crossed-out bell beside its name.
+    var muted: MuteList.Reason? = nil
 
     private var theme: AppTheme { .shared }
 
@@ -560,7 +605,7 @@ struct SessionRow: View {
     }
 
     private var accessibilityName: String {
-        [session.displayName, scheduled == nil ? nil : "scheduled", place?.hostBadge].compactMap { $0 }.joined(separator: ", ")
+        [session.displayName, scheduled == nil ? nil : "scheduled", muted == nil ? nil : "muted", place?.hostBadge].compactMap { $0 }.joined(separator: ", ")
     }
 
     /// A host's folder is as it gave it: this Mac's home means nothing there.
@@ -591,6 +636,9 @@ struct SessionRow: View {
                             .foregroundStyle(isSelected ? theme.bg : theme.magenta)
                             .help(scheduled)
                             .accessibilityHidden(true)
+                    }
+                    if let muted {
+                        MutedMark(reason: muted, isSelected: isSelected)
                     }
                     Spacer(minLength: 4)
                     if unread > 0 {

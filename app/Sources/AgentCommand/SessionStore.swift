@@ -97,6 +97,10 @@ final class SessionStore {
     var options = SidebarOptions.load() {
         didSet { if options != oldValue { options.save(defaults) } }
     }
+    /// What this app has muted (MuteList); kept for next time.
+    var muted = MuteList.load() {
+        didSet { if muted != oldValue { muted.save(defaults) } }
+    }
     @ObservationIgnored var defaults = UserDefaults.standard
     /// The daemon's Remote host ops; tests swap its calls.
     @ObservationIgnored var remoteClient = RemoteHostsClient()
@@ -789,10 +793,30 @@ final class SessionStore {
         mutateGroup(GroupMutation(kind: "group.color", on: group.host, group_id: group.id, color: color), failure: "Couldn't change the group's colour")
     }
 
+    // MARK: Mute
+
+    /// Why the session is muted here (MuteList.Reason), or nil when it isn't.
+    func muteReason(_ session: Session) -> MuteList.Reason? { muted.reason(session: session, groups: groups) }
+
+    /// Why the group is muted here, or nil when it isn't.
+    func muteReason(_ group: SessionGroup) -> MuteList.Reason? { muted.reason(group: group, groups: groups) }
+
+    /// Whether the session with id is muted: it opens no popup and posts no banner.
+    func isMuted(sessionID id: String) -> Bool { session(id: id).map { muteReason($0) != nil } ?? false }
+
+    func setMuted(_ ids: [String], _ on: Bool) {
+        var list = muted
+        for id in ids { list.setSession(id, muted: on) }
+        muted = list
+    }
+
+    func setGroupMuted(_ key: String, _ on: Bool) { muted.setGroup(key, muted: on) }
+
     /// Deletes a group, and archives its sessions: to keep one, move it out first.
     func deleteGroup(_ key: String) {
         guard let group = group(key: key) else { return }
         if selectedGroupKey == key { selectedGroupKey = nil }
+        muted.setGroup(key, muted: false)
         mutateGroup(GroupMutation(kind: "group.delete", on: group.host, group_id: group.id), failure: "Couldn't delete the group")
     }
 
@@ -872,7 +896,7 @@ final class SessionStore {
     /// setWith puts it in a set with that session, for a split.
     /// group is the id of the group it goes in; nil is no group.
     func newSession(harness: Harness, in folder: String, remote: Bool? = nil, setWith: String? = nil, group: String? = nil,
-                    placed: ((Session) -> Void)? = nil) {
+                    mute: Bool = false, placed: ((Session) -> Void)? = nil) {
         nonisolated struct New: Encodable {
             let cwd: String
             let harness_id: String
@@ -888,6 +912,7 @@ final class SessionStore {
             return session
         } done: { session in
             self.adopt(session)
+            if mute { self.setMuted([session.id], true) }
             if let placed {
                 placed(session)
             } else {
@@ -920,10 +945,11 @@ final class SessionStore {
     /// setWith puts it in a set with that session from the same host, and placed
     /// then puts it in the panes instead of selecting it: a split.
     func newRemoteSession(host: String, dir: String, harness: Harness?, setWith: String? = nil, group: String? = nil,
-                          placed: ((Session) -> Void)? = nil, done: @escaping (String?) -> Void = { _ in }) {
+                          mute: Bool = false, placed: ((Session) -> Void)? = nil, done: @escaping (String?) -> Void = { _ in }) {
         remoteClient.newSession(host: host, dir: dir, harness: harness?.request, setWith: setWith, group: group) { [weak self] result in
             switch result {
             case .success(let session):
+                if mute { self?.setMuted([session.id], true) }
                 if let placed {
                     self?.adopt(session)
                     placed(session)
