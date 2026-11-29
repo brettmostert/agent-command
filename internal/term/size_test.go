@@ -120,6 +120,11 @@ func TestLosingFocusDoesNotTakeTheSize(t *testing.T) {
 	attachSized(t, sock, 30, 100)
 	a.in <- []byte(focusOut)
 	settle()
+	// A shell without line editing (dash) keeps the report on its line:
+	// clear it (Ctrl+U) before asking.
+	if err := Send(sock, []byte{0x15}); err != nil {
+		t.Fatal(err)
+	}
 	wantSize(t, sock, a.out, "30x100")
 }
 
