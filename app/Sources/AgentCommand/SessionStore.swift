@@ -182,6 +182,12 @@ final class SessionStore {
         SidebarLayout.newSessionGroup(selectedGroup: selectedGroupKey, selected: selected, focused: options.focused, groups: groups)
     }
 
+    /// Where ⌘N starts a session: its host, folder and group (SidebarLayout.newSessionPlace).
+    var newSessionPlace: NewSessionPlace {
+        SidebarLayout.newSessionPlace(selectedGroup: selectedGroupKey, selected: selected, focused: options.focused,
+                                      groups: groups, sessions: sessions)
+    }
+
     /// The Archived section, by group.
     var archivedSections: [ArchivedSection] { SidebarLayout.archivedSections(sessions: archived, groups: allGroups) }
 
@@ -941,11 +947,12 @@ final class SessionStore {
         mutateMany("session.remote", ids, flag: on, failure: on ? "Couldn't make Remote" : "Couldn't turn Remote off for")
     }
 
-    /// Starts a session on a host, then shows it here. done gets why it couldn't, if it couldn't.
+    /// Starts a session on a host, then shows it here. done gets why it couldn't,
+    /// if it couldn't; without done, that shows as the app's problem.
     /// setWith puts it in a set with that session from the same host, and placed
     /// then puts it in the panes instead of selecting it: a split.
     func newRemoteSession(host: String, dir: String, harness: Harness?, setWith: String? = nil, group: String? = nil,
-                          mute: Bool = false, placed: ((Session) -> Void)? = nil, done: @escaping (String?) -> Void = { _ in }) {
+                          mute: Bool = false, placed: ((Session) -> Void)? = nil, done: ((String?) -> Void)? = nil) {
         remoteClient.newSession(host: host, dir: dir, harness: harness?.request, setWith: setWith, group: group) { [weak self] result in
             switch result {
             case .success(let session):
@@ -956,9 +963,9 @@ final class SessionStore {
                 } else {
                     self?.focus(session)
                 }
-                done(nil)
+                done?(nil)
             case .failure(let failure):
-                done(errorText(failure))
+                if let done { done(errorText(failure)) } else { self?.problem = "Couldn't start the session on \(host): \(errorText(failure))" }
             }
         }
     }

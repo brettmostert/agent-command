@@ -132,6 +132,22 @@ nonisolated enum SidebarRow: Equatable, Identifiable {
 
 /// Lays out the sidebar from the daemon's structure and this app's options. It
 /// has no dependencies, so it can be checked on its own.
+/// Where ⌘N starts a session (SidebarLayout.newSessionPlace): a host ("" is
+/// this Mac), a folder on it (nil: ask), and a group (nil: none).
+nonisolated struct NewSessionPlace: Equatable {
+    let host: String
+    let path: String?
+    let group: SessionGroup?
+
+    /// The folder ⌘N starts in without asking, or nil to ask. On this Mac a
+    /// missing folder asks, except a folder group's path: the daemon makes it again.
+    func folder(exists: (String) -> Bool) -> String? {
+        guard let path else { return nil }
+        if !host.isEmpty || exists(path) || group?.path == path { return path }
+        return nil
+    }
+}
+
 enum SidebarLayout {
     /// The rows: in group view, once there's a group or a host, each machine's
     /// group headers, then a quiet "No group" line over its sessions in no
@@ -219,6 +235,20 @@ enum SidebarLayout {
         if let found = group(selectedGroup) { return found }
         if let selected { return group(selected.groupKey) }
         return group(focused)
+    }
+
+    /// Where ⌘N starts a session: a selected group header's host and closest
+    /// path; else the selected session's host and folder, in its group; else
+    /// the focused group's. With no folder, ⌘N asks for one.
+    static func newSessionPlace(selectedGroup: String?, selected: Session?, focused: String?,
+                                groups: [SessionGroup], sessions: [Session]) -> NewSessionPlace {
+        let group = newSessionGroup(selectedGroup: selectedGroup, selected: selected, focused: focused, groups: groups)
+        let closest = group.flatMap { closestPath($0, groups: groups, sessions: sessions) }
+        let onHeader = selectedGroup != nil && group?.key == selectedGroup
+        if let selected, !onHeader {
+            return NewSessionPlace(host: selected.hostName, path: selected.cwd.isEmpty ? closest : selected.cwd, group: group)
+        }
+        return NewSessionPlace(host: group?.host ?? "", path: closest, group: group)
     }
 
     /// The Archived section: each machine's groups with archived sessions, or

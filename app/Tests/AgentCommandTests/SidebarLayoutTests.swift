@@ -406,6 +406,46 @@ extension UsesSharedSpeech.GroupCallsTests {
     #expect(found == onStudio, "a host's group, for a session on that host")
 }
 
+@Test func commandNStartsInTheSelectedGroupsPathElseTheSelectedSessionsFolder() throws {
+    let auth = try session("zz", group: "c", cwd: "/w/api/auth")
+    func place(_ selectedGroup: String?, _ selected: Session?, _ focused: String? = nil,
+               sessions: [Session] = []) -> NewSessionPlace {
+        SidebarLayout.newSessionPlace(selectedGroup: selectedGroup, selected: selected, focused: focused,
+                                      groups: family, sessions: sessions)
+    }
+    #expect(place("p", nil) == NewSessionPlace(host: "", path: "/w/api", group: family[0]), "a folder's header: its path")
+    #expect(place(nil, auth) == NewSessionPlace(host: "", path: "/w/api/auth", group: family[1]),
+            "a session: its folder, in its group")
+    #expect(place(nil, try session("a", group: "p", cwd: "/w/api/auth")).path == "/w/api/auth",
+            "a session in a folder: its own folder, not the folder's path")
+    #expect(place(nil, try session("b", cwd: "/w/loose")) == NewSessionPlace(host: "", path: "/w/loose", group: nil),
+            "a session in no group: its folder, in no group")
+    #expect(place("c", nil, sessions: [auth]).path == "/w/api/auth", "a group's header: its newest session's folder")
+    #expect(place(nil, nil, "p").path == "/w/api", "nothing selected: the focused group's path")
+    #expect(place("o", nil).path == nil, "a group with no path or sessions: ask")
+    #expect(place(nil, nil) == NewSessionPlace(host: "", path: nil, group: nil), "nothing at all: ask")
+
+    var onStudio = try session("s", cwd: "/srv/app")
+    onStudio.host = "studio"
+    #expect(place(nil, onStudio) == NewSessionPlace(host: "studio", path: "/srv/app", group: nil),
+            "a host's session in no group: on that host, in its folder")
+    let ops = SessionGroup(id: "g", name: "ops", host: "studio", path: "/srv")
+    let fromHeader = SidebarLayout.newSessionPlace(selectedGroup: ops.key, selected: nil, focused: nil, groups: [ops], sessions: [])
+    #expect(fromHeader == NewSessionPlace(host: "studio", path: "/srv", group: ops), "a host's folder: on that host, at its path")
+}
+
+@Test func commandNAsksOnlyWhenItCantStartInAFolder() {
+    let folder = SessionGroup(id: "p", name: "Backend", path: "/w/api")
+    let none: (String) -> Bool = { _ in false }
+    #expect(NewSessionPlace(host: "", path: "/w/x", group: nil).folder { $0 == "/w/x" } == "/w/x", "a folder that's there")
+    #expect(NewSessionPlace(host: "", path: "/w/x", group: nil).folder(exists: none) == nil, "a missing folder on this Mac asks")
+    #expect(NewSessionPlace(host: "", path: "/w/api", group: folder).folder(exists: none) == "/w/api",
+            "a folder group's missing path: the daemon makes it again")
+    #expect(NewSessionPlace(host: "studio", path: "/srv", group: nil).folder(exists: none) == "/srv",
+            "a host checks its own folders")
+    #expect(NewSessionPlace(host: "", path: nil, group: folder).folder { _ in true } == nil, "no folder asks")
+}
+
 @Test func theArchivedSectionShowsEachSessionUnderItsGroup() throws {
     func archived(_ id: String, _ group: String?) throws -> Session { try session(id, group: group, status: "archived") }
     let empty = SessionGroup(id: "gone", name: "gone", archivedAt: "2026-11-02T00:00:00Z", order: 1)

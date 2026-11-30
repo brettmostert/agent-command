@@ -23,7 +23,7 @@ The [README](../README.md#features) lists what Agent Command does. This page say
 - **Nesting:** a group or folder can be inside another, two levels deep. **Move Into ▸** and **Move to Top Level** are in a group's menu and the palette.
 - **Colours:** the theme's 12, 12 fixed colours, or **Custom…**. New groups take the theme's colours in turn, and a new child starts in its parent's colour.
 - **Archive** a group to archive it and all its sessions at once, after a confirmation. **Delete** a group to archive its sessions. To keep a session, move it out first.
-- **⌘N** starts a session in the group you're in. **⇧⌘N** picks the harness, where it runs and its group on one screen.
+- **⌘N** starts a session where you are, without asking: in the selected session's folder, or the selected group's path, on its host. It asks for a folder only when it can't tell one. ⌘T does the same for a terminal. **⇧⌘N** picks the harness, where it runs, its group and its folder.
 
 ## Attention
 
