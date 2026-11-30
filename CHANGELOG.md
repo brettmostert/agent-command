@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.104.0](https://github.com/brettmostert/agent-command/compare/v0.103.3...v0.104.0) (2026-11-30)
+
+
+### Features
+
+* release notes after an update, and Help → Release Notes ([#248](https://github.com/brettmostert/agent-command/issues/248)) ([6515717](https://github.com/brettmostert/agent-command/commit/651571768ea11272c547875b13e0babc4b633064))
+* scheduled jobs reuse a new session, make a group or folder, and take fewer settings ([#246](https://github.com/brettmostert/agent-command/issues/246)) ([89a6282](https://github.com/brettmostert/agent-command/commit/89a6282f91b339486920e7c38887d32576ba8f61))
+
 ## [0.103.3](https://github.com/brettmostert/agent-command/compare/v0.103.2...v0.103.3) (2026-11-29)
 
 
