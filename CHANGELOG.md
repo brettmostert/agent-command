@@ -54,7 +54,7 @@
 
 ### ⚠ BREAKING CHANGES
 
-* session.list replaces conversations: resume a Remote host's sessions, filter by where, harness names ([#224](https://github.com/brettmostert/agent-command/issues/224))
+* The `conversations` op and its `Conversation` type are gone. Use `session.list` with `resumable`, or `acmd list --resumable`, instead. A script or client that calls `conversations` must change. ([#224](https://github.com/brettmostert/agent-command/issues/224))
 
 ### Features
 
@@ -72,7 +72,7 @@
 
 ### ⚠ BREAKING CHANGES
 
-* commands take ids only, acmd find, and each client keeps its own view ([#220](https://github.com/brettmostert/agent-command/issues/220))
+* Commands pick sessions and groups by id only: names, list numbers and prefixes no longer pick anything. `acmd find <name>` and `acmd group find <name>` print the ids. `acmd view-mode`, `acmd sort` and `acmd group collapse` and `expand` are gone: `acmd list` takes `--mode`, `--sort` and `--filter`. `acmd new --group` and `acmd move` take a group id, and `--new-group <name>` makes a group. ([#220](https://github.com/brettmostert/agent-command/issues/220))
 
 ### Features
 
@@ -222,7 +222,7 @@
 
 ### ⚠ BREAKING CHANGES
 
-* the cask installs the acmd formula, and the app uses brew's acmd ([#170](https://github.com/brettmostert/agent-command/issues/170))
+* The cask now installs acmd as the `brettmostert/tap/acmd` formula, and the app runs Homebrew's acmd. `acmd init --hook-binary` and `acmd uninstall --brew` are gone. To remove acmd, run `acmd uninstall` before `brew uninstall acmd`. ([#170](https://github.com/brettmostert/agent-command/issues/170))
 
 ### Features
 
@@ -261,7 +261,7 @@
 
 ### ⚠ BREAKING CHANGES
 
-* harnesses: more than one Claude account, each with its own folder ([#158](https://github.com/brettmostert/agent-command/issues/158))
+* Claude and Antigravity settings move into harnesses: Settings → Harnesses in the app, or `acmd harness`. The daemon moves `claude_command`, `claude_args`, `agy_command` and `agy_args` out of config.toml for you, once. The local protocol and the host API go to version 2, so update every machine and client: an older one is told to update. ([#158](https://github.com/brettmostert/agent-command/issues/158))
 
 ### Features
 
@@ -862,7 +862,7 @@
 
 ### ⚠ BREAKING CHANGES
 
-* the formula becomes a cask, and acmd no longer integrates with Kitty or Ghostty. Run `acmd uninstall` from the old version first, then `brew uninstall agent-command`.
+* the formula becomes a cask, and acmd no longer integrates with Kitty or Ghostty. Run `acmd uninstall` from the old version first, then `brew uninstall agent-command`. ([84820e0](https://github.com/brettmostert/agent-command/commit/84820e03c14953b5bc1e5cef9c3bf00913d806df))
 
 ### Features
 
@@ -887,7 +887,7 @@
 
 ### ⚠ BREAKING CHANGES
 
-* **speech:** remove the Python speech engine; install and uninstall clean up old Python setups
+* **speech:** The Python speech engine and the `[speech] engine` setting are gone: speech runs on the Core ML engine, `acmd-speech`. Run `acmd speech install` to set it up. It removes an old Python setup and frees its space. ([cec7cf3](https://github.com/brettmostert/agent-command/commit/cec7cf33493d71397233885c29a2ddc69c3dec25))
 
 ### Features
 

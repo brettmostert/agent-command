@@ -45,6 +45,7 @@ var minimums = map[string]float64{
 	"RemoteHosts.swift":         90,
 	"RemoteHostsClient.swift":   90,
 	"RemoteSettingsModel.swift": 90,
+	"ReleaseNotes.swift":        95,
 	"Report.swift":              95,
 	// The rest opens panels and runs timers.
 	"ScheduledModel.swift":   80,

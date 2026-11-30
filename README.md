@@ -65,6 +65,7 @@ Run Claude Code and Antigravity sessions, and terminals, side by side, in a nati
 
 - **Settings** (⌘,): every setting in one window, backed by `config.toml`. A change applies straight away.
 - **Upgrades:** the app upgrades acmd when it's older, and sessions keep running.
+- **Release notes:** after an update, the app shows what changed once, with a link to each change's PR, and says first what to expect when a release breaks something. Help → Release Notes opens them again, and `acmd release-notes` prints them anywhere.
 - **Bug reports:** open a filled-in GitHub issue, with a scrubbed daemon log if you choose.
 
 **Platforms**

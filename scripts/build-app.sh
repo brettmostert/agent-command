@@ -32,6 +32,9 @@ cp "$bin/AgentCommand" "$app/Contents/MacOS/Agent Command"
 make -C "$root" speech-helper SPEECH_OUT="$dist/acmd-speech"
 cp -R "$root/app/Sources/AgentCommand/Resources/Fonts" "$app/Contents/Resources/Fonts"
 cp "$root/packaging/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"
+# The release notes, from CHANGELOG.md through the acmd just built. The app keeps
+# its own, since it and Homebrew's acmd can be at different versions.
+"$dist/agent-command" release-notes --json >"$app/Contents/Resources/release-notes.json"
 mkdir -p "$app/Contents/Resources/ghostty"
 cp -R "$root/app/vendor/ghostty-resources/themes" "$app/Contents/Resources/ghostty/themes"
 

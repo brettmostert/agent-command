@@ -1,0 +1,70 @@
+[
+  {
+    "version": "0.3.0",
+    "date": "2026-11-28",
+    "url": "https://github.com/brettmostert/agent-command/releases/tag/v0.3.0",
+    "breaking": [
+      {
+        "kind": "breaking",
+        "text": "The `conversations` op is gone. Use `session.list` with `resumable` instead.",
+        "pr": 224,
+        "url": "https://github.com/brettmostert/agent-command/pull/224"
+      },
+      {
+        "kind": "breaking",
+        "text": "`acmd sort` is gone: `acmd list --sort` sorts."
+      }
+    ],
+    "changes": [
+      {
+        "kind": "feature",
+        "text": "session.list replaces conversations",
+        "pr": 224,
+        "url": "https://github.com/brettmostert/agent-command/pull/224"
+      },
+      {
+        "kind": "feature",
+        "scope": "app",
+        "text": "mark Claude rows (PAN-39)",
+        "url": "https://github.com/brettmostert/agent-command/commit/a40efe07ffb3c9bc40e8e3e7a54e5b01f0a8a970"
+      },
+      {
+        "kind": "fix",
+        "text": "the pane in use sets a terminal's size",
+        "pr": 240,
+        "url": "https://github.com/brettmostert/agent-command/pull/240"
+      }
+    ]
+  },
+  {
+    "version": "0.2.1",
+    "date": "2026-11-02",
+    "url": "https://github.com/brettmostert/agent-command/releases/tag/v0.2.1",
+    "changes": [
+      {
+        "kind": "performance",
+        "scope": "daemon",
+        "text": "snapshot without copying",
+        "pr": 12,
+        "url": "https://github.com/brettmostert/agent-command/pull/12"
+      },
+      {
+        "kind": "revert",
+        "text": "\"feat: a thing\"",
+        "url": "https://github.com/brettmostert/agent-command/commit/54994246d990d15ff57a1608c09c155c1220f346"
+      }
+    ]
+  },
+  {
+    "version": "0.1.0",
+    "date": "2026-10-30",
+    "url": "https://github.com/brettmostert/agent-command/releases/tag/v0.1.0",
+    "changes": [
+      {
+        "kind": "feature",
+        "text": "bootstrap walking skeleton",
+        "url": "https://github.com/brettmostert/agent-command/commit/515fb36942770b0ff45985fe34516750e28e4fe8"
+      }
+    ]
+  }
+]

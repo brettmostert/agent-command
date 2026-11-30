@@ -29,6 +29,7 @@ private func entry(_ entries: [PaletteEntry], _ section: String, _ title: String
     #expect(titles(entries, in: "Screen").isEmpty, "no screen commands without a terminal")
     #expect(titles(entries, in: "Go to").isEmpty, "nothing needs you, and no sessions")
     #expect(entry(entries, "App", "Quit")?.action == .quit)
+    #expect(entry(entries, "App", "Release notes")?.action == .releaseNotes)
     #expect(entry(entries, "App", "Report a bug…")?.action == .report(.bug))
     #expect(entry(entries, "App", "Request a feature…")?.action == .report(.feature))
     #expect(entry(entries, "App", "Read the latest message aloud") == nil, "nothing to read")

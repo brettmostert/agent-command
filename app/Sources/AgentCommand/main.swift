@@ -43,6 +43,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// The menu items whose shortcuts come from the keymap.
     private var menuItems: [KeyAction: NSMenuItem] = [:]
     private var shortcuts: ShortcutsModel?
+    /// The release notes, while they're open.
+    private var releaseNotes: ReleaseNotesModel?
     private var settingsWindow: NSWindow?
     private var settingsModel: SettingsModel?
     private var statusItem: NSStatusItem?
@@ -185,6 +187,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.makeKeyAndOrderFront(nil)
         self.window = window
         NSApp.activate(ignoringOtherApps: true)
+        showReleaseNotesAfterUpdate()
         #if DEBUG
         // Opens the popup at launch, to check how it looks.
         if args.contains("--demo-splits") {
@@ -1279,6 +1282,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         shortcuts = model
     }
 
+    @objc private func openReleaseNotes() { showReleaseNotes(ReleaseNotesModel(releases: ReleaseNotesModel.bundled())) }
+
+    /// After an update, the release notes open by themselves, once.
+    private func showReleaseNotesAfterUpdate() {
+        let model = ReleaseNotesModel(releases: ReleaseNotesModel.bundled())
+        if model.shouldShowAfterLaunch() { showReleaseNotes(model) }
+    }
+
+    private func showReleaseNotes(_ model: ReleaseNotesModel) {
+        closePopup()
+        showMainWindow()
+        // A terminal keeps the keyboard otherwise, and Escape wouldn't close them.
+        window?.makeFirstResponder(nil)
+        showPopup(ReleaseNotesView(model: model, close: { [weak self] in self?.closePopup() }))
+        releaseNotes = model
+    }
+
     /// Popups go over the whole window, so they stay centered across panes.
     private func showPopup(_ view: some View, aboveStatusBar: Bool = false) {
         guard let content = window?.contentView else { return }
@@ -1310,6 +1330,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if let shortcuts {
             shortcuts.stop()
             self.shortcuts = nil
+        }
+        if let releaseNotes {
+            releaseNotes.closed()
+            self.releaseNotes = nil
         }
         if let browser {
             browser.stop()
@@ -1406,6 +1430,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case .toggleSidebar: split?.toggleSidebar(nil)
         case .report(let kind): showReport(kind)
         case .shortcuts: showShortcuts()
+        case .releaseNotes: openReleaseNotes()
         case .openInEditor(let session): openInEditor(session)
         case .settings: showSettings()
         case .quit: NSApp.terminate(nil)
@@ -1544,6 +1569,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         help.submenu?.addItem(menuItem("Keyboard Shortcuts", #selector(toggleShortcuts), .shortcuts))
         help.submenu?.addItem(.separator())
         for (title, action) in [
+            ("Release Notes", #selector(openReleaseNotes)),
             ("Report a Bug…", #selector(reportBug)),
             ("Request a Feature…", #selector(requestFeature)),
         ] {
@@ -1642,6 +1668,8 @@ AppFont.register()
 
 let app = NSApplication.shared
 app.setActivationPolicy(.regular)
+// Before the delegate: its notifier makes a client id on a first launch.
+ReleaseNotesModel.appRanBefore = UserDefaults.standard.string(forKey: "clientID") != nil
 let delegate = AppDelegate()
 app.delegate = delegate
 app.run()
