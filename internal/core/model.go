@@ -198,7 +198,10 @@ type Group struct {
 	Path string
 	// ParentID is the group it's inside ("" at the top). Groups nest two
 	// levels: a group with children is never inside another.
-	ParentID   string
+	ParentID string
+	// JobID makes it a schedule group: it holds only that scheduled job's
+	// runs. Nothing moves in or out of it; runs leave it by being archived.
+	JobID      string
 	SortKey    int
 	CreatedAt  time.Time
 	ArchivedAt time.Time
@@ -207,10 +210,17 @@ type Group struct {
 // IsFolder says whether g is a folder: a group with a path.
 func (g *Group) IsFolder() bool { return g.Path != "" }
 
-// KindMark is how text clients show g's kind: ▤ for a folder, ● for a group.
+// IsSchedule says whether g is a schedule group: one job's runs.
+func (g *Group) IsSchedule() bool { return g.JobID != "" }
+
+// KindMark is how text clients show g's kind: ▤ for a folder, ◷ for a
+// schedule group, ● for a group.
 func (g *Group) KindMark() string {
-	if g.IsFolder() {
+	switch {
+	case g.IsFolder():
 		return "▤"
+	case g.IsSchedule():
+		return "◷"
 	}
 	return "●"
 }

@@ -326,7 +326,7 @@ enum SidebarLayout {
     static func parents(for group: SessionGroup, in groups: [SessionGroup]) -> [SessionGroup] {
         let live = orderedGroups(groups)
         guard !live.contains(where: { $0.parentKey == group.key }) else { return [] }
-        return live.filter { $0.host == group.host && $0.parent.isEmpty && $0.key != group.key && $0.key != group.parentKey }
+        return live.filter { $0.host == group.host && $0.parent.isEmpty && $0.key != group.key && $0.key != group.parentKey && !$0.isSchedule }
     }
 
     /// Where a new session in group starts the folder chooser: a folder's
@@ -353,8 +353,17 @@ enum SidebarLayout {
     }
 
     /// The groups a session can be moved to: its own host's.
+    /// Nothing moves into or out of a schedule group: a session in one has none.
     static func groups(for session: Session, in groups: [SessionGroup]) -> [SessionGroup] {
-        orderedGroups(groups).filter { $0.host == session.hostName }
+        guard !inScheduleGroup(session, groups: groups) else { return [] }
+        return orderedGroups(groups).filter { $0.host == session.hostName && $0.takesMoves }
+    }
+
+    /// Whether session is a scheduled job's run, in its schedule group, which it
+    /// leaves only by being archived.
+    static func inScheduleGroup(_ session: Session, groups: [SessionGroup]) -> Bool {
+        guard let key = session.groupKey else { return false }
+        return groups.first { $0.key == key }?.isSchedule ?? false
     }
 
     static func mostUrgent(_ sessions: [Session]) -> SessionAttention? {
@@ -422,12 +431,16 @@ enum SidebarDrop: Equatable {
     /// every marked session with it; on no group, they leave their group. A
     /// group dropped on another goes before it; on its host's "No group" line,
     /// after its host's last group. Anything else is nothing. A group moves
-    /// only among its own host's.
-    static func action(items: [String], onto target: String, groups: [SessionGroup], marked: Set<String> = []) -> SidebarDrop? {
+    /// only among its own host's. Nothing moves into a schedule group, and the
+    /// sessions in locked (those in one) don't move out.
+    static func action(items: [String], onto target: String, groups: [SessionGroup], marked: Set<String> = [],
+                       locked: Set<String> = []) -> SidebarDrop? {
         guard let item = items.first else { return nil }
         if item.hasPrefix("session:") {
+            guard groups.first(where: { $0.key == target })?.isSchedule != true else { return nil }
             var ids = items.compactMap { $0.hasPrefix("session:") ? String($0.dropFirst(8)) : nil }
             if ids.contains(where: marked.contains) { ids = Array(marked).sorted() }
+            ids.removeAll(where: locked.contains)
             return ids.isEmpty ? nil : .moveSessions(ids, to: target)
         }
         guard item.hasPrefix("group:") else { return nil }

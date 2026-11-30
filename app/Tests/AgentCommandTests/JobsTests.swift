@@ -21,7 +21,7 @@ private func decodeJob(_ fields: [String: Any]) throws -> Job {
     #expect(job.next == JobTime.parse("2026-11-13T08:00:00Z"))
     #expect(job.state == .scheduled)
     #expect(job.scheduleLine == "weekdays at 08:00 · 0 8 * * 1-5")
-    #expect(job.placeLine { _ in nil }.hasPrefix("a new worktree of "))
+    #expect(job.placeLine.hasPrefix("a new worktree of "))
 
     let bare = try decodeJob(["id": "J2"])
     #expect(bare.name.isEmpty && bare.settings.isEmpty && bare.lastRun == nil && bare.state == .never)
@@ -61,13 +61,9 @@ private func decodeJob(_ fields: [String: Any]) throws -> Job {
     job.schedule = "typed"
     #expect(job.scheduleLine == "typed")
 
-    job.place = "session"
-    job.sessionID = "S"
-    #expect(job.placeLine { $0 == "S" ? "standup" : nil } == "continues standup")
-    #expect(job.placeLine { _ in nil } == "continues a session that's gone")
     job.place = "folder"
     job.cwd = ""
-    #expect(job.placeLine { _ in nil } == "no folder")
+    #expect(job.placeLine == "no folder" && job.placeName == "no folder")
     for (result, label) in [("skipped", "Skipped"), ("missed", "Missed"), ("odd", "Odd")] {
         #expect(JobRun(id: 1, jobID: "", due: "", at: "", result: result).resultLabel == label)
     }
@@ -88,14 +84,13 @@ private func decodeJob(_ fields: [String: Any]) throws -> Job {
     var edited = draft
     edited.promptSource = .file
     edited.promptFile = "brief.md"
-    edited.place = .session
-    edited.sessionID = "S"
+    edited.place = .worktree
     edited.settings["model"] = "  "
     edited.settings["add-dir"] = "/a\n\n  /c  \n"
     edited.name = "  spaced  "
     let sent = edited.job
     #expect(sent.prompt.isEmpty && sent.promptFile == "brief.md")
-    #expect(sent.cwd.isEmpty && sent.sessionID == "S" && sent.place == "session")
+    #expect(sent.cwd == "/w" && sent.place == "worktree")
     #expect(sent.settings == ["add-dir": ["/a", "/c"]])
     #expect(sent.name == "spaced")
 
@@ -114,13 +109,13 @@ private func decodeJob(_ fields: [String: Any]) throws -> Job {
     #expect(older.harnessID == "" && older.harness == .claude && JobDraft(older).harness == .claude, "none: the default harness")
     let removed = try decodeJob(["id": "J", "harness_id": "H9"])
     #expect(removed.harnessID == "H9" && removed.harness.name == "Claude (removed harness)")
-    var draft = JobDraft(try decodeJob(["id": "J", "where": "session", "session_id": "S", "settings": ["model": ["m"]]]))
+    var draft = JobDraft(try decodeJob(["id": "J", "where": "folder", "cwd": "/w", "settings": ["model": ["m"]]]))
     let work = Harness(id: "HW", kind: "claude", name: "Work")
     draft.setHarness(work)
     #expect(draft.harness == work && draft.job.harnessID == "HW", "it goes by id")
-    #expect(draft.sessionID == "S" && draft.settings["model"] == "m", "the same kind keeps them")
+    #expect(draft.settings["model"] == "m", "the same kind keeps them")
     draft.setHarness(.antigravity)
-    #expect(draft.harness.isAntigravity && draft.settings.isEmpty && draft.sessionID.isEmpty, "another kind's settings and session go")
+    #expect(draft.harness.isAntigravity && draft.settings.isEmpty && draft.cwd == "/w", "another kind's settings go")
     #expect(JobDraft().harness == .claude)
 }
 
@@ -189,7 +184,7 @@ private func decodeJob(_ fields: [String: Any]) throws -> Job {
 }
 
 
-@Test func aSessionAJobStartedOrContinuesIsMarkedScheduled() throws {
+@Test func aSessionAJobStartedIsMarkedScheduled() throws {
     func session(_ id: String, _ extra: [String: Any] = [:]) throws -> Session {
         var fields: [String: Any] = ["id": id, "name": id, "cwd": "/", "status": "done", "kind": "hosted", "unseen": false,
                                      "harness_kind": "claude", "claude_session_id": ""]
@@ -198,46 +193,30 @@ private func decodeJob(_ fields: [String: Any]) throws -> Job {
     }
     var brief = Job()
     (brief.id, brief.name) = ("J1", "Morning brief")
-    var nightly = Job()
-    (nightly.id, nightly.name, nightly.place, nightly.sessionID) = ("J2", "Nightly", JobPlace.session.rawValue, "s-continued")
-    let jobs = [brief, nightly]
+    let jobs = [brief]
 
     #expect(try session("s-plain").scheduledNote(jobs: jobs) == nil)
     #expect(try session("s-plain").jobID == nil, "older daemons don't send it")
     #expect(try session("s-old", ["job_id": ""]).scheduledNote(jobs: jobs) == nil)
     #expect(try session("s-run", ["job_id": "J1"]).scheduledNote(jobs: jobs) == "Started by the scheduled job \u{201C}Morning brief\u{201D}")
     #expect(try session("s-run", ["job_id": "gone"]).scheduledNote(jobs: jobs) == "Started by a scheduled job")
-    #expect(try session("s-continued").scheduledNote(jobs: jobs) == "Continued by the scheduled job \u{201C}Nightly\u{201D}")
-    #expect(try session("s-continued", ["host": "studio"]).scheduledNote(jobs: jobs) == nil, "a host's session isn't this Mac's job's")
 }
 
-// A new session that each run reuses: on the wire as reuse, in the form as the
-// session choice, with the folder or a worktree.
-@Test func aJobReusesItsSession() throws {
-    var job = try decodeJob(["id": "J", "name": "n", "where": "folder", "cwd": "/w/api", "reuse": true])
-    #expect(job.reuse)
-    #expect(job.placeLine { _ in nil } == "one session in /w/api, which each run continues" && job.placeName { _ in nil } == "one session in api")
+// Auto-archive: on the wire as auto_archive, in the form as an option.
+@Test func aJobAutoArchivesItsRuns() throws {
+    var job = try decodeJob(["id": "J", "name": "n", "where": "folder", "cwd": "/w/api", "auto_archive": true])
+    #expect(job.autoArchive)
+    #expect(job.placeLine == "/w/api" && job.placeName == "api")
     job.place = "worktree"
-    #expect(job.placeLine { _ in nil }.hasPrefix("one session in a new worktree of ") && job.placeName { _ in nil } == "one session, worktree of api")
+    #expect(job.placeLine.hasPrefix("a new worktree of ") && job.placeName == "worktree of api")
     let sent = try JSONSerialization.jsonObject(with: JSONEncoder().encode(job)) as? [String: Any]
-    #expect(sent?["reuse"] as? Bool == true)
+    #expect(sent?["auto_archive"] as? Bool == true && sent?["reuse"] == nil && sent?["session_id"] == nil)
 
     var draft = JobDraft(job)
-    #expect(draft.session == .reused && draft.inWorktree)
+    #expect(draft.autoArchive && draft.inWorktree)
+    draft.autoArchive = false
+    #expect(!draft.job.autoArchive && draft.changes(to: JobDraft(job)) == ["options"])
     draft.inWorktree = false
-    #expect(draft.place == .folder && draft.job.reuse)
-    draft.session = .newEachRun
-    #expect(draft.place == .folder && !draft.job.reuse)
-    #expect(draft.changes(to: JobDraft(job)).contains("where it runs"))
-    draft.session = .reused
-    draft.session = .existing
-    #expect(draft.place == .session && !draft.job.reuse, "an existing session isn't reused: it's continued")
-    draft.inWorktree = true
-    #expect(draft.place == .session, "an existing session has no worktree")
-    draft.session = .reused
-    #expect(draft.place == .folder && draft.job.reuse, "leaving an existing session goes back to the folder")
-
-    job.place = "session"
-    #expect(JobDraft(job).session == .existing && !JobDraft(job).reuse)
-    #expect(JobSession.allCases.allSatisfy { !$0.label.isEmpty && !$0.help.isEmpty })
+    #expect(draft.place == .folder && draft.changes(to: JobDraft(job)).contains("where it runs"))
+    #expect(JobPlace.allCases.allSatisfy { !$0.label.isEmpty && !$0.help(.claude).isEmpty })
 }

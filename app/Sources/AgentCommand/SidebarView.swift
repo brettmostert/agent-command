@@ -70,7 +70,10 @@ struct SidebarView: View {
 
     /// Takes sessions or a group dropped on a group.
     private func drop(_ items: [String], onto group: String) -> Bool {
-        guard let action = SidebarDrop.action(items: items, onto: group, groups: store.groups, marked: store.markedIDs) else { return false }
+        let locked = Set(store.sessions.filter { SidebarLayout.inScheduleGroup($0, groups: store.groups) }.map(\.id))
+        guard let action = SidebarDrop.action(items: items, onto: group, groups: store.groups, marked: store.markedIDs, locked: locked) else {
+            return false
+        }
         store.perform(action)
         return true
     }
@@ -189,11 +192,13 @@ struct SidebarView: View {
                     Button("Focus") { store.focusGroup(group.key) }
                 }
                 groupMuteButton(group)
-                Button("Rename…") { renameGroup(group) }
+                // A schedule group's name is its job's, and its runs start in
+                // the job's folder: the job says both.
+                if !group.isSchedule { Button("Rename…") { renameGroup(group) } }
                 if group.isFolder {
                     Button("Change Path…") { chooseGroupPath(group) }
                     Button("Make Group") { store.setGroupPath(group.key, nil) }
-                } else {
+                } else if !group.isSchedule {
                     Button("Make Folder…") { chooseGroupPath(group) }
                 }
                 Menu("Colour") {
@@ -224,7 +229,7 @@ struct SidebarView: View {
                 }
                 Divider()
                 Button("Archive Group…") { archiveGroup(group) }
-                Button("Delete Group…") { deleteGroup(group) }
+                if !group.isSchedule { Button("Delete Group…") { deleteGroup(group) } }
             }
     }
 
@@ -338,7 +343,7 @@ struct SidebarView: View {
                                 if place.canArchive {
                                     Button("Archive…") { archive(session) }
                                 }
-                                moveToGroupMenu(session)
+                                if !SidebarLayout.inScheduleGroup(session, groups: store.groups) { moveToGroupMenu(session) }
                             }
                             .draggable(SidebarDrop.sessionItem(session.id))
                             .dropDestination(for: String.self) { items, _ in
@@ -481,13 +486,14 @@ struct GroupHeaderRow: View {
 
     private var theme: AppTheme { .shared }
 
-    /// Its kind's icon: a folder, or a dot for a group, in color.
+    /// Its kind's icon: a folder, a clock for a schedule group, or a dot for
+    /// a group, in color.
     static func icon(_ group: SessionGroup, color: Color) -> some View {
         Image(systemName: group.symbol)
-            .font(.system(size: group.isFolder ? 11 : 7))
+            .font(.system(size: group.isFolder || group.isSchedule ? 11 : 7))
             .foregroundStyle(color)
             .frame(width: 12)
-            .help(group.isFolder ? "Folder: \(group.path)" : "Group")
+            .help(group.isFolder ? "Folder: \(group.path)" : (group.isSchedule ? "A scheduled job's runs" : "Group"))
     }
 
     static func color(_ name: String, theme: AppTheme) -> Color { GroupColor.color(name, theme: theme) }

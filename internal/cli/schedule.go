@@ -99,9 +99,9 @@ func newScheduleShowCmd() *cobra.Command {
 // jobFlags are the flags add and edit share.
 type jobFlags struct {
 	cron, once, prompt, promptFile, description string
-	folder, worktree, session, harness          string
+	folder, worktree, harness, group            string
 	set, unset                                  []string
-	runMissed, wake, reuse                      bool
+	runMissed, wake, autoArchive                bool
 }
 
 func (f *jobFlags) bind(cmd *cobra.Command) {
@@ -113,16 +113,16 @@ func (f *jobFlags) bind(cmd *cobra.Command) {
 	fl.StringVar(&f.description, "description", "", "what the job is for")
 	fl.StringVar(&f.folder, "folder", "", "run in a new session in this folder (default: the current folder)")
 	fl.StringVar(&f.worktree, "worktree", "", "run in a new git worktree of this folder's repo")
-	fl.StringVar(&f.session, "session", "", "continue this session's conversation (number, id or name)")
-	fl.StringVar(&f.harness, "harness", "", "the harness that runs it, by name, or a kind for its default (default: the default harness); --session takes its session's")
+	fl.StringVar(&f.harness, "harness", "", "the harness that runs it, by name, or a kind for its default (default: the default harness)")
+	fl.StringVar(&f.group, "group", "", `the id of the top-level group or folder its schedule group goes in ("" at the top)`)
 	fl.StringArrayVar(&f.set, "set", nil, "an agent setting, key=value (repeat for lists); see `acmd schedule settings`")
 	fl.StringArrayVar(&f.unset, "unset", nil, "clear an agent setting, by key")
-	fl.BoolVar(&f.reuse, "reuse", false, "with --folder or --worktree: the first run starts a session, and later runs continue it (--reuse=false: a new session each run)")
+	fl.BoolVar(&f.autoArchive, "auto-archive", false, "archive a run that finishes without needing you (never waiting or in error)")
 	fl.BoolVar(&f.runMissed, "run-missed", false, "run a run the host slept through when it wakes")
 	fl.BoolVar(&f.wake, "wake", false, "wake the host shortly before each run (see `acmd schedule wake`)")
 	cmd.MarkFlagsMutuallyExclusive("cron", "once")
 	cmd.MarkFlagsMutuallyExclusive("prompt", "prompt-file")
-	cmd.MarkFlagsMutuallyExclusive("folder", "worktree", "session")
+	cmd.MarkFlagsMutuallyExclusive("folder", "worktree")
 }
 
 // apply sets the flags that were given on j.
@@ -172,9 +172,14 @@ func (f *jobFlags) apply(cmd *cobra.Command, snap snapshot, j *core.Job) error {
 		j.RunMissed = f.runMissed
 	}
 	wakeFlag(cmd, f.wake, &j.Wake)
-	switch {
-	case changed("folder"), changed("worktree"):
-		j.Where, j.SessionID = core.WhereFolder, ""
+	if changed("auto-archive") {
+		j.AutoArchive = f.autoArchive
+	}
+	if changed("group") {
+		j.GroupID = strings.TrimSpace(f.group)
+	}
+	if changed("folder") || changed("worktree") {
+		j.Where = core.WhereFolder
 		dir := f.folder
 		if changed("worktree") {
 			j.Where, dir = core.WhereWorktree, f.worktree
@@ -184,18 +189,6 @@ func (f *jobFlags) apply(cmd *cobra.Command, snap snapshot, j *core.Job) error {
 			return err
 		}
 		j.Cwd = p
-	case changed("session"):
-		s, err := resolveSession(snap, f.session)
-		if err != nil {
-			return err
-		}
-		j.Where, j.SessionID, j.Cwd, j.Reuse = core.WhereSession, s.ID, "", false
-	}
-	if changed("reuse") {
-		if j.Where == core.WhereSession {
-			return errors.New("--reuse is for --folder or --worktree: --session always continues its session")
-		}
-		j.Reuse = f.reuse
 	}
 	return applySettings(j, f.set, f.unset)
 }
@@ -576,6 +569,32 @@ func sessionText(snap snapshot, id, prefix string) string {
 	return prefix + id
 }
 
+// jobGroupText is where the job's runs show: its schedule group, and the
+// group that's in.
+func jobGroupText(snap snapshot, j *core.Job) string {
+	name := func(id string) (string, bool) {
+		for _, g := range snap.Groups {
+			if g.ID == id {
+				return g.Name, true
+			}
+		}
+		return "", false
+	}
+	var sched string
+	for _, g := range snap.Groups {
+		if g.JobID == j.ID && g.ArchivedAt.IsZero() {
+			sched = g.ID
+		}
+	}
+	if sched == "" {
+		return ""
+	}
+	if parent, ok := name(j.GroupID); ok && j.GroupID != "" {
+		return fmt.Sprintf("its schedule group %s, in %q", sched, parent)
+	}
+	return "its schedule group " + sched + ", at the top"
+}
+
 func showJob(out io.Writer, j *core.Job, snap snapshot, runs []core.JobRun) {
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	row := func(k, v string) {
@@ -591,19 +610,13 @@ func showJob(out io.Writer, j *core.Job, snap snapshot, runs []core.JobRun) {
 	row("Harness", harnessName(snap.Harnesses, j.HarnessID))
 	switch j.Where {
 	case core.WhereFolder:
-		if j.Reuse {
-			row("Runs in", "one session in "+j.Cwd+", which each run continues")
-		} else {
-			row("Runs in", "a new session in "+j.Cwd)
-		}
+		row("Runs in", "a new session in "+j.Cwd)
 	case core.WhereWorktree:
-		if j.Reuse {
-			row("Runs in", "one session in a new worktree of "+j.Cwd+", which each run continues")
-		} else {
-			row("Runs in", "a new worktree of "+j.Cwd)
-		}
-	case core.WhereSession:
-		row("Runs in", "the session"+sessionText(snap, j.SessionID, " "))
+		row("Runs in", "a new session in a new worktree of "+j.Cwd)
+	}
+	row("Group", jobGroupText(snap, j))
+	if j.AutoArchive {
+		row("Auto-archive", "a run that finishes without needing you")
 	}
 	if j.RunMissed {
 		row("Missed runs", "run when the host wakes")

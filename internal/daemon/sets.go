@@ -25,18 +25,52 @@ func wireSets(sets []*core.Set) []ipc.Set {
 func (d *Daemon) mutateSet(ctx context.Context, st *store.Store, m ipc.Mutation) (any, error) {
 	switch m.Kind {
 	case ipc.MutSetCreate:
+		if err := checkSetGroups(ctx, st, "", m.LocalIDs...); err != nil {
+			return nil, err
+		}
 		s, err := st.CreateSet(ctx, m.SetID, m.LocalIDs...)
 		if err != nil {
 			return nil, err
 		}
 		return wireSet(s), nil
 	case ipc.MutSetAdd:
+		if err := checkSetGroups(ctx, st, m.SetID, m.LocalID); err != nil {
+			return nil, err
+		}
 		return nil, st.AddToSet(ctx, m.SetID, m.LocalID, m.After)
 	case ipc.MutSetRemove:
 		return nil, st.RemoveFromSet(ctx, m.LocalID)
 	default: // ipc.MutSetEnd
 		return nil, st.EndSet(ctx, m.SetID)
 	}
+}
+
+// checkSetGroups says whether sessions ids can join set setID, or ("") make
+// a set together: a set's sessions are in one group, so joining moves them
+// there, and nothing moves into or out of a schedule group.
+func checkSetGroups(ctx context.Context, st *store.Store, setID string, ids ...string) error {
+	group, known := "", false
+	if setID != "" {
+		set, err := st.Set(ctx, setID)
+		if err != nil {
+			return nil // the change says it's gone
+		}
+		group, known = set.GroupID, true
+	}
+	for _, id := range ids {
+		s, err := st.Session(ctx, id)
+		if err != nil {
+			continue
+		}
+		if !known {
+			group, known = s.GroupID, true
+			continue
+		}
+		if err := checkMove(ctx, st, s.GroupID, group); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func isSetMutation(kind string) bool {
@@ -63,7 +97,13 @@ func (d *Daemon) joinSet(ctx context.Context, s *core.Session, with string) *cor
 			return err
 		}
 		if target.SetID != "" {
+			if err := checkSetGroups(ctx, d.store, target.SetID, s.ID); err != nil {
+				return err
+			}
 			return d.store.AddToSet(ctx, target.SetID, s.ID, target.ID)
+		}
+		if err := checkSetGroups(ctx, d.store, "", target.ID, s.ID); err != nil {
+			return err
 		}
 		_, err = d.store.CreateSet(ctx, "", target.ID, s.ID)
 		return err

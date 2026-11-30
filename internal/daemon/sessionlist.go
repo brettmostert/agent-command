@@ -229,7 +229,7 @@ func (d *Daemon) listOnHost(ctx context.Context, host string, f ipc.SessionFilte
 				s.RemoteID = s.ID
 			}
 			s.Capabilities = slices.DeleteFunc(s.Capabilities, func(c string) bool {
-				return c == core.CanOpenInEditor || c == core.CanContinueInJob
+				return c == core.CanOpenInEditor
 			})
 			out = append(out, s)
 		}

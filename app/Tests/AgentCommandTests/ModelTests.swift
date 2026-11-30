@@ -45,7 +45,7 @@ import Testing
     let withAgent = try makeSession(id: "a", harness: "terminal", status: "busy", claude: "c1")
     #expect(withAgent.isTerminal && withAgent.runningAgent == .claude)
     let paused = try makeSession(id: "p", status: "paused", claude: "c2")
-    #expect(paused.runningAgent == .claude && paused.can(.resume) && paused.can(.continueInJob))
+    #expect(paused.runningAgent == .claude && paused.can(.resume))
     let claude = try makeSession(id: "c")
     #expect(claude.harness == .claude && claude.harnessTitle == "Claude")
     #expect(try makeSession(id: "o", harness: "").harness == .claude, "older sessions are Claude's")

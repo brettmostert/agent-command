@@ -73,7 +73,7 @@ struct ScheduledView: View {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(model.jobs) { job in
-                            JobRow(job: job, isSelected: job.id == model.selectedID, place: job.placeName(sessionName: model.sessionName))
+                            JobRow(job: job, isSelected: job.id == model.selectedID, place: job.placeName)
                                 .id(job.id)
                                 .contentShape(Rectangle())
                                 .onTapGesture { model.select(job.id) }
@@ -229,7 +229,7 @@ private struct JobDetail: View {
     @ViewBuilder private var banner: some View {
         if model.confirmingDelete {
             HStack {
-                Label("Delete \(job.name)? Its runs' sessions stay.", systemImage: "trash").foregroundStyle(theme.red)
+                Label("Delete \(job.name)? Its runs are archived with its group.", systemImage: "trash").foregroundStyle(theme.red)
                 Spacer()
                 Button("Cancel") { model.confirmingDelete = false }
                 Button("Delete", role: .destructive) { model.delete(confirmed: true) }
@@ -250,7 +250,9 @@ private struct JobDetail: View {
             fact("Agent", job.harness.title)
             fact("When", job.scheduleLine)
             fact("Next run", job.paused ? "Paused" : (job.next.map { JobTime.describe($0) } ?? "None"))
-            fact("Where", job.placeLine(sessionName: model.sessionName))
+            fact("Where", job.placeLine)
+            fact("Group", model.groupName(job.groupID))
+            fact("Finished runs", job.autoArchive ? "Archived, unless they needed you" : "Kept")
             fact("Missed runs", job.runMissed ? "Run when the host wakes" : "Shown as missed")
             if model.wake != nil { fact("Wakes the host", job.wakeLine(model.wake)) }
         }
@@ -349,6 +351,10 @@ private struct JobForm: View {
                         groupField(draft)
                         placeField(draft)
                         settingsField(draft)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Toggle("Archive a run that finishes without needing you", isOn: draft.autoArchive)
+                            hint("A run that asked you something, failed or was interrupted stays.").font(AppFont.ui(11))
+                        }
                         Toggle("Run a run the host slept through when it wakes (otherwise it's shown as missed)", isOn: draft.runMissed)
                         if model.wake != nil { wakeField(draft) }
                     }
@@ -356,9 +362,20 @@ private struct JobForm: View {
                     .frame(maxWidth: 760, alignment: .leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .defaultScrollAnchor(Self.startsAtEnd ? .bottom : .top)
             }
             .onAppear { focus = draft.wrappedValue.isNew ? .name : nil }
         }
+    }
+
+    /// --job-form-end opens the form scrolled to its end, to check how it
+    /// looks without scrolling by hand (debug builds only).
+    private static var startsAtEnd: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments.contains("--job-form-end")
+        #else
+        false
+        #endif
     }
 
     @ViewBuilder private var banners: some View {
@@ -390,7 +407,7 @@ private struct JobForm: View {
     }
 
     private func harnessField(_ draft: Binding<JobDraft>) -> some View {
-        field("Agent", hint: "What each run starts. Changing it clears the settings and the session below.",
+        field("Agent", hint: "What each run starts. Changing it clears the settings below.",
               error: model.problem("harness")) {
             Picker("", selection: Binding(get: { draft.wrappedValue.harness }, set: { draft.wrappedValue.setHarness($0) })) {
                 ForEach(Harness.agents) { Text($0.title).tag($0) }
@@ -481,7 +498,7 @@ private struct JobForm: View {
     /// The job's group: a group, a folder (which fills in its path), none, or a
     /// new group or folder made here.
     private func groupField(_ draft: Binding<JobDraft>) -> some View {
-        field("Group", hint: "Its sessions go in it. A folder fills in its path, which you can still change.", error: model.problem("group")) {
+        field("Group", hint: "Its runs go in a group of their own, named after the job, inside this one. A folder fills in its path, which you can still change.", error: model.problem("group")) {
             VStack(alignment: .leading, spacing: 8) {
                 Picker("", selection: Binding(
                     get: { model.newGroup.map { $0.isFolder ? Self.newFolderTag : Self.newGroupTag } ?? draft.wrappedValue.groupID },
@@ -543,37 +560,18 @@ private struct JobForm: View {
 
     private func placeField(_ draft: Binding<JobDraft>) -> some View {
         let d = draft.wrappedValue
-        let help = d.session == .existing ? d.session.help : d.session.help + " " + d.place.help(d.harness)
-        return field("Where it runs", hint: help,
-                     error: model.problem("where") ?? model.problem("cwd") ?? model.problem("session")) {
+        return field("Where it runs", hint: d.place.help(d.harness), error: model.problem("where") ?? model.problem("cwd")) {
             VStack(alignment: .leading, spacing: 8) {
-                Picker("", selection: draft.session) {
-                    ForEach(JobSession.allCases) { Text($0.label).tag($0) }
+                Picker("", selection: draft.inWorktree) {
+                    Text(JobPlace.folder.label).tag(false)
+                    Text(JobPlace.worktree.label).tag(true)
                 }
-                .pickerStyle(.radioGroup).labelsHidden()
-                if d.session == .existing {
-                    Picker("Session", selection: draft.sessionID) {
-                        Text("Choose a session").tag("")
-                        ForEach(model.continuableSessions) { s in
-                            Text("\(s.displayName) — \(JobTime.tilde(s.cwd))").tag(s.id)
-                        }
-                    }
-                    .fixedSize()
-                    if model.continuableSessions.isEmpty {
-                        hint("No \(d.harness.title) session has a conversation to continue yet.").font(AppFont.ui(11))
-                    }
-                } else {
-                    Picker("", selection: draft.inWorktree) {
-                        Text(JobPlace.folder.label).tag(false)
-                        Text(JobPlace.worktree.label).tag(true)
-                    }
-                    .pickerStyle(.segmented).labelsHidden().fixedSize()
-                    HStack {
-                        TextField("", text: draft.cwd, prompt: hint(d.place == .worktree ? "The repo's folder" : "The folder"))
-                            .textFieldStyle(.plain)
-                            .padding(6).overlay { outline(model.problem("cwd") != nil) }
-                        Button("Choose…") { model.chooseFolder() }
-                    }
+                .pickerStyle(.segmented).labelsHidden().fixedSize()
+                HStack {
+                    TextField("", text: draft.cwd, prompt: hint(d.place == .worktree ? "The repo's folder" : "The folder"))
+                        .textFieldStyle(.plain)
+                        .padding(6).overlay { outline(model.problem("cwd") != nil) }
+                    Button("Choose…") { model.chooseFolder() }
                 }
             }
         }

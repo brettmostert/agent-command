@@ -57,17 +57,35 @@ func TestScheduleCommands(t *testing.T) {
 		t.Errorf("show prompt file: %q", out)
 	}
 
-	// --reuse: one session that each run continues, and back to a new one each run.
-	mustRun(t, "schedule", "edit", jobID(t, "Triage"), "--reuse")
-	if j := job(t, "Triage"); !j.Reuse || j.Where != core.WhereFolder {
-		t.Errorf("reuse: %+v", j)
+	// --auto-archive, on and off.
+	mustRun(t, "schedule", "edit", jobID(t, "Triage"), "--auto-archive")
+	if j := job(t, "Triage"); !j.AutoArchive {
+		t.Errorf("auto-archive: %+v", j)
 	}
-	if out := mustRun(t, "schedule", "show", jobID(t, "Triage")); !strings.Contains(out, "one session in "+dir+", which each run continues") {
-		t.Errorf("show reuse: %q", out)
+	if out := mustRun(t, "schedule", "show", jobID(t, "Triage")); !strings.Contains(out, "a run that finishes without needing you") {
+		t.Errorf("show auto-archive: %q", out)
 	}
-	mustRun(t, "schedule", "edit", jobID(t, "Triage"), "--reuse=false")
-	if j := job(t, "Triage"); j.Reuse {
-		t.Errorf("reuse off: %+v", j)
+	mustRun(t, "schedule", "edit", jobID(t, "Triage"), "--auto-archive=false")
+	if j := job(t, "Triage"); j.AutoArchive {
+		t.Errorf("auto-archive off: %+v", j)
+	}
+
+	// --group: its schedule group goes in that group, and back to the top.
+	mustRun(t, "group", "create", "Ops")
+	ops := groupID(t, "Ops")
+	mustRun(t, "schedule", "edit", jobID(t, "Triage"), "--group", ops)
+	if j := job(t, "Triage"); j.GroupID != ops {
+		t.Errorf("group: %+v", j)
+	}
+	if out := mustRun(t, "schedule", "show", jobID(t, "Triage")); !strings.Contains(out, `in "Ops"`) {
+		t.Errorf("show group: %q", out)
+	}
+	mustRun(t, "schedule", "edit", jobID(t, "Triage"), "--group", "")
+	if j := job(t, "Triage"); j.GroupID != "" {
+		t.Errorf("group at the top: %+v", j)
+	}
+	if out := mustRun(t, "schedule", "show", jobID(t, "Triage")); !strings.Contains(out, "at the top") {
+		t.Errorf("show at the top: %q", out)
 	}
 
 	// A worktree needs a repo; a one-off goes in as one.
@@ -159,7 +177,7 @@ func TestScheduleRejects(t *testing.T) {
 		{"add", "x", "--cron", "0 9 * * *", "--prompt", "p", "--set", "nokey"},
 		{"add", "x", "--cron", "0 9 * * *", "--prompt", "p", "--set", "effort=huge"},
 		{"add", "x", "--cron", "0 9 * * *", "--prompt", "p", "--set", "shade=red"},
-		{"add", "x", "--cron", "0 9 * * *", "--prompt", "p", "--session", "nope"},
+		{"add", "x", "--cron", "0 9 * * *", "--prompt", "p", "--group", "nope"},
 		{"add", "x", "--cron", "0 9 * * *", "--prompt", "p", "--folder", "/no/such/folder"},
 		{"show", "Alpha"}, // two match
 		{"show", "Beta"},
@@ -228,18 +246,8 @@ func TestJobText(t *testing.T) {
 		t.Error(b.String())
 	}
 	var sb strings.Builder
-	showJob(&sb, &core.Job{JobSpec: core.JobSpec{Name: "j", Where: core.WhereSession, SessionID: "s1", Prompt: "p"}}, snap, nil)
-	if !strings.Contains(sb.String(), `the session "docs"`) {
-		t.Error(sb.String())
-	}
-	sb.Reset()
 	showJob(&sb, &core.Job{JobSpec: core.JobSpec{Name: "j", Where: core.WhereWorktree, Cwd: "/r", Prompt: "p"}}, snap, nil)
 	if !strings.Contains(sb.String(), "a new worktree of /r") {
-		t.Error(sb.String())
-	}
-	sb.Reset()
-	showJob(&sb, &core.Job{JobSpec: core.JobSpec{Name: "j", Where: core.WhereWorktree, Cwd: "/r", Prompt: "p", Reuse: true}}, snap, nil)
-	if !strings.Contains(sb.String(), "one session in a new worktree of /r, which each run continues") {
 		t.Error(sb.String())
 	}
 }

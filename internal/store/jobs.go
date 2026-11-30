@@ -21,7 +21,9 @@ const jobCols = `id, spec, cron, once_at, paused, created_at, updated_at, last_d
 // rescheduled job starts counting from now, so it doesn't run for times
 // before it was set.
 func (s *Store) SaveJob(ctx context.Context, j *core.Job) error {
-	spec, err := json.Marshal(j.JobSpec)
+	stored := j.JobSpec
+	stored.GroupID = "" // the schedule group's parent says it
+	spec, err := json.Marshal(stored)
 	if err != nil {
 		return err
 	}
@@ -54,6 +56,11 @@ func (s *Store) Job(ctx context.Context, id string) (*core.Job, error) {
 	if err != nil {
 		return nil, err
 	}
+	parents, err := s.jobParents(ctx)
+	if err != nil {
+		return nil, err
+	}
+	j.GroupID, j.Version = parents[j.ID], JobVersion(j)
 	runs, err := s.JobRuns(ctx, id, 1)
 	if err != nil {
 		return nil, err
@@ -84,6 +91,13 @@ func (s *Store) Jobs(ctx context.Context) ([]*core.Job, error) {
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
+	parents, err := s.jobParents(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, j := range jobs {
+		j.GroupID, j.Version = parents[j.ID], JobVersion(j)
+	}
 	last, err := s.q.QueryContext(ctx, `SELECT `+runCols+` FROM job_runs
 		WHERE id IN (SELECT max(id) FROM job_runs GROUP BY job_id)`)
 	if err != nil {
@@ -101,6 +115,34 @@ func (s *Store) Jobs(ctx context.Context) ([]*core.Job, error) {
 	}
 	sortJobs(jobs)
 	return jobs, last.Err()
+}
+
+// jobParents is where each job's schedule group is, by job: its parent
+// group ("" the top). A live schedule group wins over an archived one.
+func (s *Store) jobParents(ctx context.Context) (map[string]string, error) {
+	rows, err := s.q.QueryContext(ctx, `SELECT job_id, parent_id FROM groups WHERE job_id != ''
+		ORDER BY archived_at = 0, created_at`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var job, parent string
+		if err := rows.Scan(&job, &parent); err != nil {
+			return nil, err
+		}
+		out[job] = parent
+	}
+	return out, rows.Err()
+}
+
+// NoteRunArchived says, on the latest run that started session id, that
+// auto-archive archived it.
+func (s *Store) NoteRunArchived(ctx context.Context, sessionID string) error {
+	_, err := s.q.ExecContext(ctx, `UPDATE job_runs SET detail = trim(detail || ' ' || ?)
+		WHERE id = (SELECT max(id) FROM job_runs WHERE session_id = ? AND result = ?)`, core.ArchivedDetail, sessionID, core.RunStarted)
+	return err
 }
 
 // SetJobPaused pauses or resumes a job. Resuming counts from now, so the

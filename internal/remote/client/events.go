@@ -181,10 +181,9 @@ func (c *Client) Tree() Tree {
 				x := *s
 				x.Host, x.RemoteID, x.HostGone = name, id, false
 				// What can be done with it from here: what its host says, but
-				// its folder isn't on this machine, and a job here can't go on
-				// in it.
+				// its folder isn't on this machine.
 				x.Capabilities = slices.DeleteFunc(slices.Clone(s.Capabilities), func(c string) bool {
-					return c == core.CanOpenInEditor || c == core.CanContinueInJob
+					return c == core.CanOpenInEditor
 				})
 				out.Sessions = append(out.Sessions, &x)
 			}

@@ -2013,10 +2013,7 @@
         "cwd": {
           "type": "string"
         },
-        "session_id": {
-          "type": "string"
-        },
-        "reuse": {
+        "auto_archive": {
           "type": "boolean"
         },
         "settings": {
@@ -2467,6 +2464,9 @@
         "parent": {
           "type": "string"
         },
+        "job_id": {
+          "type": "string"
+        },
         "created_at": {
           "type": "string",
           "format": "date-time"
@@ -2913,10 +2913,7 @@
         "cwd": {
           "type": "string"
         },
-        "session_id": {
-          "type": "string"
-        },
-        "reuse": {
+        "auto_archive": {
           "type": "boolean"
         },
         "settings": {

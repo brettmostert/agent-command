@@ -36,13 +36,14 @@ private func fixture(_ name: String) throws -> Data {
 
     let groups = try #require(snap.groups)
     #expect(groups[0] == SessionGroup(id: "g1", name: "Backend", color: "blue", order: 10))
-    #expect(groups[1].name == "Docs" && groups[1].order == 20 && !groups[1].isArchived)
+    #expect(groups[1].name == "Docs" && groups[1].order == 20 && !groups[1].isArchived && !groups[1].isSchedule)
+    #expect(groups[2].isSchedule && groups[2].jobID == "j1" && groups[2].parent == "g1", "job j1's schedule group")
     // Sessions in no group have no group or parent on the wire.
     #expect(sessions[2].groupID == nil && sessions[2].groupKey == nil && sessions[2].parent == nil)
 
     #expect(snap.inbox?.first?.options == ["Yes", "No"] && snap.inbox?.first?.sessionID == "s1")
     let job = try #require(snap.jobs?.first)
-    #expect(job.name == "nightly" && job.form?.kind == "daily" && job.form?.hour == 2)
+    #expect(job.name == "nightly" && job.form?.kind == "daily" && job.form?.hour == 2 && job.autoArchive && job.groupID == "g1")
     #expect(snap.settings?["speech.enabled"] == .bool(true))
     #expect(snap.health?.first?.id == "hooks" && snap.features?.host.os == "darwin" && snap.features?.host.sessions == true && snap.speech?.voice == "af_bella")
 }

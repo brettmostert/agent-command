@@ -77,15 +77,6 @@ final class ScheduledModel {
 
     func settings(for harness: Harness) -> [AgentSetting] { agentSettings[harness.kind] ?? [] }
 
-    /// The sessions a job of the form's agent can continue.
-    var continuableSessions: [Session] { continuableSessions(for: harness) }
-
-    /// The sessions a job of an agent's can continue: the daemon says which can,
-    /// and the agent in them is the job's.
-    func continuableSessions(for agent: Harness) -> [Session] {
-        store.sessions.filter { $0.can(.continueInJob) && $0.runningAgent?.kind == agent.kind }
-    }
-
     func sessionName(_ id: String) -> String? {
         (store.sessions + store.archived).first { $0.id == id }?.displayName
     }
@@ -94,8 +85,11 @@ final class ScheduledModel {
         store.groups.first { $0.id == id && $0.host.isEmpty }?.name ?? "No group"
     }
 
-    /// The groups and folders a job can be in: this Mac's, as it runs here.
-    var groupChoices: [SessionGroup] { SidebarLayout.nestedGroups(store.groups).map(\.group).filter { $0.host.isEmpty } }
+    /// The groups and folders a job's schedule group can be in: this Mac's, as
+    /// it runs here, at the top (groups nest two levels), and not a schedule group.
+    var groupChoices: [SessionGroup] {
+        SidebarLayout.nestedGroups(store.groups).map(\.group).filter { $0.host.isEmpty && $0.parent.isEmpty && !$0.isSchedule }
+    }
 
     /// Puts the job in a group, a folder or ("") no group. A folder fills in
     /// the job's path, which can still be changed; a group leaves it as it is.
@@ -107,7 +101,7 @@ final class ScheduledModel {
     private func put(in group: SessionGroup?, id: String) {
         guard var draft else { return }
         draft.groupID = id
-        if let group, group.isFolder, draft.place != .session {
+        if let group, group.isFolder {
             draft.cwd = group.path
         }
         self.draft = draft
@@ -135,7 +129,7 @@ final class ScheduledModel {
 
     /// Starts making a group, or a folder at the job's folder.
     func startNewGroup(folder: Bool) {
-        let path = folder && draft?.place != .session ? (draft?.cwd ?? "") : ""
+        let path = folder ? (draft?.cwd ?? "") : ""
         let name = path.isEmpty ? "" : (path as NSString).lastPathComponent
         newGroup = NewGroup(isFolder: folder, name: name, path: path)
     }
@@ -354,7 +348,6 @@ final class ScheduledModel {
         case "schedule": draft.builder != original.builder
         case "prompt": draft.prompt != original.prompt || draft.promptFile != original.promptFile
         case "cwd": draft.cwd != original.cwd
-        case "session": draft.sessionID != original.sessionID
         case "harness": draft.harness != original.harness
         default: true
         }

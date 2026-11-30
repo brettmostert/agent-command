@@ -37,9 +37,11 @@ func sampleSnapshot() Snapshot {
 	groups := []*core.Group{
 		{ID: "g1", Name: "Backend", Color: "blue", SortKey: 10, CreatedAt: at},
 		{ID: "g2", Name: "Docs", SortKey: 20, CreatedAt: at},
+		// A schedule group: job j1's runs, inside g1.
+		{ID: "sg1", Name: "nightly", Color: "blue", SortKey: 10, ParentID: "g1", JobID: "j1", CreatedAt: at},
 	}
 	job := &core.Job{ID: "j1", JobSpec: core.JobSpec{Name: "nightly", GroupID: "g1", Schedule: "0 2 * * *", Prompt: "Run the tests",
-		Where: core.WhereFolder, Cwd: "/w/api"}, Cron: "0 2 * * *", Summary: "Every day at 2:00", CreatedAt: at, UpdatedAt: at,
+		Where: core.WhereFolder, Cwd: "/w/api", AutoArchive: true}, Cron: "0 2 * * *", Summary: "Every day at 2:00", CreatedAt: at, UpdatedAt: at,
 		NextRun: at.Add(17 * time.Hour), LastRun: &core.JobRun{ID: 3, JobID: "j1", Due: at.Add(-7 * time.Hour), At: at.Add(-7 * time.Hour),
 			Result: "started", SessionID: "s4"}, Form: &schedule.Form{Kind: schedule.FormDaily, Hour: 2}}
 	// A type no client knows yet (design 7.2): a folder in g1, holding a

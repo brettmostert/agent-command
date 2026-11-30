@@ -572,3 +572,33 @@ private let family = [
     // "held" has a session in a group inside it, and "half" a live group in it.
     #expect(clear.groups.map(\.id) == ["empty"])
 }
+
+// A schedule group holds only its job's runs: nothing moves into it, its runs
+// don't move out, and no group goes inside it (PAN-211).
+@Test func aScheduleGroupTakesNoMoves() throws {
+    let groups = [
+        SessionGroup(id: "api", name: "api", order: 10),
+        SessionGroup(id: "nightly", name: "Nightly", order: 20, parent: "api", jobID: "J1"),
+        SessionGroup(id: "web", name: "web", order: 30),
+    ]
+    let schedule = groups[1]
+    #expect(schedule.isSchedule && !schedule.takesMoves && schedule.symbol == "clock" && !groups[0].isSchedule)
+    let run = try session("run", group: "nightly")
+    let mine = try session("mine", group: "web")
+
+    #expect(SidebarLayout.inScheduleGroup(run, groups: groups) && !SidebarLayout.inScheduleGroup(mine, groups: groups))
+    #expect(SidebarLayout.groups(for: run, in: groups).isEmpty, "a run has nowhere to move to")
+    #expect(SidebarLayout.groups(for: mine, in: groups).map(\.id) == ["api", "web"], "nor does anything move into a schedule group")
+    #expect(!SidebarLayout.parents(for: groups[2], in: groups).contains(schedule), "no group goes inside one")
+
+    #expect(SidebarDrop.action(items: [SidebarDrop.sessionItem("mine")], onto: "nightly", groups: groups) == nil)
+    #expect(SidebarDrop.action(items: [SidebarDrop.sessionItem("run")], onto: "web", groups: groups, locked: ["run"]) == nil)
+    #expect(SidebarDrop.action(items: [SidebarDrop.sessionItem("run")], onto: "web", groups: groups, marked: ["run", "mine"], locked: ["run"])
+        == .moveSessions(["mine"], to: "web"), "the run stays; the rest move")
+
+    #expect(Palette.groupEntries([run], section: "s", groups: groups).isEmpty)
+    #expect(!Palette.groupEntries([mine], section: "s", groups: groups).contains { $0.title == "Move to Nightly" })
+
+    let decoded = try JSONDecoder().decode(SessionGroup.self, from: Data(#"{"id":"n","name":"Nightly","job_id":"J1"}"#.utf8))
+    #expect(decoded.jobID == "J1" && decoded.isSchedule)
+}

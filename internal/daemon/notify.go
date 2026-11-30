@@ -38,6 +38,14 @@ func newNotifier(cfg config.Notify) *notifier {
 func (d *Daemon) transition(s *core.Session, tr core.Transition) {
 	d.refreshNotify()
 	n := d.notify
+	if d.autoArchive(s, tr) {
+		// Archived: nothing to tell you about.
+		if n != nil {
+			delete(n.busySince, s.ID)
+			d.workStarted(s, time.Time{}, false)
+		}
+		return
+	}
 	if n == nil || !tr.Changed() {
 		return
 	}

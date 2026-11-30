@@ -13,16 +13,17 @@ const (
 	// WhereWorktree starts a new session in a fresh git worktree of the job's
 	// folder's repo, so a run can't collide with your own work there.
 	WhereWorktree = "worktree"
-	// WhereSession continues an existing session's conversation.
-	WhereSession = "session"
 )
 
 // JobSpec is what you set on a scheduled job.
 type JobSpec struct {
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
-	GroupID     string `json:"group_id,omitempty"`
-	HarnessID   string `json:"harness_id,omitempty"` // the harness it runs in; "" is the default harness
+	// GroupID is where the job's schedule group is: a top-level group or
+	// folder, or "" at the top. It's the schedule group's parent, so it isn't
+	// stored with the spec.
+	GroupID   string `json:"group_id,omitempty"`
+	HarnessID string `json:"harness_id,omitempty"` // the harness it runs in; "" is the default harness
 	// Schedule is as it was typed: cron, or words. The daemon keeps it in its
 	// canonical form (the words when there are any, else the cron).
 	Schedule string `json:"schedule"`
@@ -30,13 +31,13 @@ type JobSpec struct {
 	// read at each run instead (relative to Cwd if it isn't absolute).
 	Prompt     string `json:"prompt,omitempty"`
 	PromptFile string `json:"prompt_file,omitempty"`
-	Where      string `json:"where"`                // WhereFolder, WhereWorktree or WhereSession
-	Cwd        string `json:"cwd,omitempty"`        // the folder, or the repo for a worktree
-	SessionID  string `json:"session_id,omitempty"` // the acmd session, for WhereSession
-	// Reuse, with WhereFolder or WhereWorktree, starts a new session on the
-	// first run and continues it on later runs. A run starts a new one when
-	// that session is gone, archived, or no longer the job's folder or agent.
-	Reuse bool `json:"reuse,omitempty"`
+	// Each run is a new session, in the folder or in a new worktree of it.
+	Where string `json:"where"`         // WhereFolder or WhereWorktree
+	Cwd   string `json:"cwd,omitempty"` // the folder, or the repo for a worktree
+	// AutoArchive archives a run that finishes without needing you: its
+	// session reaches done, with no background work left, and was never
+	// waiting or in error.
+	AutoArchive bool `json:"auto_archive,omitempty"`
 	// Settings are the agent's settings by key (harness.Settings), each with
 	// its values: one for most, several for lists.
 	Settings map[string][]string `json:"settings,omitempty"`
@@ -79,8 +80,8 @@ type Job struct {
 
 // Results of a job's run.
 const (
-	RunStarted = "started" // its session started (or the prompt was sent)
-	RunSkipped = "skipped" // the last run, or the session, was still busy
+	RunStarted = "started" // its session started
+	RunSkipped = "skipped" // the last run was still busy
 	RunMissed  = "missed"  // the host was asleep or acmd wasn't running
 	RunFailed  = "failed"  // it couldn't start: Detail says why
 )
@@ -95,3 +96,6 @@ type JobRun struct {
 	SessionID string    `json:"session_id,omitempty"`
 	Detail    string    `json:"detail,omitempty"`
 }
+
+// ArchivedDetail is what a run says once auto-archive archived its session.
+const ArchivedDetail = "Archived when it finished."
