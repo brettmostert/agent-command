@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.104.1](https://github.com/brettmostert/agent-command/compare/v0.104.0...v0.104.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* ⌘N starts in the folder or session you're in, without asking for one ([#249](https://github.com/brettmostert/agent-command/issues/249)) ([c01189e](https://github.com/brettmostert/agent-command/commit/c01189e748ed69988e2495cc8c8dbe88e3e81df9))
+
 ## [0.104.0](https://github.com/brettmostert/agent-command/compare/v0.103.3...v0.104.0) (2026-11-30)
 
 
