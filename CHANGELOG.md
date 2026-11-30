@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.105.0](https://github.com/brettmostert/agent-command/compare/v0.104.1...v0.105.0) (2026-11-30)
+
+
+### ⚠ BREAKING CHANGES
+
+* scheduled jobs can no longer continue an existing session or reuse one session across runs: every run is a new session, and jobs that did either now start a new session in that folder each run. Each job's runs now go in a schedule group of their own, which nothing can be moved into or out of. `acmd schedule` loses `--session` and `--reuse`.
+
+### Features
+
+* scheduled jobs put their runs in a group of their own, and can archive runs that finish on their own ([#251](https://github.com/brettmostert/agent-command/issues/251)) ([938e9cd](https://github.com/brettmostert/agent-command/commit/938e9cd8e30feeb4e84f5bc251d63bee1720089a))
+
 ## [0.104.1](https://github.com/brettmostert/agent-command/compare/v0.104.0...v0.104.1) (2026-11-30)
 
 
