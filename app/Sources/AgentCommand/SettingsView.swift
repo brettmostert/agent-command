@@ -162,6 +162,7 @@ private struct GeneralSettings: View {
     let model: SettingsModel
     let notifier: AppNotifier
     @Bindable private var menuBar = MenuBarPreference.shared
+    @Bindable private var releaseNotes = ReleaseNotesPreference.shared
     @State private var atLogin = SMAppService.mainApp.status == .enabled
     @State private var loginError: String?
 
@@ -176,6 +177,10 @@ private struct GeneralSettings: View {
             Toggle(isOn: $menuBar.shown) {
                 Text("Show in the menu bar")
                 Text("Its icon opens the Inbox, Scheduled Jobs, Settings and more, even with the window closed.")
+            }
+            Toggle(isOn: $releaseNotes.shown) {
+                Text("Show release notes after updates")
+                Text("What changed opens once after each update. Help → Release Notes opens it any time.")
             }
         }
         Section {

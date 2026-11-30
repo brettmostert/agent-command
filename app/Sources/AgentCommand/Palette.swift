@@ -71,6 +71,7 @@ nonisolated enum PaletteAction: Equatable {
     case toggleSidebar
     case report(ReportKind)
     case shortcuts
+    case releaseNotes
     case openInEditor(Session)
     case settings
     case quit
@@ -278,6 +279,7 @@ enum Palette {
         list.append(PaletteEntry(section: "App", title: "Keyboard shortcuts…", shortcut: keys.label(.shortcuts), action: .shortcuts))
         list.append(PaletteEntry(section: "App", title: "Focus sidebar", shortcut: keys.label(.focusSidebar), action: .focusSidebar))
         list.append(PaletteEntry(section: "App", title: "Toggle sidebar", action: .toggleSidebar))
+        list.append(PaletteEntry(section: "App", title: "Release notes", action: .releaseNotes))
         list.append(PaletteEntry(section: "App", title: "Report a bug…", action: .report(.bug)))
         list.append(PaletteEntry(section: "App", title: "Request a feature…", action: .report(.feature)))
         list.append(PaletteEntry(section: "App", title: "Quit", shortcut: keys.label(.quit), action: .quit))

@@ -29,7 +29,7 @@ func NewRootCmd(name string, stdout, stderr io.Writer) *cobra.Command {
 		newListCmd(), newScreenCmd(), newRenameCmd(), newDescribeCmd(), newFinishCmd(), newArchiveCmd(), newUnarchiveCmd(), newMoveCmd(),
 		newGroupCmd(), newFindCmd(),
 		newInitCmd(), newUninstallCmd(), newEditorCmd(), newAgentRemoteControlCmd(), newRemoteControlCmd(), newConfigCmd(), newKeysCmd(), newDoctorCmd(),
-		newNewCmd(), newResumeCmd(), newAttachCmd(), newInboxCmd(), newWatchCmd(), newClientsCmd(), newEventsCmd(), newSpeechCmd(), newHostCmd(), newOpenCmd(), newEditCmd(), newPurgeCmd(), newScheduleCmd(), newHarnessCmd())
+		newNewCmd(), newResumeCmd(), newAttachCmd(), newInboxCmd(), newWatchCmd(), newClientsCmd(), newEventsCmd(), newSpeechCmd(), newHostCmd(), newOpenCmd(), newEditCmd(), newPurgeCmd(), newScheduleCmd(), newHarnessCmd(), newReleaseNotesCmd())
 	root.AddCommand(newRemoteCmd())
 	completeIDs(root)
 	// Cobra provides the `completion` command (zsh, bash, fish, powershell).

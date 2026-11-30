@@ -129,6 +129,8 @@ jobs:
           test ! -e "dist/Agent Command.app/Contents/MacOS/agent-command"
           codesign --verify --strict dist/agent-command dist/acmd-speech
           dist/agent-command version | grep -F "$VERSION"
+          # The release notes in the app start with this version.
+          jq -e --arg v "$VERSION" '.[0].version == $v' "dist/Agent Command.app/Contents/Resources/release-notes.json"
           dist/acmd-speech --version
 
       # The formula's archive: the signed acmd and speech engine, as they are.

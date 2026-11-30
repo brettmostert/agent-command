@@ -1,5 +1,6 @@
 # PR titles become squash-commit messages, which release-please reads, so
-# they must be Conventional Commits. Runs on every PR.
+# they must be Conventional Commits. Runs on every PR, and again when one is
+# edited, so a changed title or body is checked.
 name: pr-title
 
 on:
@@ -7,6 +8,7 @@ on:
     types: [opened, edited, synchronize, reopened]
 
 permissions:
+  contents: read
   pull-requests: read
 
 jobs:
@@ -35,3 +37,18 @@ jobs:
           subjectPatternError: |
             The subject "{subject}" should start with a lowercase letter,
             e.g. "feat: add group picker".
+      # A breaking PR ends its description with a BREAKING CHANGE footer, which
+      # the changelog and the release notes show as what users should expect.
+      # The title and body go in through env, never into the script.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: a breaking PR says what to expect
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: go run ./scripts/breaking-note
