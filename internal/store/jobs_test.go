@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -143,5 +144,56 @@ func TestJobRunsAreCapped(t *testing.T) {
 	}
 	if few, _ := s.JobRuns(ctx, j.ID, 3); len(few) != 3 {
 		t.Errorf("limit: %d", len(few))
+	}
+}
+
+// A store from before jobs had fewer agent settings: a job keeps its model,
+// effort and permission mode, and loses the settings that went.
+func TestFewerJobSettingsMigration(t *testing.T) {
+	orig := migrations
+	t.Cleanup(func() { migrations = orig })
+	migrations = func() ([]migration, error) {
+		ms, err := orig()
+		var before []migration
+		for _, m := range ms {
+			if m.name < "0027" {
+				before = append(before, m)
+			}
+		}
+		return before, err
+	}
+	p := filepath.Join(t.TempDir(), "state.db")
+	old, err := Open(ctx, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := `{"name":"n","where":"folder","settings":{"model":["opus"],"permission-mode":["auto"],"allowed-tools":["Edit"],` +
+		`"disallowed-tools":["Bash"],"add-dir":["/a"],"append-system-prompt":["x"],"agent":["a"],"mcp-config":["/m.json"],"settings":["/s.json"]}}`
+	for _, q := range []string{
+		`INSERT INTO jobs (id, spec, cron, once_at, paused, created_at, updated_at, last_due) VALUES ('j1', '` + spec + `', '0 8 * * *', 0, 0, 1, 1, 1)`,
+		`INSERT INTO jobs (id, spec, cron, once_at, paused, created_at, updated_at, last_due) VALUES ('j2', '{"name":"m","where":"folder"}', '0 8 * * *', 0, 0, 1, 1, 1)`,
+	} {
+		if _, err := old.db.ExecContext(ctx, q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	old.Close()
+
+	migrations = orig
+	s, err := Open(ctx, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	j, err := s.Job(ctx, "j1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]string{"model": {"opus"}, "permission-mode": {"auto"}}
+	if !reflect.DeepEqual(j.Settings, want) || j.Name != "n" {
+		t.Errorf("settings after: %v", j.Settings)
+	}
+	if j, err := s.Job(ctx, "j2"); err != nil || len(j.Settings) != 0 || j.Name != "m" {
+		t.Errorf("a job with no settings: %+v %v", j, err)
 	}
 }

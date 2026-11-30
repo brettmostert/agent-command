@@ -101,7 +101,7 @@ type jobFlags struct {
 	cron, once, prompt, promptFile, description string
 	folder, worktree, session, harness          string
 	set, unset                                  []string
-	runMissed, wake                             bool
+	runMissed, wake, reuse                      bool
 }
 
 func (f *jobFlags) bind(cmd *cobra.Command) {
@@ -117,6 +117,7 @@ func (f *jobFlags) bind(cmd *cobra.Command) {
 	fl.StringVar(&f.harness, "harness", "", "the harness that runs it, by name, or a kind for its default (default: the default harness); --session takes its session's")
 	fl.StringArrayVar(&f.set, "set", nil, "an agent setting, key=value (repeat for lists); see `acmd schedule settings`")
 	fl.StringArrayVar(&f.unset, "unset", nil, "clear an agent setting, by key")
+	fl.BoolVar(&f.reuse, "reuse", false, "with --folder or --worktree: the first run starts a session, and later runs continue it (--reuse=false: a new session each run)")
 	fl.BoolVar(&f.runMissed, "run-missed", false, "run a run the host slept through when it wakes")
 	fl.BoolVar(&f.wake, "wake", false, "wake the host shortly before each run (see `acmd schedule wake`)")
 	cmd.MarkFlagsMutuallyExclusive("cron", "once")
@@ -188,7 +189,13 @@ func (f *jobFlags) apply(cmd *cobra.Command, snap snapshot, j *core.Job) error {
 		if err != nil {
 			return err
 		}
-		j.Where, j.SessionID, j.Cwd = core.WhereSession, s.ID, ""
+		j.Where, j.SessionID, j.Cwd, j.Reuse = core.WhereSession, s.ID, "", false
+	}
+	if changed("reuse") {
+		if j.Where == core.WhereSession {
+			return errors.New("--reuse is for --folder or --worktree: --session always continues its session")
+		}
+		j.Reuse = f.reuse
 	}
 	return applySettings(j, f.set, f.unset)
 }
@@ -231,7 +238,7 @@ func newScheduleAddCmd() *cobra.Command {
 		Short: "Add a scheduled job",
 		Example: `  acmd schedule add "Morning triage" --cron "0 9 * * 1-5" --prompt "Triage new issues"
   acmd schedule add "Release notes" --once "2026-12-01 14:30" --prompt-file notes.md --worktree .
-  acmd schedule add Nightly --cron "30 2 * * *" --prompt - --set model=opus --set allowed-tools=Read < prompt.md`,
+  acmd schedule add Nightly --cron "30 2 * * *" --prompt - --set model=opus --set effort=high < prompt.md`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !cmd.Flags().Changed("cron") && !cmd.Flags().Changed("once") {
@@ -584,9 +591,17 @@ func showJob(out io.Writer, j *core.Job, snap snapshot, runs []core.JobRun) {
 	row("Harness", harnessName(snap.Harnesses, j.HarnessID))
 	switch j.Where {
 	case core.WhereFolder:
-		row("Runs in", "a new session in "+j.Cwd)
+		if j.Reuse {
+			row("Runs in", "one session in "+j.Cwd+", which each run continues")
+		} else {
+			row("Runs in", "a new session in "+j.Cwd)
+		}
 	case core.WhereWorktree:
-		row("Runs in", "a new worktree of "+j.Cwd)
+		if j.Reuse {
+			row("Runs in", "one session in a new worktree of "+j.Cwd+", which each run continues")
+		} else {
+			row("Runs in", "a new worktree of "+j.Cwd)
+		}
 	case core.WhereSession:
 		row("Runs in", "the session"+sessionText(snap, j.SessionID, " "))
 	}

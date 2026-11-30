@@ -2016,6 +2016,9 @@
         "session_id": {
           "type": "string"
         },
+        "reuse": {
+          "type": "boolean"
+        },
         "settings": {
           "additionalProperties": {
             "items": {
@@ -2912,6 +2915,9 @@
         },
         "session_id": {
           "type": "string"
+        },
+        "reuse": {
+          "type": "boolean"
         },
         "settings": {
           "additionalProperties": {

@@ -6,18 +6,25 @@ import (
 	"testing"
 )
 
+// lists is a table with a list and a long setting, which no agent's table
+// has now, to cover how they're checked and turned into flags.
+var lists = append(slices.Clone(ClaudeSettings),
+	Setting{Key: "dirs", Label: "Folders", Kind: KindPaths, Flag: "--add-dir"},
+	Setting{Key: "extra", Label: "Extra", Kind: KindLong, Flag: "--extra"})
+
 func TestSettingsArgs(t *testing.T) {
 	got := SettingsArgs(ClaudeSettings, map[string][]string{
-		"add-dir":         {"/a", " ", "/b"},
 		"model":           {" opus "},
 		"permission-mode": {"acceptEdits"},
-		"allowed-tools":   {"Bash(git log:*)", "Edit"},
 		"effort":          {""},
 	})
-	want := []string{"--model", "opus", "--permission-mode", "acceptEdits",
-		"--allowedTools", "Bash(git log:*)", "--allowedTools", "Edit", "--add-dir", "/a", "--add-dir", "/b"}
+	want := []string{"--model", "opus", "--permission-mode", "acceptEdits"}
 	if !slices.Equal(got, want) {
 		t.Errorf("got %q\nwant %q", got, want)
+	}
+	got = SettingsArgs(lists, map[string][]string{"dirs": {"/a", " ", "/b"}, "model": {"opus"}})
+	if want := []string{"--model", "opus", "--add-dir", "/a", "--add-dir", "/b"}; !slices.Equal(got, want) {
+		t.Errorf("a list: got %q\nwant %q", got, want)
 	}
 	if args := SettingsArgs(ClaudeSettings, nil); len(args) != 0 {
 		t.Errorf("no settings: %q", args)
@@ -25,8 +32,8 @@ func TestSettingsArgs(t *testing.T) {
 }
 
 func TestCheckSettings(t *testing.T) {
-	ok := map[string][]string{"model": {"opus"}, "effort": {"high"}, "add-dir": {"/a", "/b"}, "append-system-prompt": {"- be brief"}}
-	if err := CheckSettings(ClaudeSettings, ok); err != nil {
+	ok := map[string][]string{"model": {"opus"}, "effort": {"high"}, "dirs": {"/a", "/b"}, "extra": {"- be brief"}}
+	if err := CheckSettings(lists, ok); err != nil {
 		t.Errorf("valid: %v", err)
 	}
 	for _, tc := range []struct {
@@ -37,9 +44,10 @@ func TestCheckSettings(t *testing.T) {
 		{map[string][]string{"effort": {"huge"}}, "one of low, medium"},
 		{map[string][]string{"model": {"opus", "sonnet"}}, "takes one value"},
 		{map[string][]string{"model": {"--dangerously-skip-permissions"}}, "dash"},
-		{map[string][]string{"add-dir": {"-x"}}, "dash"},
+		{map[string][]string{"dirs": {"-x"}}, "dash"},
+		{map[string][]string{"allowed-tools": {"Edit"}}, `no setting "allowed-tools"`},
 	} {
-		if err := CheckSettings(ClaudeSettings, tc.values); err == nil || !strings.Contains(err.Error(), tc.want) {
+		if err := CheckSettings(lists, tc.values); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%v: got %v, want %q", tc.values, err, tc.want)
 		}
 	}
@@ -71,9 +79,9 @@ func checkTable(t *testing.T, table []Setting) {
 
 func TestAntigravitySettingsArgs(t *testing.T) {
 	got := SettingsArgs(AntigravitySettings, map[string][]string{
-		"mode": {"accept-edits"}, "effort": {"high"}, "model": {"gemini-3-flash"}, "add-dir": {"/a"},
+		"mode": {"accept-edits"}, "effort": {"high"}, "model": {"gemini-3-flash"},
 	})
-	want := []string{"--model", "gemini-3-flash", "--effort", "high", "--mode", "accept-edits", "--add-dir", "/a"}
+	want := []string{"--model", "gemini-3-flash", "--effort", "high", "--mode", "accept-edits"}
 	if !slices.Equal(got, want) {
 		t.Errorf("got %q\nwant %q", got, want)
 	}

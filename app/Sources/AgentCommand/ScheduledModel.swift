@@ -11,6 +11,7 @@ final class ScheduledModel {
     var draft: JobDraft? {
         didSet {
             if draft != oldValue, draft != nil { scheduleCheck() }
+            if draft == nil { newGroup = nil }
             if let agent = draft?.harness, agent != oldValue?.harness { loadSettings(agent) }
         }
     }
@@ -99,12 +100,66 @@ final class ScheduledModel {
     /// Puts the job in a group, a folder or ("") no group. A folder fills in
     /// the job's path, which can still be changed; a group leaves it as it is.
     func setGroup(_ id: String) {
+        newGroup = nil
+        put(in: groupChoices.first { $0.id == id }, id: id)
+    }
+
+    private func put(in group: SessionGroup?, id: String) {
         guard var draft else { return }
         draft.groupID = id
-        if let folder = groupChoices.first(where: { $0.id == id }), folder.isFolder, draft.place != .session {
-            draft.cwd = folder.path
+        if let group, group.isFolder, draft.place != .session {
+            draft.cwd = group.path
         }
         self.draft = draft
+    }
+
+    // MARK: A new group or folder
+
+    /// A group or a folder being made from the form.
+    struct NewGroup: Equatable {
+        var isFolder: Bool
+        var name = ""
+        var path = ""
+
+        var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+        var trimmedPath: String { path.trimmingCharacters(in: .whitespacesAndNewlines) }
+        var isReady: Bool { !trimmedName.isEmpty && (!isFolder || !trimmedPath.isEmpty) }
+    }
+
+    /// The group or folder the form is making; nil when it isn't.
+    var newGroup: NewGroup?
+    /// Makes a group (with a path, a folder) on this host; tests replace it.
+    @ObservationIgnored lazy var makeGroup: (String, String?, @escaping (SessionGroup) -> Void) -> Void = { [unowned self] name, path, made in
+        self.store.createGroup(name, path: path, made: made)
+    }
+
+    /// Starts making a group, or a folder at the job's folder.
+    func startNewGroup(folder: Bool) {
+        let path = folder && draft?.place != .session ? (draft?.cwd ?? "") : ""
+        let name = path.isEmpty ? "" : (path as NSString).lastPathComponent
+        newGroup = NewGroup(isFolder: folder, name: name, path: path)
+    }
+
+    /// Chooses the new folder's path; its name follows the path until it's typed.
+    func chooseNewGroupFolder() {
+        choose("Choose the new folder's path", file: false) { [weak self] path in
+            guard let self, var g = self.newGroup else { return }
+            if g.trimmedName.isEmpty || g.trimmedName == (g.trimmedPath as NSString).lastPathComponent { g.name = (path as NSString).lastPathComponent }
+            g.path = path
+            self.newGroup = g
+        }
+    }
+
+    func cancelNewGroup() { newGroup = nil }
+
+    /// Makes the group or folder, and puts the job in it.
+    func createNewGroup() {
+        guard let g = newGroup, g.isReady else { return }
+        makeGroup(g.trimmedName, g.isFolder ? g.trimmedPath : nil) { [weak self] group in
+            guard let self else { return }
+            self.newGroup = nil
+            self.put(in: group, id: group.id)
+        }
     }
 
     // MARK: Lifecycle
@@ -195,6 +250,7 @@ final class ScheduledModel {
         error = nil
         triedSaving = false
         check = JobCheck()
+        newGroup = nil
         original = form
         draft = form
     }
@@ -313,19 +369,6 @@ final class ScheduledModel {
         choose("Choose the prompt file: Markdown or text", file: true) { [weak self] path in
             self?.draft?.promptFile = path
             self?.draft?.promptSource = .file
-        }
-    }
-
-    /// Chooses an agent setting's file (a settings or MCP config file).
-    func chooseSettingFile(then: @escaping (String) -> Void) {
-        choose("Choose the file", file: true, exts: [".json"], then: then)
-    }
-
-    /// Adds a folder or file to a setting that takes several (Extra folders, MCP config).
-    func addPath(to key: String, directory: Bool) {
-        choose(directory ? "Add a folder" : "Add a file", file: !directory, exts: directory ? nil : [".json"]) { [weak self] path in
-            let current = self?.draft?.settings[key] ?? ""
-            self?.draft?.settings[key] = current.isEmpty ? path : current + "\n" + path
         }
     }
 

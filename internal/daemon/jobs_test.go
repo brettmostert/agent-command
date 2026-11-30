@@ -893,3 +893,117 @@ func TestLocalFolderOps(t *testing.T) {
 		t.Error("made nothing")
 	}
 }
+
+func TestReuseSession(t *testing.T) {
+	d, fh, clk, typed := jobDaemon(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	j := folderJob(dir)
+	j.Reuse = true
+	job := mustSave(t, d, j)
+	if !job.Reuse {
+		t.Fatal("reuse wasn't kept")
+	}
+
+	// The first run starts a session.
+	clk.set("2026-11-12 08:00:00")
+	d.runDueJobs(ctx)
+	first := lastRun(t, d, job.ID)
+	if first.Result != core.RunStarted || first.SessionID == "" || len(fh.requests()) != 1 {
+		t.Fatalf("first run: %+v", first)
+	}
+	s, err := d.store.Session(ctx, first.SessionID)
+	must(t, err)
+
+	// Done with its turn: the next run types the prompt into it.
+	s.Status = core.StatusDone
+	must(t, d.store.UpdateSession(ctx, s))
+	clk.set("2026-11-13 08:00:00")
+	d.runDueJobs(ctx)
+	if run := lastRun(t, d, job.ID); run.Result != core.RunStarted || run.SessionID != s.ID || len(fh.requests()) != 1 {
+		t.Errorf("second run: %+v, %d sessions started", run, len(fh.requests()))
+	}
+	if keys := typed.to(s.ID); len(keys) != 2 || keys[1] != "\r" {
+		t.Errorf("keys: %q", keys)
+	}
+
+	// Busy: skip, and the session is still the one to reuse.
+	s.Status = core.StatusBusy
+	must(t, d.store.UpdateSession(ctx, s))
+	clk.set("2026-11-14 08:00:00")
+	d.runDueJobs(ctx)
+	if run := lastRun(t, d, job.ID); run.Result != core.RunSkipped || run.SessionID != s.ID {
+		t.Errorf("busy: %+v", run)
+	}
+
+	// Stopped: resume it. (Its fake host is still up, so nothing new starts.)
+	s.Status = core.StatusPaused
+	must(t, d.store.UpdateSession(ctx, s))
+	clk.set("2026-11-15 08:00:00")
+	d.runDueJobs(ctx)
+	if run := lastRun(t, d, job.ID); run.Result != core.RunStarted || run.SessionID != s.ID || len(fh.requests()) != 1 {
+		t.Errorf("resume: %+v", run)
+	}
+	if s, _ = d.store.Session(ctx, s.ID); s.Stopped() {
+		t.Errorf("not resumed: %s", s.Status)
+	}
+	done := func(id string) {
+		t.Helper()
+		s, err := d.store.Session(ctx, id)
+		must(t, err)
+		s.Status = core.StatusDone
+		must(t, d.store.UpdateSession(ctx, s))
+	}
+
+	// Archived: start a new one, which later runs reuse.
+	s, _ = d.store.Session(ctx, s.ID)
+	s.Status = core.StatusArchived
+	must(t, d.store.UpdateSession(ctx, s))
+	clk.set("2026-11-16 08:00:00")
+	d.runDueJobs(ctx)
+	run := lastRun(t, d, job.ID)
+	if run.Result != core.RunStarted || run.SessionID == s.ID || len(fh.requests()) != 2 {
+		t.Errorf("archived: %+v", run)
+	}
+	done(run.SessionID)
+	if again, _ := d.runJobNow(ctx, job.ID); again.Result != core.RunStarted || again.SessionID != run.SessionID || len(fh.requests()) != 2 {
+		t.Errorf("after archived: %+v", again)
+	}
+
+	// Another folder: a new session there.
+	done(run.SessionID)
+	other := t.TempDir()
+	edit, _ := d.store.Job(ctx, job.ID)
+	edit.Cwd = other
+	mustSave(t, d, *edit)
+	if run2, _ := d.runJobNow(ctx, job.ID); run2.Result != core.RunStarted || run2.SessionID == run.SessionID {
+		t.Errorf("moved folder: %+v", run2)
+	}
+	if r := fh.requests(); len(r) != 3 || r[2].Dir != other {
+		t.Errorf("moved folder: %+v", r)
+	}
+
+	// Without reuse, every run is a new session.
+	edit, _ = d.store.Job(ctx, job.ID)
+	edit.Reuse = false
+	mustSave(t, d, *edit)
+	done(lastRun(t, d, job.ID).SessionID)
+	if _, err := d.runJobNow(ctx, job.ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(fh.requests()) != 4 {
+		t.Errorf("no reuse: %d sessions started", len(fh.requests()))
+	}
+}
+
+func TestReuseIsNotForASession(t *testing.T) {
+	d, _, _, _ := jobDaemon(t)
+	ctx := context.Background()
+	s := &core.Session{Kind: core.KindHosted, Cwd: t.TempDir(), HarnessKind: core.HarnessClaude, ClaudeSessionID: "c-1", Status: core.StatusPaused}
+	must(t, d.store.CreateSession(ctx, s))
+	j := folderJob("")
+	j.Where, j.SessionID, j.Reuse = core.WhereSession, s.ID, true
+	if job := mustSave(t, d, j); job.Reuse {
+		t.Error("a job that continues a session kept reuse")
+	}
+}

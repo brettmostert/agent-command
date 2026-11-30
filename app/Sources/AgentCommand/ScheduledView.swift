@@ -251,8 +251,8 @@ private struct JobDetail: View {
             fact("When", job.scheduleLine)
             fact("Next run", job.paused ? "Paused" : (job.next.map { JobTime.describe($0) } ?? "None"))
             fact("Where", job.placeLine(sessionName: model.sessionName))
-            fact("Missed runs", job.runMissed ? "Run when the Mac wakes" : "Shown as missed")
-            if model.wake != nil { fact("Wakes the Mac", job.wakeLine(model.wake)) }
+            fact("Missed runs", job.runMissed ? "Run when the host wakes" : "Shown as missed")
+            if model.wake != nil { fact("Wakes the host", job.wakeLine(model.wake)) }
         }
     }
 
@@ -349,7 +349,7 @@ private struct JobForm: View {
                         groupField(draft)
                         placeField(draft)
                         settingsField(draft)
-                        Toggle("Run a run the Mac slept through when it wakes (otherwise it's shown as missed)", isOn: draft.runMissed)
+                        Toggle("Run a run the host slept through when it wakes (otherwise it's shown as missed)", isOn: draft.runMissed)
                         if model.wake != nil { wakeField(draft) }
                     }
                     .padding(16)
@@ -380,11 +380,11 @@ private struct JobForm: View {
 
     private func wakeField(_ draft: Binding<JobDraft>) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Toggle("Wake the Mac shortly before each run", isOn: draft.wake)
+            Toggle("Wake the host shortly before each run", isOn: draft.wake)
             if model.wake?.allowed != true {
-                hint("Waking the Mac is off: turn it on under Wake the Mac, below the job list.").font(AppFont.ui(11))
+                hint("Waking the host is off: turn it on below the job list.").font(AppFont.ui(11))
             } else if model.wake?.all == true {
-                hint("Every job wakes the Mac already.").font(AppFont.ui(11))
+                hint("Every job wakes the host already.").font(AppFont.ui(11))
             }
         }
     }
@@ -475,30 +475,83 @@ private struct JobForm: View {
         fileText = file.text
     }
 
-    /// The job's group: a group, a folder (which fills in its path), or none.
+    /// The picker's tags for making a group or a folder; no group has them as ids.
+    private static let newGroupTag = "\u{0}new-group", newFolderTag = "\u{0}new-folder"
+
+    /// The job's group: a group, a folder (which fills in its path), none, or a
+    /// new group or folder made here.
     private func groupField(_ draft: Binding<JobDraft>) -> some View {
         field("Group", hint: "Its sessions go in it. A folder fills in its path, which you can still change.", error: model.problem("group")) {
-            Picker("", selection: Binding(get: { draft.wrappedValue.groupID }, set: { model.setGroup($0) })) {
-                Text("No group").tag("")
-                ForEach(model.groupChoices) { group in
-                    Label(group.isFolder ? "\(group.name) — \(JobTime.tilde(group.path))" : group.name, systemImage: group.symbol)
-                        .tag(group.id)
+            VStack(alignment: .leading, spacing: 8) {
+                Picker("", selection: Binding(
+                    get: { model.newGroup.map { $0.isFolder ? Self.newFolderTag : Self.newGroupTag } ?? draft.wrappedValue.groupID },
+                    set: { tag in
+                        switch tag {
+                        case Self.newGroupTag: model.startNewGroup(folder: false)
+                        case Self.newFolderTag: model.startNewGroup(folder: true)
+                        default: model.setGroup(tag)
+                        }
+                    })) {
+                    Text("No group").tag("")
+                    ForEach(model.groupChoices) { group in
+                        Label(group.isFolder ? "\(group.name) — \(JobTime.tilde(group.path))" : group.name, systemImage: group.symbol)
+                            .tag(group.id)
+                    }
+                    Divider()
+                    Label("New Group…", systemImage: "plus").tag(Self.newGroupTag)
+                    Label("New Folder…", systemImage: "folder.badge.plus").tag(Self.newFolderTag)
                 }
+                .labelsHidden()
+                .fixedSize()
+                if model.newGroup != nil { newGroupForm }
             }
-            .labelsHidden()
-            .fixedSize()
         }
     }
 
+    /// Names the new group, and for a folder its path.
+    private var newGroupForm: some View {
+        let g = Binding(get: { model.newGroup ?? .init(isFolder: false) }, set: { if model.newGroup != nil { model.newGroup = $0 } })
+        return VStack(alignment: .leading, spacing: 6) {
+            Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 6) {
+                GridRow {
+                    Text("Name").foregroundStyle(theme.dim)
+                    TextField("", text: g.name, prompt: hint(g.wrappedValue.isFolder ? "The folder's name" : "The group's name"))
+                        .textFieldStyle(.plain).padding(6).overlay { outline(false) }
+                        .onSubmit { model.createNewGroup() }
+                }
+                if g.wrappedValue.isFolder {
+                    GridRow {
+                        Text("Path").foregroundStyle(theme.dim)
+                        HStack {
+                            TextField("", text: g.path, prompt: hint("~/code/app"))
+                                .textFieldStyle(.plain).padding(6).overlay { outline(false) }
+                            Button("Choose…") { model.chooseNewGroupFolder() }
+                        }
+                    }
+                }
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { model.cancelNewGroup() }
+                Button(g.wrappedValue.isFolder ? "Create Folder" : "Create Group") { model.createNewGroup() }
+                    .disabled(!g.wrappedValue.isReady)
+            }
+        }
+        .padding(10)
+        .overlay { Rectangle().strokeBorder(Color(nsColor: theme.line), lineWidth: 1) }
+    }
+
     private func placeField(_ draft: Binding<JobDraft>) -> some View {
-        field("Where it runs", hint: draft.wrappedValue.place.help(draft.wrappedValue.harness),
-              error: model.problem("where") ?? model.problem("cwd") ?? model.problem("session")) {
-            VStack(alignment: .leading, spacing: 6) {
-                Picker("", selection: draft.place) {
-                    ForEach(JobPlace.allCases) { Text($0.label).tag($0) }
+        let d = draft.wrappedValue
+        let help = d.session == .existing ? d.session.help : d.session.help + " " + d.place.help(d.harness)
+        return field("Where it runs", hint: help,
+                     error: model.problem("where") ?? model.problem("cwd") ?? model.problem("session")) {
+            VStack(alignment: .leading, spacing: 8) {
+                Picker("", selection: draft.session) {
+                    ForEach(JobSession.allCases) { Text($0.label).tag($0) }
                 }
                 .pickerStyle(.radioGroup).labelsHidden()
-                if draft.wrappedValue.place == .session {
+                if d.session == .existing {
                     Picker("Session", selection: draft.sessionID) {
                         Text("Choose a session").tag("")
                         ForEach(model.continuableSessions) { s in
@@ -507,11 +560,16 @@ private struct JobForm: View {
                     }
                     .fixedSize()
                     if model.continuableSessions.isEmpty {
-                        hint("No \(draft.wrappedValue.harness.title) session has a conversation to continue yet.").font(AppFont.ui(11))
+                        hint("No \(d.harness.title) session has a conversation to continue yet.").font(AppFont.ui(11))
                     }
                 } else {
+                    Picker("", selection: draft.inWorktree) {
+                        Text(JobPlace.folder.label).tag(false)
+                        Text(JobPlace.worktree.label).tag(true)
+                    }
+                    .pickerStyle(.segmented).labelsHidden().fixedSize()
                     HStack {
-                        TextField("", text: draft.cwd, prompt: hint(draft.wrappedValue.place == .worktree ? "The repo's folder" : "The folder"))
+                        TextField("", text: draft.cwd, prompt: hint(d.place == .worktree ? "The repo's folder" : "The folder"))
                             .textFieldStyle(.plain)
                             .padding(6).overlay { outline(model.problem("cwd") != nil) }
                         Button("Choose…") { model.chooseFolder() }
@@ -551,31 +609,19 @@ private struct JobForm: View {
             }
             .labelsHidden().fixedSize()
         case "long", "list", "paths":
-            HStack(alignment: .top) {
-                TextEditor(text: value)
-                    .font(.system(size: 12, design: .monospaced))
-                    .scrollContentBackground(.hidden)
-                    .frame(height: setting.kind == "long" ? 70 : 52)
-                    .overlay { outline(false) }
-                if setting.kind == "paths" {
-                    Button("Add…") { model.addPath(to: setting.key, directory: setting.key == "add-dir") }
-                }
-            }
+            TextEditor(text: value)
+                .font(.system(size: 12, design: .monospaced))
+                .scrollContentBackground(.hidden)
+                .frame(height: setting.kind == "long" ? 70 : 52)
+                .overlay { outline(false) }
             if setting.isList {
                 Text("One a line.").font(AppFont.ui(11)).foregroundStyle(theme.dim)
             }
         default:
-            HStack {
-                let fallback = "\(draft.wrappedValue.harness.title)'s default"
-                TextField("", text: value, prompt: hint(setting.choices.isEmpty ? fallback : fallback + ", or " + setting.choices.joined(separator: ", ")))
-                    .textFieldStyle(.plain)
-                    .padding(6).overlay { outline(false) }
-                if setting.kind == "path" {
-                    Button("Choose…") {
-                        model.chooseSettingFile { value.wrappedValue = $0 }
-                    }
-                }
-            }
+            let fallback = "\(draft.wrappedValue.harness.title)'s default"
+            TextField("", text: value, prompt: hint(setting.choices.isEmpty ? fallback : fallback + ", or " + setting.choices.joined(separator: ", ")))
+                .textFieldStyle(.plain)
+                .padding(6).overlay { outline(false) }
         }
     }
 

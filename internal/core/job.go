@@ -33,6 +33,10 @@ type JobSpec struct {
 	Where      string `json:"where"`                // WhereFolder, WhereWorktree or WhereSession
 	Cwd        string `json:"cwd,omitempty"`        // the folder, or the repo for a worktree
 	SessionID  string `json:"session_id,omitempty"` // the acmd session, for WhereSession
+	// Reuse, with WhereFolder or WhereWorktree, starts a new session on the
+	// first run and continues it on later runs. A run starts a new one when
+	// that session is gone, archived, or no longer the job's folder or agent.
+	Reuse bool `json:"reuse,omitempty"`
 	// Settings are the agent's settings by key (harness.Settings), each with
 	// its values: one for most, several for lists.
 	Settings map[string][]string `json:"settings,omitempty"`

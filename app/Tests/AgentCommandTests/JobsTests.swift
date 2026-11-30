@@ -159,7 +159,7 @@ private func decodeJob(_ fields: [String: Any]) throws -> Job {
     #expect(!SessionGroup(id: "x", name: "x").isArchived)
 }
 
-@Test func aJobWakesTheMacWhenItSaysSo() throws {
+@Test func aJobWakesTheHostWhenItSaysSo() throws {
     var job = try decodeJob(["id": "J", "wake": true])
     #expect(job.wake && JobDraft(job).wake)
     var draft = JobDraft(job)
@@ -170,8 +170,8 @@ private func decodeJob(_ fields: [String: Any]) throws -> Job {
     #expect(try !decodeJob(["id": "J"]).wake)
 
     // What the detail says, by the setting.
-    #expect(job.wakeLine(nil) == "Once waking the Mac is turned on")
-    #expect(job.wakeLine(WakeState()) == "Once waking the Mac is turned on")
+    #expect(job.wakeLine(nil) == "Once waking the host is turned on")
+    #expect(job.wakeLine(WakeState()) == "Once waking the host is turned on")
     #expect(job.wakeLine(WakeState(allowed: true)) == "Yes, shortly before each run")
     #expect(job.wakeLine(WakeState(allowed: true, all: true)) == "Yes, as every job does")
     job.wake = false
@@ -209,4 +209,35 @@ private func decodeJob(_ fields: [String: Any]) throws -> Job {
     #expect(try session("s-run", ["job_id": "gone"]).scheduledNote(jobs: jobs) == "Started by a scheduled job")
     #expect(try session("s-continued").scheduledNote(jobs: jobs) == "Continued by the scheduled job \u{201C}Nightly\u{201D}")
     #expect(try session("s-continued", ["host": "studio"]).scheduledNote(jobs: jobs) == nil, "a host's session isn't this Mac's job's")
+}
+
+// A new session that each run reuses: on the wire as reuse, in the form as the
+// session choice, with the folder or a worktree.
+@Test func aJobReusesItsSession() throws {
+    var job = try decodeJob(["id": "J", "name": "n", "where": "folder", "cwd": "/w/api", "reuse": true])
+    #expect(job.reuse)
+    #expect(job.placeLine { _ in nil } == "one session in /w/api, which each run continues" && job.placeName { _ in nil } == "one session in api")
+    job.place = "worktree"
+    #expect(job.placeLine { _ in nil }.hasPrefix("one session in a new worktree of ") && job.placeName { _ in nil } == "one session, worktree of api")
+    let sent = try JSONSerialization.jsonObject(with: JSONEncoder().encode(job)) as? [String: Any]
+    #expect(sent?["reuse"] as? Bool == true)
+
+    var draft = JobDraft(job)
+    #expect(draft.session == .reused && draft.inWorktree)
+    draft.inWorktree = false
+    #expect(draft.place == .folder && draft.job.reuse)
+    draft.session = .newEachRun
+    #expect(draft.place == .folder && !draft.job.reuse)
+    #expect(draft.changes(to: JobDraft(job)).contains("where it runs"))
+    draft.session = .reused
+    draft.session = .existing
+    #expect(draft.place == .session && !draft.job.reuse, "an existing session isn't reused: it's continued")
+    draft.inWorktree = true
+    #expect(draft.place == .session, "an existing session has no worktree")
+    draft.session = .reused
+    #expect(draft.place == .folder && draft.job.reuse, "leaving an existing session goes back to the folder")
+
+    job.place = "session"
+    #expect(JobDraft(job).session == .existing && !JobDraft(job).reuse)
+    #expect(JobSession.allCases.allSatisfy { !$0.label.isEmpty && !$0.help.isEmpty })
 }
