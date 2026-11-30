@@ -65,7 +65,7 @@ jobs:
         with:
           persist-credentials: false
       - if: matrix.language == 'go'
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
       # Before CodeQL starts watching: the Ghostty libraries aren't ours to scan.
@@ -75,12 +75,12 @@ jobs:
         uses: ./.github/actions/macos-tools
         with:
           ghostty: "prebuilt"
-      - uses: github/codeql-action/init@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+      - uses: github/codeql-action/init@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
       - if: matrix.language == 'go'
-        uses: github/codeql-action/autobuild@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        uses: github/codeql-action/autobuild@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
         env:
           GOOS: ${{ matrix.goos }}
           CGO_ENABLED: "0"
@@ -94,7 +94,7 @@ jobs:
       - name: build the speech helper with MLX
         if: matrix.language == 'swift'
         run: swift build --package-path helpers/acmd-speech --triple arm64-apple-macosx26.0
-      - uses: github/codeql-action/analyze@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+      - uses: github/codeql-action/analyze@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
         with:
           category: ${{ matrix.category }}
           upload: never
@@ -107,7 +107,7 @@ jobs:
             jq '(.runs[].results) |= map(select((.locations[0].physicalLocation.artifactLocation.uri // "") | test("(^|/)\\.build/") | not))' "$f" > "$f.tmp"
             mv "$f.tmp" "$f"
           done
-      - uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+      - uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
         with:
           sarif_file: sarif-results
           category: ${{ matrix.category }}
