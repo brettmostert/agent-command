@@ -195,6 +195,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.splitPane(.right) }
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { self.splitPane(.down) }
         }
+        if args.contains("--demo-new") {
+            // ⌘N as the shortcut does, to check where it starts; with
+            // --select-group <key>, from that group's header; with --terminal, ⌘T.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                if let flag = args.firstIndex(of: "--select-group"), flag + 1 < args.count { self.store.selectGroup(args[flag + 1]) }
+                if args.contains("--terminal") { self.newTerminal() } else { self.newDefaultSession() }
+            }
+        }
         if args.contains("--open-themes") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.showThemes() }
         }
@@ -641,27 +649,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// ⌘T: a terminal, with the folder panel's Remote checkbox.
     @objc private func newTerminal() { newInContext(harness: .terminal, asksRemote: true) }
 
-    /// A session in the group you're in (SessionStore.newSessionGroup). A host's
-    /// group starts it on that host, with the host's folders.
+    /// A session where you are (SessionStore.newSessionPlace): in its group, on
+    /// its host. With a folder known, it starts there without asking; else it
+    /// asks for one: the folder panel, or the host's folders.
     private func newInContext(harness: Harness, asksRemote: Bool = false) {
-        let group = store.newSessionGroup
-        if let group, !group.host.isEmpty {
-            startOnHost(group.host, harness: harness, group: .existing(group))
-        } else {
-            newSession(harness: harness, asksRemote: asksRemote, group: .existing(group))
+        let place = store.newSessionPlace
+        let dir = place.folder { FileManager.default.fileExists(atPath: $0) }
+        let group = NewSessionGroup.existing(place.group)
+        if place.host.isEmpty {
+            if let dir {
+                store.newSession(harness: harness, in: dir, group: place.group?.id)
+            } else {
+                newSession(harness: harness, asksRemote: asksRemote, group: group)
+            }
+            return
+        }
+        hostHarness(place.host, like: harness) { [weak self] pick in
+            if let dir {
+                self?.store.newRemoteSession(host: place.host, dir: dir, harness: pick, group: place.group?.id)
+            } else {
+                self?.chooseRemoteFolder(host: place.host, harness: pick, group: group)
+            }
         }
     }
 
-    /// The host's folders, then the session, with the harness if the host has
-    /// one of its kind, else the host's default. A terminal stays a terminal:
-    /// the host says why if it can't run one.
-    private func startOnHost(_ host: String, harness: Harness, group: NewSessionGroup) {
-        store.remoteClient.harnesses(host: host) { [weak self] result in
+    /// The host's harness of harness's kind, else the host's default. A terminal
+    /// stays a terminal: the host says why if it can't run one.
+    private func hostHarness(_ host: String, like harness: Harness, _ then: @escaping (Harness) -> Void) {
+        store.remoteClient.harnesses(host: host) { result in
             var pick = harness
             if case .success(let found) = result, harness != .terminal {
                 pick = found.known.first { $0.request.kind == harness.request.kind } ?? found.defaultHarness ?? harness
             }
-            self?.chooseRemoteFolder(host: host, harness: pick, group: group)
+            then(pick)
         }
     }
 

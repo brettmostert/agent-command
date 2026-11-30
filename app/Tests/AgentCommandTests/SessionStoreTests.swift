@@ -85,6 +85,7 @@ extension UsesSharedSpeech {
             #expect(s.selectedGroupKey == nil && s.newSessionGroup?.id == "web", "showing a session makes its group the context")
             s.selectedID = "d"
             #expect(s.newSessionGroup == nil, "a session in no group: no group")
+            #expect(s.newSessionPlace == NewSessionPlace(host: "", path: s.selected?.cwd, group: nil), "⌘N starts in its folder")
         }
 
         @Test func focusCollapsesTheOtherGroupsUntilYouLeave() throws {

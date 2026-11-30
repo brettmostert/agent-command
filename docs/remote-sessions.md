@@ -482,7 +482,7 @@ fingerprint = "SHA256:…"   # or cert = "/path/to/host.pem"
 
 | Key | Default | What it is |
 |---|---|---|
-| `remote.new_sessions_remote` | `false` | Whether a new session is Remote, for ⌘N and `acmd new` (without `--remote` or `--no-remote`), and where ⇧⌘N's and ⇧⌘T's Remote checkbox starts. Set with **Start new sessions as Remote** or `acmd config set`. |
+| `remote.new_sessions_remote` | `false` | Whether a new session is Remote, for ⌘N, ⌘T and `acmd new` (without `--remote` or `--no-remote`). It's where ⇧⌘N's Remote checkbox starts, and ⌘T's when ⌘T asks for a folder. Set with **Start new sessions as Remote** or `acmd config set`. |
 | `remote.host.enabled` | `false` | Hosting on or off. `acmd remote hosting on\|off`. |
 | `remote.host.listen` | `"localhost"` | Where Hosting listens: `"localhost"` (127.0.0.1) or `"all"` (every interface). |
 | `remote.host.port` | `7433` | Hosting's port, from 1 to 65535. |
