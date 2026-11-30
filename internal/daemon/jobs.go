@@ -166,6 +166,9 @@ func (d *Daemon) runJob(ctx context.Context, j *core.Job, due time.Time) core.Jo
 
 	switch j.Where {
 	case core.WhereFolder, core.WhereWorktree:
+		if id := d.reusedSession(ctx, j, h.ID); id != "" {
+			return d.runInSession(ctx, id, h.Kind, run, prompt, args)
+		}
 		if err := isDir(j.Cwd); err != nil {
 			return fail("%s", sentence(err))
 		}
@@ -183,19 +186,46 @@ func (d *Daemon) runJob(ctx context.Context, j *core.Job, due time.Time) core.Jo
 		run.Result, run.SessionID = core.RunStarted, s.ID
 		return run
 	case core.WhereSession:
-		return d.runInSession(ctx, j, h.Kind, run, prompt, args)
+		return d.runInSession(ctx, j.SessionID, h.Kind, run, prompt, args)
 	}
 	return fail("The job doesn't say where to run.")
+}
+
+// reusedSession is the session a job that reuses its session continues: the
+// one its latest run started or skipped, while it's live and still runs in the
+// job's folder (for WhereFolder) and agent. "" starts a new one.
+func (d *Daemon) reusedSession(ctx context.Context, j *core.Job, harnessID string) string {
+	if !j.Reuse || j.ID == "" {
+		return ""
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	runs, err := d.store.JobRuns(ctx, j.ID, 0)
+	if err != nil {
+		return ""
+	}
+	for _, r := range runs {
+		if r.SessionID == "" || (r.Result != core.RunStarted && r.Result != core.RunSkipped) {
+			continue
+		}
+		s, err := d.store.Session(ctx, r.SessionID)
+		if err != nil || s.Status == core.StatusArchived || s.HarnessID != harnessID || s.Kind != core.KindHosted ||
+			(j.Where == core.WhereFolder && filepath.Clean(s.Cwd) != filepath.Clean(j.Cwd)) {
+			return ""
+		}
+		return s.ID
+	}
+	return ""
 }
 
 // runInSession sends the prompt to an existing session: it resumes a stopped
 // one with it, types it into one that's finished its turn, and skips one
 // that's busy.
-func (d *Daemon) runInSession(ctx context.Context, j *core.Job, kind string, run core.JobRun, prompt string, args []string) core.JobRun {
+func (d *Daemon) runInSession(ctx context.Context, sessionID, kind string, run core.JobRun, prompt string, args []string) core.JobRun {
 	d.mu.Lock()
-	s, err := d.store.Session(ctx, j.SessionID)
+	s, err := d.store.Session(ctx, sessionID)
 	d.mu.Unlock()
-	run.SessionID = j.SessionID
+	run.SessionID = sessionID
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		run.Result, run.Detail = core.RunFailed, "The session it continues has been deleted."
@@ -421,6 +451,7 @@ func (d *Daemon) checkJob(ctx context.Context, j *core.Job) ipc.JobCheck {
 		}
 		j.SessionID = ""
 	case core.WhereSession:
+		j.Reuse = false
 		if msg := d.checkJobSession(ctx, j); msg != "" {
 			errs["session"] = msg
 		} else if h, err := d.newHarness(ctx, j.HarnessID, ""); err == nil && h != nil {

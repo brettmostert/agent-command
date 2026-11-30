@@ -199,6 +199,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             // Previews this after the popup opens, to check live changes.
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) { self.previewTheme(args[flag + 1]) }
         }
+        if args.contains("--open-job-form") {
+            // Edits the first scheduled job, to check how the form looks;
+            // with --new-folder, with a new folder being made.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                self.showScheduled()
+                self.scheduled?.edit()
+                if args.contains("--new-folder") { self.scheduled?.startNewGroup(folder: true) }
+            }
+        }
         if args.contains("--open-resume") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.resumeSession() }
         }

@@ -20,7 +20,7 @@ func TestScheduleCommands(t *testing.T) {
 		t.Errorf("empty list: %q", out)
 	}
 	out := mustRun(t, "schedule", "add", "Morning triage", "--cron", " 0  9 * * 1-5", "--prompt", "Triage new issues",
-		"--set", "model=opus", "--set", "allowed-tools=Read", "--set", "allowed-tools=Bash(git log:*)", "--description", "issues")
+		"--set", "model=opus", "--set", "permission-mode=auto", "--description", "issues")
 	if !strings.Contains(out, `Added "Morning triage" (`+jobID(t, "Morning triage")+`): weekdays at 09:00 (0 9 * * 1-5). Next run `) {
 		t.Errorf("add: %q", out)
 	}
@@ -34,7 +34,7 @@ func TestScheduleCommands(t *testing.T) {
 		t.Errorf("show by name: %v", err)
 	}
 	out = mustRun(t, "schedule", "show", jobID(t, "Morning triage"))
-	for _, want := range []string{"issues", "a new session in " + dir, "allowed-tools", "Read, Bash(git log:*)",
+	for _, want := range []string{"issues", "a new session in " + dir, "permission-mode", "auto",
 		"opus", "Triage new issues"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("show is missing %q:\n%s", want, out)
@@ -50,11 +50,24 @@ func TestScheduleCommands(t *testing.T) {
 		"--unset", "model", "--set", "effort=high", "--name", "Triage", "--run-missed")
 	j := job(t, "Triage")
 	if j.Cron != "*/7 * * * *" || j.PromptFile != notes || j.Prompt != "" || j.Description != "issues" || !j.RunMissed ||
-		j.Settings["model"] != nil || j.Settings["effort"][0] != "high" || len(j.Settings["allowed-tools"]) != 2 {
+		j.Settings["model"] != nil || j.Settings["effort"][0] != "high" || j.Settings["permission-mode"][0] != "auto" {
 		t.Errorf("edit: %+v", j)
 	}
 	if out := mustRun(t, "schedule", "show", jobID(t, "Triage")); !strings.Contains(out, "read from "+notes) {
 		t.Errorf("show prompt file: %q", out)
+	}
+
+	// --reuse: one session that each run continues, and back to a new one each run.
+	mustRun(t, "schedule", "edit", jobID(t, "Triage"), "--reuse")
+	if j := job(t, "Triage"); !j.Reuse || j.Where != core.WhereFolder {
+		t.Errorf("reuse: %+v", j)
+	}
+	if out := mustRun(t, "schedule", "show", jobID(t, "Triage")); !strings.Contains(out, "one session in "+dir+", which each run continues") {
+		t.Errorf("show reuse: %q", out)
+	}
+	mustRun(t, "schedule", "edit", jobID(t, "Triage"), "--reuse=false")
+	if j := job(t, "Triage"); j.Reuse {
+		t.Errorf("reuse off: %+v", j)
 	}
 
 	// A worktree needs a repo; a one-off goes in as one.
@@ -172,7 +185,7 @@ func TestScheduleExplainAndSettings(t *testing.T) {
 		t.Errorf("explain cron with no words: %q", out)
 	}
 	out = mustRun(t, "schedule", "settings")
-	for _, want := range []string{"CLAUDE FLAG", "permission-mode", "--allowedTools", "low, medium, high"} {
+	for _, want := range []string{"CLAUDE FLAG", "permission-mode", "--effort", "low, medium, high"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("settings is missing %q:\n%s", want, out)
 		}
@@ -222,6 +235,11 @@ func TestJobText(t *testing.T) {
 	sb.Reset()
 	showJob(&sb, &core.Job{JobSpec: core.JobSpec{Name: "j", Where: core.WhereWorktree, Cwd: "/r", Prompt: "p"}}, snap, nil)
 	if !strings.Contains(sb.String(), "a new worktree of /r") {
+		t.Error(sb.String())
+	}
+	sb.Reset()
+	showJob(&sb, &core.Job{JobSpec: core.JobSpec{Name: "j", Where: core.WhereWorktree, Cwd: "/r", Prompt: "p", Reuse: true}}, snap, nil)
+	if !strings.Contains(sb.String(), "one session in a new worktree of /r, which each run continues") {
 		t.Error(sb.String())
 	}
 }

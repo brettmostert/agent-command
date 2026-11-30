@@ -37,20 +37,6 @@ var ClaudeSettings = []Setting{
 	{Key: "permission-mode", Label: "Permission mode", Kind: KindChoice, Flag: "--permission-mode",
 		Help:    "What Claude may do without asking. A run nobody watches stops at the first question.",
 		Choices: []string{"manual", "acceptEdits", "auto", "plan", "dontAsk", "bypassPermissions"}},
-	{Key: "allowed-tools", Label: "Allowed tools", Kind: KindList, Flag: "--allowedTools",
-		Help: `Tools Claude may use without asking, like "Bash(git log:*)" or "Edit".`},
-	{Key: "disallowed-tools", Label: "Disallowed tools", Kind: KindList, Flag: "--disallowedTools",
-		Help: "Tools Claude may not use."},
-	{Key: "add-dir", Label: "Extra folders", Kind: KindPaths, Flag: "--add-dir",
-		Help: "Folders Claude may read and edit besides the job's folder."},
-	{Key: "append-system-prompt", Label: "Extra system prompt", Kind: KindLong, Flag: "--append-system-prompt",
-		Help: "Added to Claude's system prompt."},
-	{Key: "agent", Label: "Agent", Kind: KindText, Flag: "--agent",
-		Help: "A custom agent to run as, by name."},
-	{Key: "mcp-config", Label: "MCP config", Kind: KindPaths, Flag: "--mcp-config",
-		Help: "JSON files with MCP servers to load."},
-	{Key: "settings", Label: "Settings file", Kind: KindPath, Flag: "--settings",
-		Help: "A settings JSON file to load."},
 }
 
 // AntigravitySettings are Antigravity's CLI's (agy's) settings for a scheduled
@@ -64,12 +50,6 @@ var AntigravitySettings = []Setting{
 	{Key: "mode", Label: "Mode", Kind: KindChoice, Flag: "--mode",
 		Help:    "What Antigravity may do without asking. A run nobody watches stops at the first question.",
 		Choices: []string{"accept-edits", "auto", "plan"}},
-	{Key: "add-dir", Label: "Extra folders", Kind: KindPaths, Flag: "--add-dir",
-		Help: "Folders Antigravity may read and edit besides the job's folder."},
-	{Key: "agent", Label: "Agent", Kind: KindText, Flag: "--agent",
-		Help: "An agent to run as, by name (`agy agents` lists them)."},
-	{Key: "settings", Label: "Settings file", Kind: KindPath, Flag: "--settings",
-		Help: "A JSON file of settings.json keys, for this run only."},
 }
 
 // SettingsFor is a harness's settings for scheduled runs (nil: it has none).

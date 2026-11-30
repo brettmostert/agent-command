@@ -152,16 +152,6 @@ private func job(_ id: String, _ name: String, cwd: String = "/w") -> Job {
     file.submit()
     #expect(model.draft?.promptFile == "/w/notes/brief.md" && model.draft?.promptSource == .file)
 
-    model.addPath(to: "add-dir", directory: true)
-    model.chooser?.choose("/a")
-    model.addPath(to: "add-dir", directory: true)
-    model.chooser?.choose("/b")
-    #expect(model.draft?.settings["add-dir"] == "/a\n/b")
-    var chosen = ""
-    model.chooseSettingFile { chosen = $0 }
-    #expect(model.chooser?.fileExts == [".json"])
-    model.chooser?.choose("/w/mcp.json")
-    #expect(chosen == "/w/mcp.json")
     model.chooseFolder()
     model.closeChooser() // cancelled
     #expect(model.draft?.cwd == "/w/notes" && model.chooser == nil)
@@ -483,4 +473,56 @@ extension UsesSharedSpeech {
     #expect(model.draft?.cwd == "", "a job that continues a session has no path to fill")
     model.setGroup("")
     #expect(model.draft?.groupID == "" && model.groupName("") == "No group")
+}
+
+// A new group or folder made from the form: made at once, and the job goes in it.
+@MainActor @Test func theFormMakesANewGroupOrFolder() throws {
+    let board = try Board(jobs: [])
+    let model = board.model
+    var made: [(String, String?)] = []
+    model.makeGroup = { name, path, done in
+        made.append((name, path))
+        done(SessionGroup(id: path == nil ? "g-new" : "f-new", name: name, path: path ?? ""))
+    }
+    model.newJob()
+    model.draft?.cwd = "/w/old"
+
+    // A group: it needs a name.
+    model.startNewGroup(folder: false)
+    #expect(model.newGroup == .init(isFolder: false) && model.newGroup?.isReady == false)
+    model.createNewGroup()
+    #expect(made.isEmpty, "no name, nothing made")
+    model.newGroup?.name = "  Nightly  "
+    model.createNewGroup()
+    #expect(made.count == 1 && made[0].0 == "Nightly" && made[0].1 == nil)
+    #expect(model.newGroup == nil && model.draft?.groupID == "g-new" && model.draft?.cwd == "/w/old", "a group leaves the path alone")
+
+    // A folder starts at the job's folder, named after it, and fills in the job's path.
+    model.startNewGroup(folder: true)
+    #expect(model.newGroup?.path == "/w/old" && model.newGroup?.name == "old")
+    model.chooseNewGroupFolder()
+    model.chooser?.choose("/w/api")
+    #expect(model.newGroup?.path == "/w/api" && model.newGroup?.name == "api", "the name follows the path until it's typed")
+    model.newGroup?.name = "API"
+    model.chooseNewGroupFolder()
+    model.chooser?.choose("/w/web")
+    #expect(model.newGroup?.name == "API" && model.newGroup?.path == "/w/web")
+    model.newGroup?.path = ""
+    #expect(model.newGroup?.isReady == false, "a folder needs a path")
+    model.newGroup?.path = "/w/web"
+    model.createNewGroup()
+    #expect(made.count == 2 && made[1].0 == "API" && made[1].1 == "/w/web")
+    #expect(model.draft?.groupID == "f-new" && model.draft?.cwd == "/w/web")
+
+    // Cancelling, choosing a group, or closing the form drops it.
+    model.startNewGroup(folder: false)
+    model.cancelNewGroup()
+    #expect(model.newGroup == nil)
+    model.startNewGroup(folder: false)
+    model.setGroup("")
+    #expect(model.newGroup == nil && model.draft?.groupID == "")
+    model.startNewGroup(folder: true)
+    model.cancel(force: true)
+    #expect(model.newGroup == nil)
+    #expect(made.count == 2)
 }
