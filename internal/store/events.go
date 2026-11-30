@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"time"
+
+	"github.com/brettmostert/agent-command/internal/core"
 )
 
 // MaxEvents caps the event log.
@@ -74,4 +76,16 @@ func (s *Store) EventCount(ctx context.Context) (int, error) {
 	var n int
 	err := s.q.QueryRowContext(ctx, `SELECT count(*) FROM events`).Scan(&n)
 	return n, err
+}
+
+// NeededYou says whether session id's logged events show it stopped for
+// you: waiting, in error, or interrupted. An event's detail is its status,
+// maybe followed by more.
+func (s *Store) NeededYou(ctx context.Context, id string) (bool, error) {
+	var yes bool
+	err := s.q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM events WHERE session_id = ? AND (
+		detail = ? OR detail LIKE ? OR detail = ? OR detail LIKE ? OR kind = ?))`, id,
+		string(core.StatusWaiting), string(core.StatusWaiting)+" %", string(core.StatusError), string(core.StatusError)+" %",
+		string(core.EventInterrupted)).Scan(&yes)
+	return yes, err
 }

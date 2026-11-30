@@ -59,6 +59,13 @@ func (d *Daemon) hostSession(ctx context.Context, req ipc.NewRequest) (*core.Ses
 		kind, harnessID = h.Kind, h.ID
 	}
 	remote := d.newSessionsRemote(req.Remote)
+	// Only a job's runs go in its schedule group: anything else started
+	// there goes where the group is.
+	d.mu.Lock()
+	if g := scheduleOf(ctx, d.store, req.GroupID); g != nil && g.JobID != req.JobID {
+		req.GroupID = g.ParentID
+	}
+	d.mu.Unlock()
 	// A folder's path is made again if it's gone.
 	if path := d.folderPath(ctx, req.GroupID); path != "" {
 		if _, err := makeFolder(path); err != nil {

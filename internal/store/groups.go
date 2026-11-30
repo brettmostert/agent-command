@@ -16,7 +16,7 @@ var (
 	ErrEmptyName     = errors.New("group name is empty")
 )
 
-const groupCols = `id, name, color, sort_key, created_at, archived_at, path, parent_id`
+const groupCols = `id, name, color, sort_key, created_at, archived_at, path, parent_id, job_id`
 
 // CreateGroup adds a group. An empty color is the next of the theme's
 // colors (core.ThemeColors); new
@@ -36,14 +36,55 @@ func (s *Store) CreateGroup(ctx context.Context, name, color string) (*core.Grou
 			g.Color = core.ThemeColors[count%len(core.ThemeColors)]
 		}
 		g.SortKey = maxKey + 10
-		_, err := tx.ExecContext(ctx, `INSERT INTO groups (`+groupCols+`) VALUES (?,?,?,?,?,?,?,?)`,
-			g.ID, g.Name, g.Color, g.SortKey, ms(g.CreatedAt), 0, "", "")
+		_, err := tx.ExecContext(ctx, `INSERT INTO groups (`+groupCols+`) VALUES (?,?,?,?,?,?,?,?,?)`,
+			g.ID, g.Name, g.Color, g.SortKey, ms(g.CreatedAt), 0, "", "", "")
 		return mapUnique(err)
 	})
 	if err != nil {
 		return nil, err
 	}
 	return g, nil
+}
+
+// CreateScheduleGroup adds job jobID's schedule group, named after the job,
+// inside parent ("" the top), after parent's other groups.
+func (s *Store) CreateScheduleGroup(ctx context.Context, jobID, name, color, parent string) (*core.Group, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, ErrEmptyName
+	}
+	g := &core.Group{ID: NewID(), Name: name, Color: color, ParentID: parent, JobID: jobID, CreatedAt: s.now().UTC()}
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		var count, maxKey int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*), coalesce(max(CASE WHEN parent_id = ? THEN sort_key END), 0) FROM groups`,
+			parent).Scan(&count, &maxKey); err != nil {
+			return err
+		}
+		if g.Color == "" {
+			g.Color = core.ThemeColors[count%len(core.ThemeColors)]
+		}
+		g.SortKey = maxKey + 10
+		_, err := tx.ExecContext(ctx, `INSERT INTO groups (`+groupCols+`) VALUES (?,?,?,?,?,?,?,?,?)`,
+			g.ID, g.Name, g.Color, g.SortKey, ms(g.CreatedAt), 0, "", parent, jobID)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return g, nil
+}
+
+// JobGroup is job jobID's schedule group, live or archived.
+func (s *Store) JobGroup(ctx context.Context, jobID string) (*core.Group, error) {
+	return scanGroup(s.q.QueryRowContext(ctx, `SELECT `+groupCols+` FROM groups WHERE job_id = ? AND job_id != ''
+		ORDER BY archived_at = 0 DESC, created_at DESC LIMIT 1`, jobID))
+}
+
+// ReleaseJobGroup makes a deleted job's schedule group a plain group. Archive
+// it first: its name may be another live group's.
+func (s *Store) ReleaseJobGroup(ctx context.Context, jobID string) error {
+	_, err := s.q.ExecContext(ctx, `UPDATE groups SET job_id = '' WHERE job_id = ? AND job_id != ''`, jobID)
+	return err
 }
 
 // Group returns a group by id.
@@ -192,7 +233,7 @@ func scanGroup(row scanner) (*core.Group, error) {
 		g                   core.Group
 		created, archivedAt int64
 	)
-	err := row.Scan(&g.ID, &g.Name, &g.Color, &g.SortKey, &created, &archivedAt, &g.Path, &g.ParentID)
+	err := row.Scan(&g.ID, &g.Name, &g.Color, &g.SortKey, &created, &archivedAt, &g.Path, &g.ParentID, &g.JobID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}

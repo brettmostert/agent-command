@@ -136,6 +136,9 @@ func (d *Daemon) mutateOne(ctx context.Context, m ipc.Mutation) error {
 		if _, err := d.store.Session(ctx, m.LocalID); err != nil {
 			return err
 		}
+		if err := checkSessionsMove(ctx, d.store, m.GroupID, []string{m.LocalID}); err != nil {
+			return err
+		}
 		return d.store.MoveSessions(ctx, m.GroupID, m.LocalID)
 	case ipc.MutPurge:
 		d.mu.Lock()

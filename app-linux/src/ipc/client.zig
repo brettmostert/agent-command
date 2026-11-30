@@ -151,6 +151,9 @@ pub const Group = struct {
     name: []const u8 = "",
     color: []const u8 = "",
     order: i32 = 0,
+    /// A schedule group's job: it holds only that scheduled job's runs.
+    /// "" for any other group.
+    job_id: []const u8 = "",
     created_at: []const u8 = "",
     archived_at: []const u8 = "",
 };
@@ -845,6 +848,9 @@ test "decodes the daemon's snapshot fixture" {
     try std.testing.expectEqual(@as(i32, 10), groups[0].order);
     try std.testing.expectEqualStrings("Docs", groups[1].name);
     try std.testing.expectEqual(@as(i32, 20), groups[1].order);
+    // A schedule group: job j1's runs.
+    try std.testing.expectEqualStrings("j1", groups[2].job_id);
+    try std.testing.expectEqualStrings("", groups[0].job_id);
     // s3 is in no group: there's no group or parent to follow.
     try std.testing.expect(snap.value.groupOf(sessions[2]) == null);
 }

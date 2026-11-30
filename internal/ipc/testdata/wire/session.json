@@ -30,7 +30,6 @@
   "capabilities": [
     "attach",
     "archive",
-    "continue_in_job",
     "open_in_editor",
     "set_remote"
   ]

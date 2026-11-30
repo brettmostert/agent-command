@@ -134,11 +134,13 @@ enum Palette {
     ]
 
     /// Moving sessions to each group none of them is in already, to a new one,
-    /// and out of their group when any is in one.
+    /// and out of their group when any is in one. None when one is a scheduled
+    /// job's run: nothing moves into or out of a schedule group.
     static func groupEntries(_ sessions: [Session], section: String, groups: [SessionGroup]) -> [PaletteEntry] {
+        guard !sessions.contains(where: { SidebarLayout.inScheduleGroup($0, groups: groups) }) else { return [] }
         var list: [PaletteEntry] = []
         let hosts = Set(sessions.map(\.hostName))
-        for group in SidebarLayout.orderedGroups(groups) where hosts == [group.host] && !sessions.allSatisfy({ $0.groupKey == group.key }) {
+        for group in SidebarLayout.orderedGroups(groups) where hosts == [group.host] && group.takesMoves && !sessions.allSatisfy({ $0.groupKey == group.key }) {
             list.append(PaletteEntry(section: section, title: "Move to \(group.title)", key: group.key,
                                      action: .moveToGroup(sessions, group: group.key)))
         }

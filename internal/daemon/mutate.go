@@ -110,14 +110,23 @@ func (d *Daemon) mutate(ctx context.Context, m ipc.Mutation) (any, error) {
 	case ipc.MutUnarchive:
 		return nil, d.unarchive(ctx, m.LocalID)
 	case ipc.MutMove:
+		if err := checkSessionsMove(ctx, st, m.GroupID, m.LocalIDs); err != nil {
+			return nil, err
+		}
 		return nil, st.MoveSessions(ctx, m.GroupID, m.LocalIDs...)
 	case ipc.MutGroupCreate:
 		return d.createGroup(ctx, m.Text, m.Color, m.Path, m.ParentID)
 	case ipc.MutGroupNest:
 		return nil, d.nestGroup(ctx, m.GroupID, m.ParentID)
 	case ipc.MutGroupPath:
+		if err := refuseSchedule(ctx, st, m.GroupID, "its runs start in its job's folder, so edit the job instead"); err != nil {
+			return nil, err
+		}
 		return nil, d.setGroupPath(ctx, m.GroupID, m.Path)
 	case ipc.MutGroupRename:
+		if err := refuseSchedule(ctx, st, m.GroupID, "its name is its job's, so rename the job instead"); err != nil {
+			return nil, err
+		}
 		return nil, st.RenameGroup(ctx, m.GroupID, m.Text)
 	case ipc.MutGroupColor:
 		color, err := groupColor(m.Color)
@@ -129,6 +138,9 @@ func (d *Daemon) mutate(ctx context.Context, m ipc.Mutation) (any, error) {
 		}
 		return nil, st.SetGroupColor(ctx, m.GroupID, color)
 	case ipc.MutGroupDelete:
+		if err := refuseSchedule(ctx, st, m.GroupID, "delete its job instead, which archives it and its runs"); err != nil {
+			return nil, err
+		}
 		return nil, d.deleteGroup(ctx, m.GroupID)
 	case ipc.MutGroupArchive:
 		return nil, d.archiveGroup(ctx, m.GroupID)
@@ -367,6 +379,9 @@ func checkParent(ctx context.Context, st *store.Store, id string) error {
 	}
 	if p.ParentID != "" {
 		return invalid("%q is inside another group, so it can't hold groups: groups nest two levels", p.Name)
+	}
+	if p.IsSchedule() {
+		return errScheduleGroup(p)
 	}
 	return nil
 }

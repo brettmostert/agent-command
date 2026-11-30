@@ -149,7 +149,7 @@ func (d *Daemon) runJob(ctx context.Context, j *core.Job, due time.Time) core.Jo
 	if d.cfg.Hosts == nil {
 		return fail("%s isn't available: run `acmd doctor`.", core.AgentApp(h.Kind))
 	}
-	if j.Where != core.WhereSession && j.LastRun != nil && j.LastRun.Result == core.RunStarted && j.LastRun.SessionID != "" {
+	if j.LastRun != nil && j.LastRun.Result == core.RunStarted && j.LastRun.SessionID != "" {
 		d.mu.Lock()
 		last, err := d.store.Session(ctx, j.LastRun.SessionID)
 		d.mu.Unlock()
@@ -163,131 +163,38 @@ func (d *Daemon) runJob(ctx context.Context, j *core.Job, due time.Time) core.Jo
 		return fail("%s", sentence(err))
 	}
 	args := harness.SettingsArgs(harness.SettingsFor(h.Kind), j.Settings)
-
 	switch j.Where {
 	case core.WhereFolder, core.WhereWorktree:
-		if id := d.reusedSession(ctx, j, h.ID); id != "" {
-			return d.runInSession(ctx, id, h.Kind, run, prompt, args)
-		}
-		if err := isDir(j.Cwd); err != nil {
+	default:
+		return fail("The job doesn't say where to run.")
+	}
+	if err := isDir(j.Cwd); err != nil {
+		return fail("%s", sentence(err))
+	}
+	if j.Where == core.WhereWorktree {
+		if err := inGitRepo(ctx, j.Cwd); err != nil {
 			return fail("%s", sentence(err))
 		}
-		if j.Where == core.WhereWorktree {
-			if err := inGitRepo(ctx, j.Cwd); err != nil {
-				return fail("%s", sentence(err))
-			}
-			args = append(args, "--worktree", worktreeName(j, due.In(d.cfg.Location)))
-		}
-		s, err := d.hostSession(ctx, ipc.NewRequest{GroupID: d.jobGroup(ctx, j), Cwd: j.Cwd, HarnessID: h.ID,
-			Name: j.Name, Description: j.Description, Prompt: prompt, Args: args, JobID: j.ID})
-		if err != nil {
-			return fail("Couldn't start the session: %s.", err)
-		}
-		run.Result, run.SessionID = core.RunStarted, s.ID
-		return run
-	case core.WhereSession:
-		return d.runInSession(ctx, j.SessionID, h.Kind, run, prompt, args)
-	}
-	return fail("The job doesn't say where to run.")
-}
-
-// reusedSession is the session a job that reuses its session continues: the
-// one its latest run started or skipped, while it's live and still runs in the
-// job's folder (for WhereFolder) and agent. "" starts a new one.
-func (d *Daemon) reusedSession(ctx context.Context, j *core.Job, harnessID string) string {
-	if !j.Reuse || j.ID == "" {
-		return ""
+		args = append(args, "--worktree", worktreeName(j, due.In(d.cfg.Location)))
 	}
 	d.mu.Lock()
-	defer d.mu.Unlock()
-	runs, err := d.store.JobRuns(ctx, j.ID, 0)
-	if err != nil {
-		return ""
-	}
-	for _, r := range runs {
-		if r.SessionID == "" || (r.Result != core.RunStarted && r.Result != core.RunSkipped) {
-			continue
-		}
-		s, err := d.store.Session(ctx, r.SessionID)
-		if err != nil || s.Status == core.StatusArchived || s.HarnessID != harnessID || s.Kind != core.KindHosted ||
-			(j.Where == core.WhereFolder && filepath.Clean(s.Cwd) != filepath.Clean(j.Cwd)) {
-			return ""
-		}
-		return s.ID
-	}
-	return ""
-}
-
-// runInSession sends the prompt to an existing session: it resumes a stopped
-// one with it, types it into one that's finished its turn, and skips one
-// that's busy.
-func (d *Daemon) runInSession(ctx context.Context, sessionID, kind string, run core.JobRun, prompt string, args []string) core.JobRun {
-	d.mu.Lock()
-	s, err := d.store.Session(ctx, sessionID)
+	g, err := d.scheduleGroup(ctx, d.store, j, j.GroupID)
 	d.mu.Unlock()
-	run.SessionID = sessionID
-	switch {
-	case errors.Is(err, store.ErrNotFound):
-		run.Result, run.Detail = core.RunFailed, "The session it continues has been deleted."
-		return run
-	case err != nil:
-		run.Result, run.Detail = core.RunFailed, sentence(err)
-		return run
-	case s.Status == core.StatusArchived:
-		run.Result, run.Detail = core.RunFailed, "The session it continues is archived."
-		return run
-	case len(args) > 0 && !s.IsTerminal() && cmpKind(s.HarnessKind) != kind:
-		// Its settings are another kind's flags.
-		run.Result, run.Detail = core.RunFailed, fmt.Sprintf("The session runs %s, but the job's settings are for %s: edit the job.",
-			core.AgentName(s.HarnessKind), core.AgentName(kind))
-		return run
-	case s.Stopped():
-		if _, err := d.resumeHosted(ctx, s, prompt, args); err != nil {
-			run.Result, run.Detail = core.RunFailed, "Couldn't resume the session: "+sentence(err)
-			return run
-		}
-		run.Result = core.RunStarted
-		return run
-	case s.Kind != core.KindHosted:
-		run.Result, run.Detail = core.RunFailed, "The session runs outside acmd, so acmd can't send it the prompt."
-		return run
-	case s.Status != core.StatusDone && s.Status != core.StatusError:
-		run.Result, run.Detail = core.RunSkipped, "The session was busy."
-		return run
+	if err != nil {
+		return fail("Couldn't make its schedule group: %s", sentence(err))
 	}
-	if len(args) > 0 {
-		run.Detail = "The session was already running, so the job's settings didn't apply."
+	s, err := d.hostSession(ctx, ipc.NewRequest{GroupID: g.ID, Cwd: j.Cwd, HarnessID: h.ID,
+		Name: j.Name, Description: j.Description, Prompt: prompt, Args: args, JobID: j.ID})
+	if err != nil {
+		return fail("Couldn't start the session: %s.", err)
 	}
-	text := strings.ReplaceAll(prompt, "\x1b", "")
-	for i, k := range [][]byte{[]byte("\x1b[200~" + text + "\x1b[201~"), []byte("\r")} {
-		if i > 0 {
-			time.Sleep(pasteEnterDelay)
-		}
-		if err := d.sendToHost(s.ID, k); err != nil {
-			run.Result, run.Detail = core.RunFailed, "Couldn't reach the session: "+sentence(err)
-			return run
-		}
-	}
-	run.Result = core.RunStarted
+	run.Result, run.SessionID = core.RunStarted, s.ID
 	return run
 }
 
 // schedulable says whether jobs can run a harness's agent.
 func busy(st core.Status) bool {
 	return st == core.StatusStarting || st == core.StatusBusy || st == core.StatusWaiting
-}
-
-// jobGroup is the job's group if it's still live, else no group ("").
-func (d *Daemon) jobGroup(ctx context.Context, j *core.Job) string {
-	if j.GroupID == "" {
-		return ""
-	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if g, err := d.store.Group(ctx, j.GroupID); err == nil && g.ArchivedAt.IsZero() {
-		return g.ID
-	}
-	return ""
 }
 
 // jobPrompt is the prompt for a run: the job's text, or its file read now.
@@ -442,23 +349,14 @@ func (d *Daemon) checkJob(ctx context.Context, j *core.Job) ipc.JobCheck {
 		if err := isDir(j.Cwd); err != nil {
 			errs["cwd"] = sentence(err)
 		}
-		j.SessionID = ""
 	case core.WhereWorktree:
 		if err := isDir(j.Cwd); err != nil {
 			errs["cwd"] = sentence(err)
 		} else if err := inGitRepo(ctx, j.Cwd); err != nil {
 			errs["cwd"] = sentence(err)
 		}
-		j.SessionID = ""
-	case core.WhereSession:
-		j.Reuse = false
-		if msg := d.checkJobSession(ctx, j); msg != "" {
-			errs["session"] = msg
-		} else if h, err := d.newHarness(ctx, j.HarnessID, ""); err == nil && h != nil {
-			kind = h.Kind
-		}
 	default:
-		errs["where"] = "Choose where it runs: a folder, a new worktree, or a session."
+		errs["where"] = "Choose where it runs: a folder, or a new worktree."
 	}
 
 	settings := harness.SettingsFor(kind)
@@ -477,43 +375,19 @@ func (d *Daemon) checkJob(ctx context.Context, j *core.Job) ipc.JobCheck {
 		d.mu.Lock()
 		g, err := d.store.Group(ctx, j.GroupID)
 		d.mu.Unlock()
-		if err != nil || !g.ArchivedAt.IsZero() {
+		switch {
+		case err != nil || !g.ArchivedAt.IsZero():
 			errs["group"] = "That group is gone."
+		case g.IsSchedule():
+			errs["group"] = fmt.Sprintf("%q is another job's schedule group: choose a group or folder.", g.Name)
+		case g.ParentID != "":
+			errs["group"] = fmt.Sprintf("%q is inside another group, so it can't hold the job's schedule group: groups nest two levels.", g.Name)
 		}
 	}
 	if len(errs) > 0 {
 		check.Errors = errs
 	}
 	return check
-}
-
-// checkJobSession checks the session a job continues, and takes its folder and
-// its agent.
-func (d *Daemon) checkJobSession(ctx context.Context, j *core.Job) string {
-	if j.SessionID == "" {
-		return "Choose the session to continue."
-	}
-	d.mu.Lock()
-	s, err := d.store.Session(ctx, j.SessionID)
-	d.mu.Unlock()
-	switch {
-	case err != nil:
-		return "That session is gone."
-	case s.Status == core.StatusArchived:
-		return "That session is archived."
-	case s.ClaudeSessionID == "":
-		return fmt.Sprintf("That session has no %s conversation to continue.", core.AgentName(s.HarnessKind))
-	}
-	j.Cwd = s.Cwd
-	// It runs in the session's own harness, or its kind's default when that
-	// was removed; a terminal's conversation is Claude's.
-	if s.IsTerminal() {
-		s = &core.Session{HarnessKind: core.HarnessClaude}
-	}
-	if h, err := d.harnessForSession(ctx, s); err == nil && h != nil {
-		j.HarnessID = h.ID
-	}
-	return ""
 }
 
 // checkAgentFlags checks the installed agent takes the flags the settings
@@ -618,7 +492,14 @@ func (d *Daemon) saveJob(ctx context.Context, j core.Job) (*core.Job, error) {
 		}
 		saved.Paused = old.Paused
 	}
-	if err := d.store.SaveJob(ctx, saved); err != nil {
+	err := d.store.WithTx(ctx, func(st *store.Store) error {
+		if err := st.SaveJob(ctx, saved); err != nil {
+			return err
+		}
+		_, err := d.scheduleGroup(ctx, st, saved, j.GroupID)
+		return err
+	})
+	if err != nil {
 		return nil, err
 	}
 	out, err := d.store.Job(ctx, saved.ID)
@@ -632,7 +513,7 @@ func (d *Daemon) saveJob(ctx context.Context, j core.Job) (*core.Job, error) {
 
 // firstError is the errors in a fixed order, as one message.
 func firstError(errs map[string]string) string {
-	order := []string{"name", "harness", "schedule", "prompt", "where", "cwd", "session", "settings", "wake", "group"}
+	order := []string{"name", "harness", "schedule", "prompt", "where", "cwd", "settings", "wake", "group"}
 	keys := make([]string, 0, len(errs))
 	for k := range errs {
 		keys = append(keys, k)
@@ -731,7 +612,7 @@ func (d *Daemon) handleJob(ctx context.Context, req ipc.Request) (any, error) {
 	case ipc.OpJobDelete:
 		d.mu.Lock()
 		defer d.mu.Unlock()
-		return nil, d.store.DeleteJob(ctx, ref.ID)
+		return nil, d.deleteJob(ctx, ref.ID)
 	case ipc.OpJobPause:
 		d.mu.Lock()
 		defer d.mu.Unlock()

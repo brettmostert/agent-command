@@ -39,7 +39,7 @@ func caps(s Session) string { return strings.Join(s.Capabilities(), ",") }
 
 func TestCapabilities(t *testing.T) {
 	running := Session{HarnessKind: HarnessClaude, Status: StatusBusy, Cwd: "/w", ClaudeSessionID: "c1"}
-	if got := caps(running); got != "attach,archive,continue_in_job,open_in_editor,set_remote" {
+	if got := caps(running); got != "attach,archive,open_in_editor,set_remote" {
 		t.Errorf("running = %s", got)
 	}
 	stopped := running
@@ -54,20 +54,6 @@ func TestCapabilities(t *testing.T) {
 	}
 	if got := caps(Session{HarnessKind: HarnessTerminal, Status: StatusArchived}); got != "purge" {
 		t.Errorf("an archived terminal = %s", got)
-	}
-	if !slices.Contains((&Session{HarnessKind: HarnessClaude, Status: StatusStarting}).Capabilities(), CanContinueInJob) {
-		t.Error("a Claude session before its first hook")
-	}
-	if slices.Contains((&Session{HarnessKind: HarnessTerminal, Status: StatusUnknown, StatusDetail: "claude"}).Capabilities(), CanContinueInJob) {
-		t.Error("Claude typed in a terminal, with no conversation yet")
-	}
-	terminal := Session{HarnessKind: HarnessTerminal, Status: StatusRunning, Cwd: "/w"}
-	if slices.Contains(terminal.Capabilities(), CanContinueInJob) {
-		t.Error("a terminal with no agent continues a job")
-	}
-	agy := Session{HarnessKind: HarnessAntigravity, Status: StatusDone, Cwd: "/w"}
-	if slices.Contains(agy.Capabilities(), CanContinueInJob) {
-		t.Error("an agy session with no conversation yet")
 	}
 	onHost := Session{HarnessKind: HarnessClaude, Status: StatusPaused, Host: "studio", Cwd: "/w", ClaudeSessionID: "c1"}
 	if got := caps(onHost); got != "attach,archive" {

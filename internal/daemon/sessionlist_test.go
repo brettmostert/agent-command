@@ -65,7 +65,7 @@ func TestSessionListAcrossHosts(t *testing.T) {
 				HarnessKind: core.HarnessClaude, HarnessID: "hw", HarnessName: "Work", LastEventAt: now.Add(-time.Minute)},
 			{ID: "r7", ClaudeSessionID: "bbbbbbbb-2222-4222-8222-222222222222", Name: "old", Status: core.StatusFinished,
 				HarnessKind: core.HarnessClaude, HarnessName: "Claude", LastEventAt: now.Add(-3 * time.Hour),
-				Capabilities: []string{core.CanResume, core.CanOpenInEditor, core.CanContinueInJob}},
+				Capabilities: []string{core.CanResume, core.CanOpenInEditor}},
 		}
 	})
 	claude := t.TempDir()

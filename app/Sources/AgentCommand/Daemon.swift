@@ -158,16 +158,19 @@ nonisolated struct SessionGroup: Decodable, Identifiable, Equatable {
     /// The group it's inside, by id on its host; "" at the top. Groups nest
     /// two levels.
     var parent = ""
+    /// A schedule group's job: it holds only that job's runs, its name is the
+    /// job's, and nothing moves into or out of it. "" for any other group.
+    var jobID = ""
 
     enum CodingKeys: String, CodingKey {
         case id, name, color, order, host, path, parent
-        case archivedAt = "archived_at"
+        case archivedAt = "archived_at", jobID = "job_id"
     }
 
     init(id: String, name: String, archivedAt: String = "", color: String = "", order: Int = 0, host: String = "", path: String = "",
-         parent: String = "") {
+         parent: String = "", jobID: String = "") {
         (self.id, self.name, self.archivedAt) = (id, name, archivedAt)
-        (self.color, self.order, self.host, self.path, self.parent) = (color, order, host, path, parent)
+        (self.color, self.order, self.host, self.path, self.parent, self.jobID) = (color, order, host, path, parent, jobID)
     }
 
     /// Its parent's key, if it's inside a group.
@@ -184,8 +187,15 @@ nonisolated struct SessionGroup: Decodable, Identifiable, Equatable {
         return host.isEmpty ? (path as NSString).abbreviatingWithTildeInPath : path
     }
 
-    /// The SF Symbol for its kind: a folder, or a dot for a group.
-    var symbol: String { isFolder ? "folder" : "circle.fill" }
+    /// It's a schedule group: one scheduled job's runs.
+    var isSchedule: Bool { !jobID.isEmpty }
+
+    /// Sessions can be moved into it, or out of it: not a schedule group's.
+    var takesMoves: Bool { !isSchedule }
+
+    /// The SF Symbol for its kind: a folder, a clock for a schedule group, or
+    /// a dot for a group.
+    var symbol: String { isFolder ? "folder" : (isSchedule ? "clock" : "circle.fill") }
 
     /// It told apart from other hosts' groups of the same id.
     var key: String { Self.key(host, id) }
@@ -209,6 +219,7 @@ nonisolated struct SessionGroup: Decodable, Identifiable, Equatable {
         host = try c.decodeIfPresent(String.self, forKey: .host) ?? ""
         path = try c.decodeIfPresent(String.self, forKey: .path) ?? ""
         parent = try c.decodeIfPresent(String.self, forKey: .parent) ?? ""
+        jobID = try c.decodeIfPresent(String.self, forKey: .jobID) ?? ""
     }
 
     /// name, or name and the first number after it that no group in taken
@@ -570,7 +581,6 @@ nonisolated struct Session: Decodable, Identifiable, Equatable {
 /// doesn't know yet are ignored.
 nonisolated enum SessionCapability: String {
     case resume, attach, archive, unarchive, purge
-    case continueInJob = "continue_in_job"
     case openInEditor = "open_in_editor", setRemote = "set_remote"
 }
 

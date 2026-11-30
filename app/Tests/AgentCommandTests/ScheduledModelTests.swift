@@ -205,7 +205,6 @@ private func job(_ id: String, _ name: String, cwd: String = "/w") -> Job {
     let model = board.model
     #expect(model.sessionName("S1") == "standup" && model.sessionName("nope") == nil)
     #expect(model.groupName("G") == "Scheduled" && model.groupName("") == "No group")
-    #expect(model.continuableSessions.map(\.id) == ["S1"], "terminals without Claude, and other agents, can't continue")
 
     // A job deleted elsewhere moves the selection on.
     model.select("B")
@@ -241,15 +240,12 @@ private func job(_ id: String, _ name: String, cwd: String = "/w") -> Job {
 
 @Test func aRowSaysWhereInAWord() {
     var j = job("A", "alpha", cwd: "/Users/me/notes")
-    #expect(j.placeName { _ in nil } == "notes")
+    #expect(j.placeName == "notes")
     j.place = "worktree"
-    #expect(j.placeName { _ in nil } == "worktree of notes")
-    j.place = "session"
-    j.sessionID = "S"
-    #expect(j.placeName { _ in "standup" } == "standup" && j.placeName { _ in nil } == "a session that's gone")
+    #expect(j.placeName == "worktree of notes")
     j.place = "folder"
     j.cwd = ""
-    #expect(j.placeName { _ in nil } == "no folder")
+    #expect(j.placeName == "no folder")
     #expect(MarkdownCommand.heading2.label == "H2" && MarkdownCommand.bold.label == nil)
 }
 
@@ -339,21 +335,6 @@ struct ScheduledAcmdTests {
     try board.press(53)
     try board.press(13, "w", flags: .command)
     #expect(board.closed)
-}
-
-@MainActor @Test func eachAgentContinuesItsOwnSessions() throws {
-    let claude = try makeSession(id: "C1", name: "claude")
-    let typed = try makeSession(id: "T1", name: "typed", harness: "terminal", claude: "s-1")
-    let fresh = try makeSession(id: "G0", name: "fresh", harness: "antigravity")
-    let hooked = try makeSession(id: "G1", name: "hooked", harness: "antigravity", claude: "conv-1")
-    let board = try Board(jobs: [], sessions: [claude, typed, fresh, hooked])
-    let model = board.model
-    #expect(model.continuableSessions(for: .claude).map(\.id) == ["C1", "T1"], "not Antigravity's, though it has an id")
-    #expect(model.continuableSessions(for: .antigravity).map(\.id) == ["G1"], "only once it has its conversation")
-    #expect(model.harness == .claude && model.continuableSessions.map(\.id) == ["C1", "T1"])
-    model.newJob()
-    model.draft?.setHarness(.antigravity)
-    #expect(model.harness == .antigravity && model.continuableSessions.map(\.id) == ["G1"], "the form's agent")
 }
 
 @MainActor @Test func changingTheAgentIsAChange() throws {
@@ -456,10 +437,12 @@ extension UsesSharedSpeech {
 @MainActor @Test func choosingAFolderFillsInTheJobsPath() throws {
     let board = try Board(jobs: [])
     board.store.groups = [SessionGroup(id: "f", name: "api", path: "/w/api"), SessionGroup(id: "g", name: "Backend"),
-                          SessionGroup(id: "h", name: "theirs", host: "studio", path: "/x")]
+                          SessionGroup(id: "h", name: "theirs", host: "studio", path: "/x"),
+                          SessionGroup(id: "k", name: "Kid", parent: "g"), SessionGroup(id: "s", name: "Nightly", jobID: "J")]
     let model = board.model
     model.newJob()
-    #expect(model.groupChoices.map(\.id) == ["f", "g"], "this Mac's groups and folders: jobs run here")
+    #expect(model.groupChoices.map(\.id) == ["f", "g"],
+            "this Mac's top-level groups and folders: jobs run here, groups nest two levels, and a schedule group holds only its job's runs")
     model.draft?.cwd = "/mine"
     model.setGroup("g")
     #expect(model.draft?.groupID == "g" && model.draft?.cwd == "/mine", "a group leaves the path alone")
@@ -467,10 +450,6 @@ extension UsesSharedSpeech {
     #expect(model.draft?.groupID == "f" && model.draft?.cwd == "/w/api", "a folder fills in its path")
     model.draft?.cwd = "/w/api/sub"
     #expect(model.draft?.cwd == "/w/api/sub", "which can still be changed")
-    model.draft?.place = .session
-    model.draft?.cwd = ""
-    model.setGroup("f")
-    #expect(model.draft?.cwd == "", "a job that continues a session has no path to fill")
     model.setGroup("")
     #expect(model.draft?.groupID == "" && model.groupName("") == "No group")
 }

@@ -59,12 +59,6 @@ func (s *typedKeys) send(id string, data []byte) error {
 	return nil
 }
 
-func (s *typedKeys) to(id string) []string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return append([]string(nil), s.keys[id]...)
-}
-
 // jobDaemon is a daemon that isn't listening, for driving the scheduler by hand
 // on a test's clock. Hosts are fake.
 func jobDaemon(t *testing.T) (*Daemon, *fakeHosts, *clock, *typedKeys) {
@@ -158,8 +152,6 @@ func TestCheckJob(t *testing.T) {
 		"relative":     {func(j *core.Job) { j.Cwd = "notes" }, "cwd", "full path"},
 		"gone":         {func(j *core.Job) { j.Cwd = filepath.Join(dir, "gone") }, "cwd", "isn't there"},
 		"not a repo":   {func(j *core.Job) { j.Where = core.WhereWorktree }, "cwd", "git repository"},
-		"no session":   {func(j *core.Job) { j.Where = core.WhereSession }, "session", "Choose the session"},
-		"lost session": {func(j *core.Job) { j.Where, j.SessionID = core.WhereSession, "nope" }, "session", "gone"},
 		"bad setting":  {func(j *core.Job) { j.Settings = map[string][]string{"effort": {"huge"}} }, "settings", "one of low"},
 		"lost harness": {func(j *core.Job) { j.HarnessID = "codex" }, "harness", "Choose the harness"},
 		"lost group":   {func(j *core.Job) { j.GroupID = "nope" }, "group", "gone"},
@@ -250,8 +242,11 @@ func TestScheduledRuns(t *testing.T) {
 	}
 	s, err := d.store.Session(ctx, run.SessionID)
 	must(t, err)
-	if s.GroupID != g.ID || s.Description != "every morning" || s.Name != "Morning brief" || s.JobID != job.ID {
-		t.Errorf("session: %+v", s)
+	sg, err := d.store.JobGroup(ctx, job.ID)
+	must(t, err)
+	if s.GroupID != sg.ID || sg.ParentID != g.ID || sg.Name != "Morning brief" || s.Description != "every morning" ||
+		s.Name != "Morning brief" || s.JobID != job.ID {
+		t.Errorf("session: %+v in %+v", s, sg)
 	}
 	if n := d.runDueJobs(ctx); n != 0 {
 		t.Errorf("ran twice: %d", n)
@@ -376,76 +371,6 @@ func TestWorktreeRun(t *testing.T) {
 	}
 	if got := worktreeName(&core.Job{JobSpec: core.JobSpec{Name: strings.Repeat("ab ", 30)}}, time.Time{}); len(got) > 40+14 || strings.Contains(got, "--") {
 		t.Errorf("long name: %q", got)
-	}
-}
-
-func TestRunInSession(t *testing.T) {
-	d, fh, clk, typed := jobDaemon(t)
-	ctx := context.Background()
-	dir := t.TempDir()
-	s := &core.Session{Kind: core.KindHosted, Cwd: dir, HarnessKind: core.HarnessClaude, ClaudeSessionID: "c-1", Status: core.StatusPaused}
-	must(t, d.store.CreateSession(ctx, s))
-	j := folderJob("")
-	j.Where, j.SessionID = core.WhereSession, s.ID
-	job := mustSave(t, d, j)
-	if job.Cwd != dir {
-		t.Errorf("the job takes the session's folder: %q", job.Cwd)
-	}
-
-	// Stopped: resume it with the prompt and settings.
-	clk.set("2026-11-12 08:00:00")
-	d.runDueJobs(ctx)
-	if run := lastRun(t, d, job.ID); run.Result != core.RunStarted || run.SessionID != s.ID {
-		t.Fatalf("resumed: %+v", run)
-	}
-	r := fh.requests()
-	if len(r) != 1 || r[0].ID != s.ID || r[0].Resume != "c-1" || r[0].Prompt != j.Prompt || !slices.Equal(r[0].Args, []string{"--model", "opus"}) {
-		t.Errorf("resume: %+v", r)
-	}
-
-	// Running and done with its turn: type the prompt in, pasted, then Enter.
-	s, _ = d.store.Session(ctx, s.ID)
-	if s.JobID != "" {
-		t.Errorf("a job that continues a session didn't start it: JobID %q", s.JobID)
-	}
-	s.Status = core.StatusDone
-	must(t, d.store.UpdateSession(ctx, s))
-	clk.set("2026-11-13 08:00:00")
-	d.runDueJobs(ctx)
-	run := lastRun(t, d, job.ID)
-	if run.Result != core.RunStarted || !strings.Contains(run.Detail, "settings didn't apply") {
-		t.Errorf("typed: %+v", run)
-	}
-	if keys := typed.to(s.ID); len(keys) != 2 || keys[0] != "\x1b[200~"+j.Prompt+"\x1b[201~" || keys[1] != "\r" {
-		t.Errorf("keys: %q", keys)
-	}
-
-	// Busy: skip.
-	s.Status = core.StatusBusy
-	must(t, d.store.UpdateSession(ctx, s))
-	clk.set("2026-11-14 08:00:00")
-	d.runDueJobs(ctx)
-	if run := lastRun(t, d, job.ID); run.Result != core.RunSkipped {
-		t.Errorf("busy: %+v", run)
-	}
-
-	// Outside acmd, archived, deleted: fail.
-	for _, tc := range []struct {
-		edit func(*core.Session)
-		want string
-	}{
-		{func(s *core.Session) { s.Status = core.StatusArchived }, "archived"},
-	} {
-		s, _ = d.store.Session(ctx, s.ID)
-		tc.edit(s)
-		must(t, d.store.UpdateSession(ctx, s))
-		if run, _ := d.runJobNow(ctx, job.ID); run.Result != core.RunFailed || !strings.Contains(run.Detail, tc.want) {
-			t.Errorf("%s: %+v", tc.want, run)
-		}
-	}
-	must(t, d.store.DeleteSession(ctx, s.ID))
-	if run, _ := d.runJobNow(ctx, job.ID); run.Result != core.RunFailed || !strings.Contains(run.Detail, "deleted") {
-		t.Errorf("deleted: %+v", run)
 	}
 }
 
@@ -618,38 +543,11 @@ func TestCheckAntigravityJob(t *testing.T) {
 		t.Errorf("old agy: %v", check.Errors)
 	}
 
-	// A session to continue: its agent's conversation, and its agent.
-	none := &core.Session{Kind: core.KindHosted, Cwd: dir, HarnessKind: core.HarnessAntigravity, Status: core.StatusDone}
-	must(t, d.store.CreateSession(ctx, none))
-	j := folderJob("")
-	j.Where, j.SessionID, j.Settings = core.WhereSession, none.ID, nil
-	if check := d.checkJob(ctx, &j); check.Errors["session"] != "That session has no Antigravity conversation to continue." {
-		t.Errorf("no conversation: %v", check.Errors)
-	}
-	claude := &core.Session{Kind: core.KindHosted, Cwd: dir, HarnessKind: core.HarnessClaude, Status: core.StatusDone}
-	must(t, d.store.CreateSession(ctx, claude))
-	j.SessionID = claude.ID
-	if check := d.checkJob(ctx, &j); check.Errors["session"] != "That session has no Claude conversation to continue." {
-		t.Errorf("no Claude conversation: %v", check.Errors)
-	}
-	none.ClaudeSessionID = "conv-1"
-	must(t, d.store.UpdateSession(ctx, none))
-	j.SessionID = none.ID
-	if check := d.checkJob(ctx, &j); len(check.Errors) != 0 || j.HarnessID != kindID(t, d, core.HarnessAntigravity) || j.Cwd != dir {
-		t.Errorf("agy session: %v, harness %q", check.Errors, j.HarnessID)
-	}
-	claude.ClaudeSessionID = "c-1"
-	must(t, d.store.UpdateSession(ctx, claude))
-	j.SessionID = claude.ID
-	if check := d.checkJob(ctx, &j); len(check.Errors) != 0 || j.HarnessID != kindID(t, d, core.HarnessClaude) {
-		t.Errorf("back to a Claude session: %v, harness %q", check.Errors, j.HarnessID)
-	}
 }
 
-// An Antigravity job runs agy: in a new session with its flags and the prompt,
-// or in its session's conversation, resumed with the prompt.
+// An Antigravity job runs agy, in a new session with its flags and the prompt.
 func TestRunAntigravityJob(t *testing.T) {
-	d, fh, clk, typed := jobDaemon(t)
+	d, fh, clk, _ := jobDaemon(t)
 	ctx := context.Background()
 	dir := t.TempDir()
 	job := mustSave(t, d, agyJob(t, d, dir))
@@ -666,46 +564,6 @@ func TestRunAntigravityJob(t *testing.T) {
 	}
 	if s, err := d.store.Session(ctx, run.SessionID); err != nil || !s.IsAntigravity() {
 		t.Errorf("session: %+v %v", s, err)
-	}
-
-	s := &core.Session{Kind: core.KindHosted, Cwd: dir, HarnessKind: core.HarnessAntigravity, ClaudeSessionID: "conv-1", Status: core.StatusPaused}
-	must(t, d.store.CreateSession(ctx, s))
-	j := agyJob(t, d, "")
-	j.Where, j.SessionID, j.HarnessID = core.WhereSession, s.ID, ""
-	cont := mustSave(t, d, j)
-	if cont.HarnessID != kindID(t, d, core.HarnessAntigravity) {
-		t.Errorf("the job takes its session's agent: %q", cont.HarnessID)
-	}
-	clk.set("2026-11-13 08:00:00")
-	d.runDueJobs(ctx)
-	r = fh.requests()
-	if run := lastRun(t, d, cont.ID); run.Result != core.RunStarted || len(r) != 2 { // the first job's run is still starting
-		t.Fatalf("resumed: %+v (%d starts)", run, len(r))
-	}
-	if got := r[len(r)-1]; got.ID != s.ID || got.Kind != core.HarnessAntigravity || got.Resume != "conv-1" || got.Prompt != j.Prompt ||
-		!slices.Equal(got.Args, []string{"--effort", "high", "--mode", "accept-edits"}) {
-		t.Errorf("resume: %+v", got)
-	}
-
-	// Done with its turn: typed in, as for Claude.
-	s, _ = d.store.Session(ctx, s.ID)
-	s.Status = core.StatusDone
-	must(t, d.store.UpdateSession(ctx, s))
-	if run, _ := d.runJobNow(ctx, cont.ID); run.Result != core.RunStarted {
-		t.Errorf("typed: %+v", run)
-	}
-	if keys := typed.to(s.ID); len(keys) != 2 || keys[0] != "\x1b[200~"+j.Prompt+"\x1b[201~" || keys[1] != "\r" {
-		t.Errorf("keys: %q", keys)
-	}
-
-	// A job saved for Claude, before jobs took the session's agent, doesn't send
-	// Claude's flags to agy.
-	stale, _ := d.store.Job(ctx, cont.ID)
-	stale.HarnessID, stale.Settings = "", map[string][]string{"permission-mode": {"plan"}}
-	must(t, d.store.SaveJob(ctx, stale))
-	if run, _ := d.runJobNow(ctx, cont.ID); run.Result != core.RunFailed ||
-		run.Detail != "The session runs Antigravity, but the job's settings are for Claude: edit the job." {
-		t.Errorf("stale: %+v", run)
 	}
 
 	d.cfg.Hosts = nil
@@ -891,119 +749,5 @@ func TestLocalFolderOps(t *testing.T) {
 	}
 	if err := c.Call(ipc.OpFoldersMkdir, api.FolderPath{}, nil); err == nil {
 		t.Error("made nothing")
-	}
-}
-
-func TestReuseSession(t *testing.T) {
-	d, fh, clk, typed := jobDaemon(t)
-	ctx := context.Background()
-	dir := t.TempDir()
-	j := folderJob(dir)
-	j.Reuse = true
-	job := mustSave(t, d, j)
-	if !job.Reuse {
-		t.Fatal("reuse wasn't kept")
-	}
-
-	// The first run starts a session.
-	clk.set("2026-11-12 08:00:00")
-	d.runDueJobs(ctx)
-	first := lastRun(t, d, job.ID)
-	if first.Result != core.RunStarted || first.SessionID == "" || len(fh.requests()) != 1 {
-		t.Fatalf("first run: %+v", first)
-	}
-	s, err := d.store.Session(ctx, first.SessionID)
-	must(t, err)
-
-	// Done with its turn: the next run types the prompt into it.
-	s.Status = core.StatusDone
-	must(t, d.store.UpdateSession(ctx, s))
-	clk.set("2026-11-13 08:00:00")
-	d.runDueJobs(ctx)
-	if run := lastRun(t, d, job.ID); run.Result != core.RunStarted || run.SessionID != s.ID || len(fh.requests()) != 1 {
-		t.Errorf("second run: %+v, %d sessions started", run, len(fh.requests()))
-	}
-	if keys := typed.to(s.ID); len(keys) != 2 || keys[1] != "\r" {
-		t.Errorf("keys: %q", keys)
-	}
-
-	// Busy: skip, and the session is still the one to reuse.
-	s.Status = core.StatusBusy
-	must(t, d.store.UpdateSession(ctx, s))
-	clk.set("2026-11-14 08:00:00")
-	d.runDueJobs(ctx)
-	if run := lastRun(t, d, job.ID); run.Result != core.RunSkipped || run.SessionID != s.ID {
-		t.Errorf("busy: %+v", run)
-	}
-
-	// Stopped: resume it. (Its fake host is still up, so nothing new starts.)
-	s.Status = core.StatusPaused
-	must(t, d.store.UpdateSession(ctx, s))
-	clk.set("2026-11-15 08:00:00")
-	d.runDueJobs(ctx)
-	if run := lastRun(t, d, job.ID); run.Result != core.RunStarted || run.SessionID != s.ID || len(fh.requests()) != 1 {
-		t.Errorf("resume: %+v", run)
-	}
-	if s, _ = d.store.Session(ctx, s.ID); s.Stopped() {
-		t.Errorf("not resumed: %s", s.Status)
-	}
-	done := func(id string) {
-		t.Helper()
-		s, err := d.store.Session(ctx, id)
-		must(t, err)
-		s.Status = core.StatusDone
-		must(t, d.store.UpdateSession(ctx, s))
-	}
-
-	// Archived: start a new one, which later runs reuse.
-	s, _ = d.store.Session(ctx, s.ID)
-	s.Status = core.StatusArchived
-	must(t, d.store.UpdateSession(ctx, s))
-	clk.set("2026-11-16 08:00:00")
-	d.runDueJobs(ctx)
-	run := lastRun(t, d, job.ID)
-	if run.Result != core.RunStarted || run.SessionID == s.ID || len(fh.requests()) != 2 {
-		t.Errorf("archived: %+v", run)
-	}
-	done(run.SessionID)
-	if again, _ := d.runJobNow(ctx, job.ID); again.Result != core.RunStarted || again.SessionID != run.SessionID || len(fh.requests()) != 2 {
-		t.Errorf("after archived: %+v", again)
-	}
-
-	// Another folder: a new session there.
-	done(run.SessionID)
-	other := t.TempDir()
-	edit, _ := d.store.Job(ctx, job.ID)
-	edit.Cwd = other
-	mustSave(t, d, *edit)
-	if run2, _ := d.runJobNow(ctx, job.ID); run2.Result != core.RunStarted || run2.SessionID == run.SessionID {
-		t.Errorf("moved folder: %+v", run2)
-	}
-	if r := fh.requests(); len(r) != 3 || r[2].Dir != other {
-		t.Errorf("moved folder: %+v", r)
-	}
-
-	// Without reuse, every run is a new session.
-	edit, _ = d.store.Job(ctx, job.ID)
-	edit.Reuse = false
-	mustSave(t, d, *edit)
-	done(lastRun(t, d, job.ID).SessionID)
-	if _, err := d.runJobNow(ctx, job.ID); err != nil {
-		t.Fatal(err)
-	}
-	if len(fh.requests()) != 4 {
-		t.Errorf("no reuse: %d sessions started", len(fh.requests()))
-	}
-}
-
-func TestReuseIsNotForASession(t *testing.T) {
-	d, _, _, _ := jobDaemon(t)
-	ctx := context.Background()
-	s := &core.Session{Kind: core.KindHosted, Cwd: t.TempDir(), HarnessKind: core.HarnessClaude, ClaudeSessionID: "c-1", Status: core.StatusPaused}
-	must(t, d.store.CreateSession(ctx, s))
-	j := folderJob("")
-	j.Where, j.SessionID, j.Reuse = core.WhereSession, s.ID, true
-	if job := mustSave(t, d, j); job.Reuse {
-		t.Error("a job that continues a session kept reuse")
 	}
 }

@@ -39,7 +39,8 @@ Run Claude Code and Antigravity sessions, and terminals, side by side, in a nati
 **Scheduled jobs** (⇧⌘J)
 
 - Run a prompt on a schedule, chosen in a form or as cron, and shown in plain English with its next runs.
-- A job runs in a folder, a new git worktree, or an existing session, with its own model, effort, permission mode, tools and MCP config.
+- Each run is a new session, in a folder or a new git worktree, with the job's model, effort and permission mode.
+- A job's runs go in a schedule group of their own. Runs that finish without needing you can be archived for you.
 - Missed runs are shown, or run on wake. acmd can wake the Mac before a run.
 
 **Navigation and editing**

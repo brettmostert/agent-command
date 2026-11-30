@@ -21,6 +21,7 @@ The [README](../README.md#features) lists what Agent Command does. This page say
 - **No group:** a session can be in no group. Those sessions sit at the bottom of the sidebar, under a dimmed "No group" line.
 - **Folders** are groups with a path. New sessions and scheduled jobs in a folder start in its path. A folder's header shows its path under its name. A group's menu has **Make Folder…**, and a folder's has **Change Path…** and **Make Group**.
 - **Nesting:** a group or folder can be inside another, two levels deep. **Move Into ▸** and **Move to Top Level** are in a group's menu and the palette.
+- **Schedule groups** hold a scheduled job's runs, one group for each job, with a clock for its icon. Its name is the job's. Move it, recolour it or archive it like any group, but nothing moves into it or out of it: a run leaves it only by being archived. Rename the job to rename it, and delete the job to delete it.
 - **Colours:** the theme's 12, 12 fixed colours, or **Custom…**. New groups take the theme's colours in turn, and a new child starts in its parent's colour.
 - **Archive** a group to archive it and all its sessions at once, after a confirmation. **Delete** a group to archive its sessions. To keep a session, move it out first.
 - **⌘N** starts a session where you are, without asking: in the selected session's folder, or the selected group's path, on its host. It asks for a folder only when it can't tell one. ⌘T does the same for a terminal. **⇧⌘N** picks the harness, where it runs, its group and its folder.
@@ -40,13 +41,15 @@ The [README](../README.md#features) lists what Agent Command does. This page say
 Open them with ⇧⌘J, or **Scheduled** in the status bar.
 
 - **When:** choose how often (every few minutes or hours, every day, weekdays, days of the week or of the month, or once) and when, and the form writes the cron. Or type cron, and the choices follow it. Either way it shows the schedule in plain English and its next runs.
-- **Where:** a job runs in a folder, in a new git worktree of a repo so it can't touch your own work, or in an existing session, continuing its conversation.
+- **Where:** each run is a new session, in a folder or in a new git worktree of a repo so it can't touch your own work.
+- **Group:** a job's runs go in its schedule group, named after the job. The job's **Group** says where that group sits: at the top, or inside a group or folder. Moving the schedule group in the sidebar changes it too. Deleting the job archives its schedule group and its runs.
+- **Archive finished runs:** turn it on for a job, and a run that finishes without needing you is archived, with no notification. A run that asked you something, failed or was interrupted stays, so you see it. The run's history says which were archived.
 - **The prompt:** write it in a Markdown editor with a toolbar, shortcuts and a preview, or point it at a Markdown file that's read at each run.
-- **Options:** set Claude Code's model, effort, permission mode, tools, extra folders, system prompt, MCP config and settings file per job.
-- **Runs:** each run is a session like any other, with a clock beside its name in the sidebar and the Inbox (so is a session a job continues). Its tooltip names the job. acmd's daemon runs them, so they run with the window closed, and its service starts it at login, so they run after a restart too.
+- **Options:** set the agent's model, effort and permission mode per job.
+- **Runs:** each run is a session like any other, with a clock beside its name in the sidebar and the Inbox. Its tooltip names the job. acmd's daemon runs them, so they run with the window closed, and its service starts it at login, so they run after a restart too.
 - **Missed runs:** runs the Mac sleeps through show as missed, or run when it wakes if the job says so.
 - **Waking the Mac:** acmd can wake the Mac two minutes before a run, for every job or the jobs you choose. Turn it on when the app is first set up, from the warning it shows while jobs can't wake the Mac, from **Wake the Mac** below the job list, at the end of `acmd init`, or with `acmd schedule wake on`. It asks for your password once, to add a sudoers rule (`/etc/sudoers.d/agent-command`) that lets you set and cancel acmd's own wakes, and nothing else, without one. The Mac stays awake while a woken run works. A MacBook with its lid closed on battery may not wake. `acmd schedule wake off` clears acmd's wakes and removes the rule, as does `acmd uninstall`.
-- **From the terminal:** `acmd schedule` lists, adds, edits, pauses, resumes, runs and deletes jobs (`acmd schedule add "Morning triage" --cron "0 9 * * 1-5" --prompt "Triage new issues"`), and `acmd schedule explain "<cron>"` says a schedule in English.
+- **From the terminal:** `acmd schedule` lists, adds, edits, pauses, resumes, runs and deletes jobs (`acmd schedule add "Morning triage" --cron "0 9 * * 1-5" --prompt "Triage new issues" --auto-archive`), and `acmd schedule explain "<cron>"` says a schedule in English. `--group <id>` puts its schedule group in a group or folder.
 
 ## Navigation and editing
 

@@ -54,9 +54,6 @@ func makeSession(
         var caps = ["attach", "archive", "set_remote"]
         if !cwd.isEmpty { caps.append("open_in_editor") }
         if status == "paused" || status == "finished" { caps.append("resume") }
-        if (runs == "claude" && (harness != "terminal" || !claude.isEmpty)) || (runs == "antigravity" && !claude.isEmpty) {
-            caps.append("continue_in_job")
-        }
         return caps
     }()
     return try JSONDecoder().decode(Session.self, from: JSONSerialization.data(withJSONObject: fields))

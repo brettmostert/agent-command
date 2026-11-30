@@ -18,10 +18,8 @@ struct Job: Codable, Identifiable, Equatable {
     var promptFile = ""
     var place = JobPlace.folder.rawValue
     var cwd = ""
-    var sessionID = ""
-    /// With a folder or a worktree: the first run starts a session, and later
-    /// runs continue it.
-    var reuse = false
+    /// Archives a run that finishes without needing you.
+    var autoArchive = false
     var settings: [String: [String]] = [:]
     var runMissed = false
     /// Wakes the host shortly before each run, once acmd may.
@@ -42,8 +40,8 @@ struct Job: Codable, Identifiable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case harnessID = "harness_id"
-        case id, version, name, description, schedule, prompt, cwd, reuse, settings, cron, once, words, summary, paused, wake, form
-        case groupID = "group_id", promptFile = "prompt_file", place = "where", sessionID = "session_id"
+        case id, version, name, description, schedule, prompt, cwd, settings, cron, once, words, summary, paused, wake, form
+        case groupID = "group_id", promptFile = "prompt_file", place = "where", autoArchive = "auto_archive"
         case runMissed = "run_missed", createdAt = "created_at", nextRun = "next_run", lastRun = "last_run"
     }
 
@@ -63,8 +61,7 @@ struct Job: Codable, Identifiable, Equatable {
         promptFile = try text(.promptFile)
         place = try text(.place)
         cwd = try text(.cwd)
-        sessionID = try text(.sessionID)
-        reuse = try c.decodeIfPresent(Bool.self, forKey: .reuse) ?? false
+        autoArchive = try c.decodeIfPresent(Bool.self, forKey: .autoArchive) ?? false
         settings = try c.decodeIfPresent([String: [String]].self, forKey: .settings) ?? [:]
         runMissed = try c.decodeIfPresent(Bool.self, forKey: .runMissed) ?? false
         wake = try c.decodeIfPresent(Bool.self, forKey: .wake) ?? false
@@ -93,8 +90,7 @@ struct Job: Codable, Identifiable, Equatable {
         try c.encode(promptFile, forKey: .promptFile)
         try c.encode(place, forKey: .place)
         try c.encode(cwd, forKey: .cwd)
-        try c.encode(sessionID, forKey: .sessionID)
-        try c.encode(reuse, forKey: .reuse)
+        try c.encode(autoArchive, forKey: .autoArchive)
         try c.encode(settings, forKey: .settings)
         try c.encode(runMissed, forKey: .runMissed)
         try c.encode(wake, forKey: .wake)
@@ -130,39 +126,26 @@ struct Job: Codable, Identifiable, Equatable {
     }
 
     /// Where it runs, short enough for the list: the folder's name.
-    func placeName(sessionName: (String) -> String?) -> String {
+    var placeName: String {
         let folder = cwd.isEmpty ? "no folder" : (cwd as NSString).lastPathComponent
-        switch JobPlace(rawValue: place) {
-        case .worktree: return reuse ? "one session, worktree of \(folder)" : "worktree of \(folder)"
-        case .session: return sessionName(sessionID) ?? "a session that's gone"
-        default: return reuse ? "one session in \(folder)" : folder
-        }
+        return JobPlace(rawValue: place) == .worktree ? "worktree of \(folder)" : folder
     }
 
     /// Where it runs, in a few words.
-    func placeLine(sessionName: (String) -> String?) -> String {
+    var placeLine: String {
         let folder = JobTime.tilde(cwd)
-        switch JobPlace(rawValue: place) {
-        case .worktree: return reuse ? "one session in a new worktree of \(folder), which each run continues" : "a new worktree of \(folder)"
-        case .session: return "continues \(sessionName(sessionID) ?? "a session that's gone")"
-        default: return reuse ? "one session in \(folder), which each run continues" : folder
-        }
+        return JobPlace(rawValue: place) == .worktree ? "a new worktree of \(folder)" : folder
     }
 }
 
 /// One time a job was due (internal/core.JobRun).
 extension Session {
-    /// The scheduled job behind it, for the clock beside its name: the job that
-    /// started it, or one that continues it on a schedule. nil for neither.
+    /// The scheduled job behind it, for the clock beside its name: the job
+    /// whose run it is. nil for none.
     func scheduledNote(jobs: [Job]) -> String? {
-        if let jobID, !jobID.isEmpty {
-            guard let job = jobs.first(where: { $0.id == jobID }) else { return "Started by a scheduled job" }
-            return "Started by the scheduled job \u{201C}\(job.name)\u{201D}"
-        }
-        guard !isOnHost else { return nil } // a host's sessions aren't this Mac's jobs'
-        let names = jobs.filter { JobPlace(rawValue: $0.place) == .session && $0.sessionID == id }.map { "\u{201C}\($0.name)\u{201D}" }
-        guard !names.isEmpty else { return nil }
-        return names.count == 1 ? "Continued by the scheduled job \(names[0])" : "Continued by the scheduled jobs \(names.joined(separator: ", "))"
+        guard let jobID, !jobID.isEmpty else { return nil }
+        guard let job = jobs.first(where: { $0.id == jobID }) else { return "Started by a scheduled job" }
+        return "Started by the scheduled job \u{201C}\(job.name)\u{201D}"
     }
 }
 
@@ -264,48 +247,25 @@ nonisolated struct AgentSetting: Decodable, Identifiable, Equatable {
 }
 
 /// Where a job runs (internal/core's Where).
+/// Each run is a new session, in the folder or a new worktree of it.
 nonisolated enum JobPlace: String, CaseIterable, Identifiable {
-    case folder, worktree, session
+    case folder, worktree
     var id: String { rawValue }
 
-    /// The choice between the folder and a new worktree, for a new session.
+    /// The choice between the folder and a new worktree.
     var label: String {
         switch self {
         case .folder: "In the folder"
         case .worktree: "In a new git worktree"
-        case .session: "In an existing session"
         }
     }
 
     /// What it means for a job of this agent's.
     func help(_ harness: Harness) -> String {
         switch self {
-        case .folder where harness.isClaude: "It runs in the folder, with its CLAUDE.md, settings and skills."
-        case .folder: "It runs in the folder."
-        case .worktree: "It runs in its own worktree of the repo, so it can't touch your own work there."
-        case .session: "Each run continues the session's conversation, so it remembers the runs before."
-        }
-    }
-}
-
-/// Which session a job's runs use: the form's first choice of where it runs.
-nonisolated enum JobSession: String, CaseIterable, Identifiable {
-    case newEachRun, reused, existing
-    var id: String { rawValue }
-
-    var label: String {
-        switch self {
-        case .newEachRun: "A new session for each run"
-        case .reused: "A new session, reused by each run"
-        case .existing: "An existing session"
-        }
-    }
-
-    var help: String {
-        switch self {
-        case .newEachRun: "Each run starts fresh."
-        case .reused: "The first run starts a session, and each later run continues it, so it remembers the runs before. If it's deleted or archived, the next run starts a new one."
-        case .existing: "Each run continues the session's conversation, so it remembers the runs before."
+        case .folder where harness.isClaude: "Each run is a new session in the folder, with its CLAUDE.md, settings and skills."
+        case .folder: "Each run is a new session in the folder."
+        case .worktree: "Each run is a new session in its own worktree of the repo, so it can't touch your own work there."
         }
     }
 }
@@ -348,9 +308,8 @@ struct JobDraft: Equatable {
     var promptFile = ""
     var place = JobPlace.folder
     var cwd = ""
-    var sessionID = ""
-    /// With a folder or a worktree: one session, which each run continues.
-    var reuse = false
+    /// Archives a run that finishes without needing you.
+    var autoArchive = false
     /// Each setting's text; a list's values are one a line.
     var settings: [String: String] = [:]
     var runMissed = false
@@ -374,8 +333,7 @@ struct JobDraft: Equatable {
         promptFile = job.promptFile
         place = JobPlace(rawValue: job.place) ?? .folder
         cwd = job.cwd
-        sessionID = job.sessionID
-        reuse = job.reuse && place != .session
+        autoArchive = job.autoArchive
         settings = job.settings.mapValues { $0.joined(separator: "\n") }
         runMissed = job.runMissed
         wake = job.wake
@@ -383,24 +341,10 @@ struct JobDraft: Equatable {
 
     var isNew: Bool { id.isEmpty }
 
-    /// Which session its runs use. Leaving an existing session goes back to
-    /// the folder.
-    var session: JobSession {
-        get { place == .session ? .existing : (reuse ? .reused : .newEachRun) }
-        set {
-            reuse = newValue == .reused
-            if newValue == .existing {
-                place = .session
-            } else if place == .session {
-                place = .folder
-            }
-        }
-    }
-
-    /// A new session's runs are in a new git worktree, not the folder itself.
+    /// Its runs are in a new git worktree, not the folder itself.
     var inWorktree: Bool {
         get { place == .worktree }
-        set { if place != .session { place = newValue ? .worktree : .folder } }
+        set { place = newValue ? .worktree : .folder }
     }
 
     /// What's different in other, by the form's names for it.
@@ -412,19 +356,16 @@ struct JobDraft: Equatable {
         if harness != other.harness { out.append("harness") }
         if builder.form() != other.builder.form() || builder.cron != other.builder.cron { out.append("schedule") }
         if prompt != other.prompt || promptFile != other.promptFile || promptSource != other.promptSource { out.append("prompt") }
-        if place != other.place || cwd != other.cwd || sessionID != other.sessionID || reuse != other.reuse { out.append("where it runs") }
+        if place != other.place || cwd != other.cwd { out.append("where it runs") }
         if settings != other.settings { out.append("settings") }
-        if runMissed != other.runMissed || wake != other.wake { out.append("options") }
+        if runMissed != other.runMissed || wake != other.wake || autoArchive != other.autoArchive { out.append("options") }
         return out
     }
 
-    /// Changes the harness. Another kind's settings and session don't fit, so they go.
+    /// Changes the harness. Another kind's settings don't fit, so they go.
     mutating func setHarness(_ other: Harness) {
         guard other != harness else { return }
-        if other.kind != harness.kind {
-            settings = [:]
-            sessionID = ""
-        }
+        if other.kind != harness.kind { settings = [:] }
         harness = other
     }
 
@@ -455,9 +396,8 @@ struct JobDraft: Equatable {
         j.prompt = promptSource == .text ? prompt : ""
         j.promptFile = promptSource == .file ? promptFile : ""
         j.place = place.rawValue
-        j.cwd = place == .session ? "" : cwd
-        j.sessionID = place == .session ? sessionID : ""
-        j.reuse = place != .session && reuse
+        j.cwd = cwd
+        j.autoArchive = autoArchive
         j.settings = settings.compactMapValues { text in
             let values = text.split(whereSeparator: \.isNewline)
                 .map { $0.trimmingCharacters(in: .whitespaces) }
