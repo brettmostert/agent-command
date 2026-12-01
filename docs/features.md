@@ -45,10 +45,10 @@ Open them with ⇧⌘J, or **Scheduled** in the status bar.
 - **Group:** a job's runs go in its schedule group, named after the job. The job's **Group** says where that group sits: at the top, or inside a group or folder. Moving the schedule group in the sidebar changes it too. Deleting the job archives its schedule group and its runs.
 - **Archive finished runs:** turn it on for a job, and a run that finishes without needing you is archived, with no notification. A run that asked you something, failed or was interrupted stays, so you see it. The run's history says which were archived.
 - **The prompt:** write it in a Markdown editor with a toolbar, shortcuts and a preview, or point it at a Markdown file that's read at each run.
-- **Options:** set the agent's model, effort and permission mode per job.
+- **Options:** set the agent's model and effort per job, with Claude's permission mode or Antigravity's mode.
 - **Runs:** each run is a session like any other, with a clock beside its name in the sidebar and the Inbox. Its tooltip names the job. acmd's daemon runs them, so they run with the window closed, and its service starts it at login, so they run after a restart too.
 - **Missed runs:** runs the Mac sleeps through show as missed, or run when it wakes if the job says so.
-- **Waking the Mac:** acmd can wake the Mac two minutes before a run, for every job or the jobs you choose. Turn it on when the app is first set up, from the warning it shows while jobs can't wake the Mac, from **Wake the Mac** below the job list, at the end of `acmd init`, or with `acmd schedule wake on`. It asks for your password once, to add a sudoers rule (`/etc/sudoers.d/agent-command`) that lets you set and cancel acmd's own wakes, and nothing else, without one. The Mac stays awake while a woken run works. A MacBook with its lid closed on battery may not wake. `acmd schedule wake off` clears acmd's wakes and removes the rule, as does `acmd uninstall`.
+- **Waking the Mac:** acmd can wake the Mac two minutes before a run, for every job or the jobs you choose. Turn it on from the warning the app shows while jobs can't wake the Mac, from **Wake the Mac** below the job list, when acmd first sets itself up in a terminal, at the end of `acmd init`, or with `acmd schedule wake on`. It asks for your password once, to add a sudoers rule (`/etc/sudoers.d/agent-command`) that lets you set and cancel acmd's own wakes, and nothing else, without one. The Mac stays awake while a woken run works. A MacBook with its lid closed on battery may not wake. `acmd schedule wake off` clears acmd's wakes and removes the rule, as does `acmd uninstall`.
 - **From the terminal:** `acmd schedule` lists, adds, edits, pauses, resumes, runs and deletes jobs (`acmd schedule add "Morning triage" --cron "0 9 * * 1-5" --prompt "Triage new issues" --auto-archive`), and `acmd schedule explain "<cron>"` says a schedule in English. `--group <id>` puts its schedule group in a group or folder.
 
 ## Navigation and editing
@@ -68,7 +68,7 @@ Open them with ⇧⌘J, or **Scheduled** in the status bar.
 ## Settings and upkeep
 
 - **Settings** (⌘,): every setting in one window.
-  - **General:** open at login, the menu bar icon, Agent Remote Control for new sessions, when to clear the archive, and warnings you dismissed.
+  - **General:** open at login, the menu bar icon, release notes after updates, Agent Remote Control for new sessions, when to clear the archive, and warnings you dismissed.
   - **Harnesses:** what sessions and jobs run in: add, rename and remove them. Each is Claude or Antigravity with its own name, program and extra arguments. Each Claude harness has its own folder (`CLAUDE_CONFIG_DIR`, with a folder picker and New Folder), so two can be signed in to different accounts. `acmd harness` does the same from a terminal.
   - **Notifications:** what to be told about, how long a turn must take, how often per session, and the sound.
   - **Reply Popup:** on or off, what opens it, its style, and reading aloud.
@@ -80,5 +80,7 @@ Open them with ⇧⌘J, or **Scheduled** in the status bar.
   - **Remote:** Hosting, this Mac's identity, clients and known hosts for Remote sessions.
   - **Advanced:** checking and repairing the setup, and the settings files.
 - **The settings file:** acmd's settings live in `~/.config/agent-command/config.toml`, which `acmd config show` lists and `acmd config set` changes (`acmd config set notify.cooldown 1m`). The daemon is the file's only writer and keeps its comments. A change, in the app, with `acmd` or by hand, applies straight away.
+- **Setup:** acmd sets itself up the first time its daemon starts, whether the app, the CLI or a hook starts it: it adds the Claude Code hooks and the service. `acmd init` does the same by hand.
 - **Upgrades:** when the app finds acmd older than itself, it upgrades it, and the daemon restarts on the new version while sessions keep running. See [Install](../README.md#install).
+- **Release notes:** after an update, the app shows what changed, once, in a popup over its window. The versions you haven't seen come first, then every earlier one, and each change links to its PR. A breaking release has a BREAKING badge and says what to expect. "Don't show again" is ticked by default; untick it to see them again next launch. Help → Release Notes and "Release notes" in the command popup open them again, and Settings → General turns them off. `acmd release-notes` (`--since 0.103.0`, `--json`) prints the same notes on any platform.
 - **Report a bug or request a feature** from the Help menu or the command popup. It opens a filled-in GitHub issue in your browser for you to submit. A bug report can include the last 200 lines of the daemon log, with secrets, your account name and your home folder taken out, and you see what will be included first.
