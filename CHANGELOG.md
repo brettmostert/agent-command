@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.106.0](https://github.com/brettmostert/agent-command/compare/v0.105.0...v0.106.0) (2026-12-02)
+
+
+### Features
+
+* workspaces, a top level above groups and folders, each with its own folder and links ([#255](https://github.com/brettmostert/agent-command/issues/255)) ([d2cf947](https://github.com/brettmostert/agent-command/commit/d2cf94778bd7e3d7e20eeb11eae549e47eb5438d))
+
 ## [0.105.0](https://github.com/brettmostert/agent-command/compare/v0.104.1...v0.105.0) (2026-11-30)
 
 
