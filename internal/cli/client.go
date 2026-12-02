@@ -129,12 +129,38 @@ func (c *client) snapshot() (snapshot, error) {
 // the command's own: the daemon keeps none.
 type snapshot struct {
 	ipc.Snapshot
-	Sessions []*core.Session `json:"-"`
-	Groups   []*core.Group   `json:"-"`
+	Sessions   []*core.Session   `json:"-"`
+	Groups     []*core.Group     `json:"-"`
+	Workspaces []*core.Workspace `json:"-"`
 }
 
 func snapshotOf(s ipc.Snapshot) snapshot {
-	return snapshot{Snapshot: s, Sessions: s.CoreSessions(), Groups: s.CoreGroups()}
+	return snapshot{Snapshot: s, Sessions: s.CoreSessions(), Groups: s.CoreGroups(), Workspaces: s.CoreWorkspaces()}
+}
+
+// resolveWorkspace is the target's workspace with id. Nothing but an id
+// picks one: acmd workspace find turns a name into ids.
+func resolveWorkspace(snap snapshot, id string) (*core.Workspace, error) {
+	id = strings.TrimSpace(id)
+	for _, w := range snap.Workspaces {
+		if w.Host == "" && w.ID == id {
+			return w, nil
+		}
+	}
+	return nil, fmt.Errorf("no workspace %q: give its id (acmd workspace find <name> finds it)", id)
+}
+
+// liveWorkspace is resolveWorkspace for a workspace things go into: an
+// archived one is refused before anything is sent.
+func liveWorkspace(snap snapshot, id string) (*core.Workspace, error) {
+	w, err := resolveWorkspace(snap, id)
+	if err != nil {
+		return nil, err
+	}
+	if !w.ArchivedAt.IsZero() {
+		return nil, fmt.Errorf("%s is archived: unarchive it first (acmd workspace unarchive %s)", w.Name, w.ID)
+	}
+	return w, nil
 }
 
 // A kind that changes many sessions answers a result for each; with no out

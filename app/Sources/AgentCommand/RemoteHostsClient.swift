@@ -60,8 +60,10 @@ struct RemoteHostsClient {
         var harness_kind: String?
         /// A session from the same host to put it in a set with, for a split.
         var set_with: String?
-        /// The host's group it goes in; nil is the host's Default.
+        /// The host's group it goes in; nil is no group.
         var group_id: String?
+        /// The host's workspace it goes in when it's in no group; nil is its default.
+        var workspace_id: String?
     }
 
     nonisolated private struct Nothing: Decodable {}
@@ -117,9 +119,9 @@ struct RemoteHostsClient {
     /// Starts a session on a host: it shows here in the host's tree.
     /// setWith is a session from the same host to put it in a set with (a split).
     func newSession(host: String, dir: String, harness: (id: String, kind: String)?, setWith: String? = nil, group: String? = nil,
-                    done: @escaping (Result<Session, Error>) -> Void) {
+                    workspace: String? = nil, done: @escaping (Result<Session, Error>) -> Void) {
         call("remote.new", NewRequest(host: host, dir: dir, harness_id: harness?.id, harness_kind: harness?.kind, set_with: setWith,
-                                      group_id: group), done)
+                                      group_id: group, workspace_id: workspace?.nilIfEmpty), done)
     }
 
     // MARK: Folders and harnesses

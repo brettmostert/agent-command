@@ -53,11 +53,11 @@ func TestClients(t *testing.T) {
 // registry, with the client.
 func TestDismissedWarningsMoveToTheRegistry(t *testing.T) {
 	s, p := open(t)
-	for _, q := range []string{
+	for _, q := range append(undoWorkspaces, []string{
 		`ALTER TABLE clients DROP COLUMN profile`, `ALTER TABLE clients DROP COLUMN dismissed`, `ALTER TABLE clients DROP COLUMN keymap`, `ALTER TABLE events DROP COLUMN caller`, `ALTER TABLE remote_clients DROP COLUMN scope`, `DROP TABLE requests`,
 		`INSERT INTO app_state (key, value) VALUES ('health.dismissed:mac-1', '["hooks"]'), ('health.dismissed:old', '')`,
 		`DROP TABLE harnesses`, `ALTER TABLE sessions DROP COLUMN harness_id`, `ALTER TABLE sessions RENAME COLUMN harness_kind TO harness`, `ALTER TABLE sessions ADD COLUMN bg_id TEXT NOT NULL DEFAULT ''`, `ALTER TABLE sessions ADD COLUMN external TEXT NOT NULL DEFAULT ''`, `DROP INDEX groups_job`, `DROP INDEX groups_live_name`, `ALTER TABLE groups DROP COLUMN job_id`, `CREATE UNIQUE INDEX groups_live_name ON groups (lower(name)) WHERE archived_at = 0`, `ALTER TABLE groups DROP COLUMN parent_id`, `ALTER TABLE groups DROP COLUMN path`, `ALTER TABLE groups ADD COLUMN is_default INTEGER NOT NULL DEFAULT 0`, `ALTER TABLE groups ADD COLUMN collapsed INTEGER NOT NULL DEFAULT 0`, `CREATE TABLE view_state (id INTEGER PRIMARY KEY, state TEXT NOT NULL)`, `DROP TABLE remote_hosts_disconnected`, `PRAGMA user_version = 14`,
-	} {
+	}...) {
 		if _, err := s.db.Exec(q); err != nil {
 			t.Fatal(q, err)
 		}

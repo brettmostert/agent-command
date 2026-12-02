@@ -216,7 +216,7 @@
     },
     {
       "name": "group.create",
-      "description": "Creates a group, with a name and a color; with a path, a folder (the path is made if it's missing).",
+      "description": "Creates a group in a workspace, with a name and a color; with a path, a folder (the path is made if it's missing).",
       "scope": "act",
       "kind": "change",
       "grant": "entities",
@@ -304,13 +304,27 @@
     },
     {
       "name": "group.unarchive",
-      "description": "Unarchives a group, and optionally its sessions, under a new name if one is given.",
+      "description": "Unarchives a group, and optionally its sessions, under a new name if one is given, in another workspace if one is given.",
       "scope": "act",
       "kind": "change",
       "grant": "entities",
       "transport": {
         "op": "mutate",
         "kind": "group.unarchive"
+      },
+      "input": {
+        "$ref": "#/$defs/ipc.Mutation"
+      }
+    },
+    {
+      "name": "group.workspace",
+      "description": "Moves a group, with the groups and sessions in it, to the top of another workspace on its host.",
+      "scope": "act",
+      "kind": "change",
+      "grant": "entities",
+      "transport": {
+        "op": "mutate",
+        "kind": "group.workspace"
       },
       "input": {
         "$ref": "#/$defs/ipc.Mutation"
@@ -1347,7 +1361,7 @@
     },
     {
       "name": "session.list",
-      "description": "Lists sessions, here and on the known hosts, the most recently active first, narrowed by a filter: where, resumable, harness, group, status, archived. Resumable adds the agents' own sessions acmd doesn't have, with no acmd id. A host that doesn't answer is named as unreached.",
+      "description": "Lists sessions, here and on the known hosts, the most recently active first, narrowed by a filter: where, resumable, harness, group, workspace, status, archived. Resumable adds the agents' own sessions acmd doesn't have, with no acmd id. A host that doesn't answer is named as unreached.",
       "scope": "read",
       "kind": "read",
       "grant": "entities",
@@ -1363,7 +1377,7 @@
     },
     {
       "name": "session.move",
-      "description": "Moves sessions to a group, or (with no group) out of theirs.",
+      "description": "Moves sessions to a group, or (with no group) out of theirs, into a workspace's No group if one is given. A session in a group is in its group's workspace.",
       "scope": "act",
       "kind": "change",
       "grant": "entities",
@@ -1461,7 +1475,7 @@
     },
     {
       "name": "session.unarchive",
-      "description": "Unarchives sessions.",
+      "description": "Unarchives sessions, bringing back their group and workspace if they're archived; with a workspace, into its No group instead.",
       "scope": "act",
       "kind": "change",
       "grant": "entities",
@@ -1548,7 +1562,7 @@
     },
     {
       "name": "snapshot",
-      "description": "Returns the sessions, groups, view state, notices, Inbox, jobs, wake state, Remote state, settings, health, features and updates. A client id says which warnings it dismissed.",
+      "description": "Returns the sessions, groups, workspaces, view state, notices, Inbox, jobs, wake state, Remote state, settings, health, features and updates. A client id says which warnings it dismissed.",
       "scope": "read",
       "kind": "read",
       "grant": "entities",
@@ -1681,6 +1695,94 @@
       },
       "output": {
         "$ref": "#/$defs/ipc.WatchResponse"
+      }
+    },
+    {
+      "name": "workspace.archive",
+      "description": "Archives a workspace, its groups and its sessions.",
+      "scope": "act",
+      "kind": "change",
+      "grant": "entities",
+      "transport": {
+        "op": "mutate",
+        "kind": "workspace.archive"
+      },
+      "input": {
+        "$ref": "#/$defs/ipc.Mutation"
+      }
+    },
+    {
+      "name": "workspace.create",
+      "description": "Creates a workspace, with a name, a description, links and a path (made if it's missing).",
+      "scope": "act",
+      "kind": "change",
+      "grant": "entities",
+      "retryable": true,
+      "transport": {
+        "op": "mutate",
+        "kind": "workspace.create"
+      },
+      "input": {
+        "$ref": "#/$defs/ipc.Mutation"
+      },
+      "output": {
+        "$ref": "#/$defs/ipc.Workspace"
+      }
+    },
+    {
+      "name": "workspace.edit",
+      "description": "Sets a workspace's name, description, path and links, all of them.",
+      "scope": "act",
+      "kind": "change",
+      "grant": "entities",
+      "transport": {
+        "op": "mutate",
+        "kind": "workspace.edit"
+      },
+      "input": {
+        "$ref": "#/$defs/ipc.Mutation"
+      }
+    },
+    {
+      "name": "workspace.move",
+      "description": "Moves a workspace to just after or just before another one.",
+      "scope": "act",
+      "kind": "change",
+      "grant": "entities",
+      "transport": {
+        "op": "mutate",
+        "kind": "workspace.move"
+      },
+      "input": {
+        "$ref": "#/$defs/ipc.Mutation"
+      }
+    },
+    {
+      "name": "workspace.purge",
+      "description": "Deletes an archived workspace with nothing left in it, for good.",
+      "scope": "admin",
+      "kind": "destructive",
+      "grant": "entities",
+      "transport": {
+        "op": "mutate",
+        "kind": "workspace.purge"
+      },
+      "input": {
+        "$ref": "#/$defs/ipc.Mutation"
+      }
+    },
+    {
+      "name": "workspace.unarchive",
+      "description": "Unarchives a workspace and the groups archived with it, and optionally its sessions, under a new name if one is given.",
+      "scope": "act",
+      "kind": "change",
+      "grant": "entities",
+      "transport": {
+        "op": "mutate",
+        "kind": "workspace.unarchive"
+      },
+      "input": {
+        "$ref": "#/$defs/ipc.Mutation"
       }
     }
   ],
@@ -1995,6 +2097,9 @@
         "group_id": {
           "type": "string"
         },
+        "workspace_id": {
+          "type": "string"
+        },
         "harness_id": {
           "type": "string"
         },
@@ -2116,6 +2221,20 @@
         "due",
         "at",
         "result"
+      ]
+    },
+    "core.Link": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "required": [
+        "url"
       ]
     },
     "harness.Setting": {
@@ -2462,6 +2581,9 @@
           "type": "string"
         },
         "parent": {
+          "type": "string"
+        },
+        "workspace_id": {
           "type": "string"
         },
         "job_id": {
@@ -2895,6 +3017,9 @@
         "group_id": {
           "type": "string"
         },
+        "workspace_id": {
+          "type": "string"
+        },
         "harness_id": {
           "type": "string"
         },
@@ -3102,6 +3227,18 @@
         "parent_id": {
           "type": "string"
         },
+        "workspace_id": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "links": {
+          "items": {
+            "$ref": "#/$defs/core.Link"
+          },
+          "type": "array"
+        },
         "flag": {
           "type": "boolean"
         },
@@ -3126,6 +3263,9 @@
     "ipc.NewRequest": {
       "properties": {
         "group_id": {
+          "type": "string"
+        },
+        "workspace_id": {
           "type": "string"
         },
         "cwd": {
@@ -3589,6 +3729,9 @@
         "group_id": {
           "type": "string"
         },
+        "workspace_id": {
+          "type": "string"
+        },
         "resume": {
           "type": "string"
         },
@@ -3877,6 +4020,9 @@
         "group_id": {
           "type": "string"
         },
+        "workspace_id": {
+          "type": "string"
+        },
         "parent": {
           "type": "string"
         },
@@ -4017,6 +4163,12 @@
           },
           "type": "array"
         },
+        "workspace": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "status": {
           "items": {
             "type": "string"
@@ -4103,6 +4255,12 @@
         "groups": {
           "items": {
             "$ref": "#/$defs/ipc.Group"
+          },
+          "type": "array"
+        },
+        "workspaces": {
+          "items": {
+            "$ref": "#/$defs/ipc.Workspace"
           },
           "type": "array"
         },
@@ -4367,6 +4525,56 @@
       "type": "object",
       "required": [
         "rev"
+      ]
+    },
+    "ipc.Workspace": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "links": {
+          "items": {
+            "$ref": "#/$defs/core.Link"
+          },
+          "type": "array"
+        },
+        "default": {
+          "type": "boolean"
+        },
+        "order": {
+          "type": "integer"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "archived_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "host": {
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "required": [
+        "id",
+        "type",
+        "name",
+        "created_at",
+        "archived_at"
       ]
     },
     "schedule.Form": {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/brettmostert/agent-command/internal/core"
 )
@@ -16,18 +17,22 @@ var (
 	ErrEmptyName     = errors.New("group name is empty")
 )
 
-const groupCols = `id, name, color, sort_key, created_at, archived_at, path, parent_id, job_id`
+const groupCols = `id, name, color, sort_key, created_at, archived_at, path, parent_id, job_id, workspace_id`
 
-// CreateGroup adds a group. An empty color is the next of the theme's
-// colors (core.ThemeColors); new
-// groups sort after existing ones.
-func (s *Store) CreateGroup(ctx context.Context, name, color string) (*core.Group, error) {
+// CreateGroup adds a group to workspace ws ("" the default). An empty color
+// is the next of the theme's colors (core.ThemeColors); new groups sort
+// after existing ones. Names are unique among a workspace's live groups.
+func (s *Store) CreateGroup(ctx context.Context, ws, name, color string) (*core.Group, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return nil, ErrEmptyName
 	}
 	g := &core.Group{ID: NewID(), Name: name, Color: color, CreatedAt: s.now().UTC()}
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		if g.WorkspaceID, err = workspaceOf(ctx, tx, "", ws); err != nil {
+			return err
+		}
 		var count, maxKey int
 		if err := tx.QueryRowContext(ctx, `SELECT count(*), coalesce(max(sort_key), 0) FROM groups`).Scan(&count, &maxKey); err != nil {
 			return err
@@ -36,8 +41,8 @@ func (s *Store) CreateGroup(ctx context.Context, name, color string) (*core.Grou
 			g.Color = core.ThemeColors[count%len(core.ThemeColors)]
 		}
 		g.SortKey = maxKey + 10
-		_, err := tx.ExecContext(ctx, `INSERT INTO groups (`+groupCols+`) VALUES (?,?,?,?,?,?,?,?,?)`,
-			g.ID, g.Name, g.Color, g.SortKey, ms(g.CreatedAt), 0, "", "", "")
+		_, err = tx.ExecContext(ctx, `INSERT INTO groups (`+groupCols+`) VALUES (?,?,?,?,?,?,?,?,?,?)`,
+			g.ID, g.Name, g.Color, g.SortKey, ms(g.CreatedAt), 0, "", "", "", g.WorkspaceID)
 		return mapUnique(err)
 	})
 	if err != nil {
@@ -47,25 +52,29 @@ func (s *Store) CreateGroup(ctx context.Context, name, color string) (*core.Grou
 }
 
 // CreateScheduleGroup adds job jobID's schedule group, named after the job,
-// inside parent ("" the top), after parent's other groups.
-func (s *Store) CreateScheduleGroup(ctx context.Context, jobID, name, color, parent string) (*core.Group, error) {
+// inside parent ("" the top of workspace ws), after parent's other groups.
+func (s *Store) CreateScheduleGroup(ctx context.Context, jobID, name, color, ws, parent string) (*core.Group, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return nil, ErrEmptyName
 	}
 	g := &core.Group{ID: NewID(), Name: name, Color: color, ParentID: parent, JobID: jobID, CreatedAt: s.now().UTC()}
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		if g.WorkspaceID, err = workspaceOf(ctx, tx, parent, ws); err != nil {
+			return err
+		}
 		var count, maxKey int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*), coalesce(max(CASE WHEN parent_id = ? THEN sort_key END), 0) FROM groups`,
-			parent).Scan(&count, &maxKey); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT count(*), coalesce(max(CASE WHEN parent_id = ? AND workspace_id = ? THEN sort_key END), 0) FROM groups`,
+			parent, g.WorkspaceID).Scan(&count, &maxKey); err != nil {
 			return err
 		}
 		if g.Color == "" {
 			g.Color = core.ThemeColors[count%len(core.ThemeColors)]
 		}
 		g.SortKey = maxKey + 10
-		_, err := tx.ExecContext(ctx, `INSERT INTO groups (`+groupCols+`) VALUES (?,?,?,?,?,?,?,?,?)`,
-			g.ID, g.Name, g.Color, g.SortKey, ms(g.CreatedAt), 0, "", parent, jobID)
+		_, err = tx.ExecContext(ctx, `INSERT INTO groups (`+groupCols+`) VALUES (?,?,?,?,?,?,?,?,?,?)`,
+			g.ID, g.Name, g.Color, g.SortKey, ms(g.CreatedAt), 0, "", parent, jobID, g.WorkspaceID)
 		return err
 	})
 	if err != nil {
@@ -92,10 +101,11 @@ func (s *Store) Group(ctx context.Context, id string) (*core.Group, error) {
 	return scanGroup(s.q.QueryRowContext(ctx, `SELECT `+groupCols+` FROM groups WHERE id = ?`, id))
 }
 
-// GroupByName finds a non-archived group by name, case-insensitively.
-func (s *Store) GroupByName(ctx context.Context, name string) (*core.Group, error) {
+// GroupByName finds a non-archived group by name in workspace ws,
+// case-insensitively.
+func (s *Store) GroupByName(ctx context.Context, ws, name string) (*core.Group, error) {
 	return scanGroup(s.q.QueryRowContext(ctx, `SELECT `+groupCols+` FROM groups
-		WHERE lower(name) = lower(?) AND archived_at = 0`, strings.TrimSpace(name)))
+		WHERE workspace_id = ? AND lower(name) = lower(?) AND archived_at = 0`, ws, strings.TrimSpace(name)))
 }
 
 // Groups lists groups in display order (sort_key).
@@ -169,11 +179,16 @@ func (s *Store) DeleteGroup(ctx context.Context, id string) error {
 // SetGroupArchived archives or unarchives a group. Archiving the group's
 // sessions is the caller's job (it involves stopping them).
 func (s *Store) SetGroupArchived(ctx context.Context, id string, archived bool) error {
-	at := int64(0)
+	var at time.Time
 	if archived {
-		at = ms(s.now())
+		at = s.now()
 	}
-	return s.updateGroup(ctx, id, `UPDATE groups SET archived_at = ? WHERE id = ?`, at, id)
+	return s.SetGroupArchivedAt(ctx, id, at)
+}
+
+// SetGroupArchivedAt archives a group at at, or (zero) unarchives it.
+func (s *Store) SetGroupArchivedAt(ctx context.Context, id string, at time.Time) error {
+	return s.updateGroup(ctx, id, `UPDATE groups SET archived_at = ? WHERE id = ?`, ms(at), id)
 }
 
 func (s *Store) updateGroup(ctx context.Context, id, q string, args ...any) error {
@@ -233,7 +248,7 @@ func scanGroup(row scanner) (*core.Group, error) {
 		g                   core.Group
 		created, archivedAt int64
 	)
-	err := row.Scan(&g.ID, &g.Name, &g.Color, &g.SortKey, &created, &archivedAt, &g.Path, &g.ParentID, &g.JobID)
+	err := row.Scan(&g.ID, &g.Name, &g.Color, &g.SortKey, &created, &archivedAt, &g.Path, &g.ParentID, &g.JobID, &g.WorkspaceID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}

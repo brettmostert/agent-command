@@ -26,7 +26,7 @@ func TestClearingTheArchive(t *testing.T) {
 
 	group := func(name, parent string, archived bool) string {
 		t.Helper()
-		g, err := st.CreateGroup(ctx, name, "")
+		g, err := st.CreateGroup(ctx, "", name, "")
 		must(t, err)
 		if parent != "" {
 			must(t, st.SetGroupParent(ctx, g.ID, parent, 0))
@@ -101,10 +101,10 @@ func TestPurgeTakesAnEmptiedArchivedGroup(t *testing.T) {
 	d, _, _ := notifyDaemon(t, config.Default().Notify)
 	ctx := context.Background()
 	st := d.store
-	archived, err := st.CreateGroup(ctx, "done", "")
+	archived, err := st.CreateGroup(ctx, "", "done", "")
 	must(t, err)
 	must(t, st.SetGroupArchived(ctx, archived.ID, true))
-	live, err := st.CreateGroup(ctx, "live", "")
+	live, err := st.CreateGroup(ctx, "", "live", "")
 	must(t, err)
 	for id, g := range map[string]string{"a1": archived.ID, "a2": archived.ID, "l1": live.ID} {
 		must(t, st.CreateSession(ctx, &core.Session{ID: id, GroupID: g, Cwd: "/w", Status: core.StatusArchived, ArchivedAt: time.Now()}))

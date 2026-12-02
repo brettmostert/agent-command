@@ -13,14 +13,15 @@ import (
 
 const sessionCols = `id, name, description, group_id, name_source, cwd, claude_session_id,
 	claude_history, transcript_path, status, status_detail, unseen, kind, pid,
-	created_at, last_event_at, archived_at, harness_kind, harness_id, remote, host, remote_id, host_gone, job_id`
+	created_at, last_event_at, archived_at, harness_kind, harness_id, remote, host, remote_id, host_gone, job_id, workspace_id`
 
 // sessionReadCols are sessionCols and the set columns, which only the set
 // functions write.
 const sessionReadCols = sessionCols + `, set_id, set_order, status_since`
 
 // CreateSession inserts a new session. An empty ID gets a new ULID, an empty
-// GroupID no group, and a zero CreatedAt the current time.
+// GroupID no group, and a zero CreatedAt the current time. Its workspace is
+// its group's, else WorkspaceID, else the default.
 func (s *Store) CreateSession(ctx context.Context, sess *core.Session) error {
 	if sess.ID == "" {
 		sess.ID = NewID()
@@ -41,11 +42,16 @@ func (s *Store) CreateSession(ctx context.Context, sess *core.Session) error {
 		sess.StatusSince = sess.CreatedAt
 	}
 	return s.inTx(ctx, func(tx *sql.Tx) error {
+		ws, err := workspaceOf(ctx, tx, sess.GroupID, sess.WorkspaceID)
+		if err != nil {
+			return err
+		}
+		sess.WorkspaceID = ws
 		args, err := sessionArgs(sess)
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (`+sessionCols+`, status_since) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (`+sessionCols+`, status_since) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			append(args, ms(sess.StatusSince))...); err != nil {
 			return fmt.Errorf("create session: %w", err)
 		}
@@ -79,13 +85,14 @@ func (s *Store) UpdateSession(ctx context.Context, sess *core.Session) error {
 				return err
 			}
 		}
-		// A set's sessions share one group, so a member's group only changes
-		// with its set (MoveSessions).
+		// A set's sessions share one group and workspace, so a member's only
+		// change with its set (MoveSessions).
 		res, err := tx.ExecContext(ctx, `UPDATE sessions SET name=?, description=?,
 			group_id=CASE WHEN set_id != '' THEN group_id ELSE ? END, name_source=?, cwd=?,
 			claude_session_id=?, claude_history=?, transcript_path=?, status=?, status_detail=?, unseen=?, kind=?,
-			pid=?, created_at=?, last_event_at=?, archived_at=?, harness_kind=?, harness_id=?, remote=?, host=?, remote_id=?, host_gone=?, job_id=? WHERE id=?`,
-			append(args[1:], args[0])...)
+			pid=?, created_at=?, last_event_at=?, archived_at=?, harness_kind=?, harness_id=?, remote=?, host=?, remote_id=?, host_gone=?, job_id=?,
+			workspace_id=CASE WHEN set_id != '' OR ? = '' THEN workspace_id ELSE ? END WHERE id=?`,
+			append(append(args[1:len(args)-1:len(args)-1], sess.WorkspaceID, sess.WorkspaceID), args[0])...)
 		if err != nil {
 			return fmt.Errorf("update session: %w", err)
 		}
@@ -174,12 +181,19 @@ func (s *Store) DeleteSession(ctx context.Context, id string) error {
 	})
 }
 
-// MoveSessions puts sessions into a group (exactly one group each). A
-// session in a set takes the whole set with it.
-func (s *Store) MoveSessions(ctx context.Context, groupID string, ids ...string) error {
+// MoveSessions puts sessions into a group (exactly one group each), and its
+// workspace. With no group, they go in no group: in workspace ws, or with
+// none given, in their own. A session in a set takes the whole set with it.
+func (s *Store) MoveSessions(ctx context.Context, ws, groupID string, ids ...string) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
 		if groupID != "" { // "" takes them out of their group
 			if err := liveGroupExists(ctx, tx, groupID); err != nil {
+				return err
+			}
+		}
+		if groupID != "" || ws != "" {
+			var err error
+			if ws, err = workspaceOf(ctx, tx, groupID, ws); err != nil {
 				return err
 			}
 		}
@@ -188,7 +202,8 @@ func (s *Store) MoveSessions(ctx context.Context, groupID string, ids ...string)
 			return err
 		}
 		for _, id := range ids {
-			res, err := tx.ExecContext(ctx, `UPDATE sessions SET group_id = ? WHERE id = ?`, groupRef(groupID), id)
+			res, err := tx.ExecContext(ctx, `UPDATE sessions SET group_id = ?, workspace_id = coalesce(nullif(?, ''), workspace_id) WHERE id = ?`,
+				groupRef(groupID), ws, id)
 			if err != nil {
 				return err
 			}
@@ -230,7 +245,8 @@ func sessionArgs(sess *core.Session) ([]any, error) {
 	return []any{sess.ID, sess.Name, sess.Description, groupRef(sess.GroupID), string(sess.NameSource), sess.Cwd,
 		sess.ClaudeSessionID, string(hist), sess.TranscriptPath, string(sess.Status), sess.StatusDetail,
 		b2i(sess.Unseen), string(sess.Kind), sess.Pid,
-		ms(sess.CreatedAt), ms(sess.LastEventAt), ms(sess.ArchivedAt), sess.HarnessKind, sess.HarnessID, b2i(sess.Remote), sess.Host, sess.RemoteID, b2i(sess.HostGone), sess.JobID}, nil
+		ms(sess.CreatedAt), ms(sess.LastEventAt), ms(sess.ArchivedAt), sess.HarnessKind, sess.HarnessID, b2i(sess.Remote), sess.Host, sess.RemoteID, b2i(sess.HostGone), sess.JobID,
+		sess.WorkspaceID}, nil
 }
 
 type scanner interface{ Scan(...any) error }
@@ -248,7 +264,7 @@ func scanSession(row scanner) (*core.Session, error) {
 	err := row.Scan(&sess.ID, &sess.Name, &sess.Description, &group, &nameSource, &sess.Cwd,
 		&sess.ClaudeSessionID, &hist, &sess.TranscriptPath, &status, &sess.StatusDetail, &unseen, &kind,
 		&sess.Pid, &created, &lastEvent, &archived, &sess.HarnessKind, &sess.HarnessID, &remote, &sess.Host, &sess.RemoteID, &gone, &sess.JobID,
-		&sess.SetID, &sess.SetOrder, &since)
+		&sess.WorkspaceID, &sess.SetID, &sess.SetOrder, &since)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}

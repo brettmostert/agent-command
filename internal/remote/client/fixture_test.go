@@ -58,6 +58,7 @@ type daemon struct {
 	mu       sync.Mutex
 	sessions []*core.Session
 	groups   []*core.Group
+	spaces   []*core.Workspace
 	sets     []ipc.Set
 	inbox    []core.InboxItem
 	notices  []ipc.Notice
@@ -472,7 +473,7 @@ func logErr(t *testing.T, err error) {
 func (b *daemon) snapshot() ipc.Snapshot {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return ipc.Snapshot{Sessions: ipc.SessionsOf(b.sessions), Groups: ipc.GroupsOf(b.groups), Sets: append([]ipc.Set(nil), b.sets...),
+	return ipc.Snapshot{Sessions: ipc.SessionsOf(b.sessions), Groups: ipc.GroupsOf(b.groups), Workspaces: ipc.WorkspacesOf(b.spaces), Sets: append([]ipc.Set(nil), b.sets...),
 		Inbox: append([]core.InboxItem(nil), b.inbox...)}
 }
 

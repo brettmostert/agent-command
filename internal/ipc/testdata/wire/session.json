@@ -4,6 +4,7 @@
   "name": "api",
   "description": "fix the login bug",
   "group_id": "g1",
+  "workspace_id": "local",
   "parent": "g1",
   "name_source": "auto",
   "cwd": "/w/api",

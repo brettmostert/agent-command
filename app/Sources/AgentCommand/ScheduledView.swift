@@ -251,6 +251,7 @@ private struct JobDetail: View {
             fact("When", job.scheduleLine)
             fact("Next run", job.paused ? "Paused" : (job.next.map { JobTime.describe($0) } ?? "None"))
             fact("Where", job.placeLine)
+            if model.workspaceChoices.count > 1 { fact("Workspace", model.workspaceName(job.workspaceID)) }
             fact("Group", model.groupName(job.groupID))
             fact("Finished runs", job.autoArchive ? "Archived, unless they needed you" : "Kept")
             fact("Missed runs", job.runMissed ? "Run when the host wakes" : "Shown as missed")
@@ -348,6 +349,7 @@ private struct JobForm: View {
                         harnessField(draft)
                         scheduleField(draft)
                         promptField(draft)
+                        workspaceField(draft)
                         groupField(draft)
                         placeField(draft)
                         settingsField(draft)
@@ -494,6 +496,22 @@ private struct JobForm: View {
 
     /// The picker's tags for making a group or a folder; no group has them as ids.
     private static let newGroupTag = "\u{0}new-group", newFolderTag = "\u{0}new-folder"
+
+    /// The job's workspace: its schedule group is there, at the top or in a
+    /// group of its own. Only once there's more than the default.
+    @ViewBuilder private func workspaceField(_ draft: Binding<JobDraft>) -> some View {
+        if model.workspaceChoices.count > 1 {
+            field("Workspace", hint: "Its schedule group is in this workspace.", error: model.problem("workspace")) {
+                Picker("", selection: Binding(get: { draft.wrappedValue.workspaceID }, set: { model.setWorkspace($0) })) {
+                    ForEach(model.workspaceChoices) { space in
+                        Label(space.title, systemImage: space.symbol).tag(space.isDefault ? "" : space.id)
+                    }
+                }
+                .labelsHidden()
+                .fixedSize()
+            }
+        }
+    }
 
     /// The job's group: a group, a folder (which fills in its path), none, or a
     /// new group or folder made here.

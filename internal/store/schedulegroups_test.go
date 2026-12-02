@@ -13,7 +13,7 @@ import (
 // of any set, and jobs that continued or reused a session run in a new one.
 func TestScheduleGroupsMigration(t *testing.T) {
 	s, p := open(t)
-	for _, q := range []string{
+	for _, q := range append(undoWorkspaces, []string{
 		`DROP INDEX groups_job`, `DROP INDEX groups_live_name`, `ALTER TABLE groups DROP COLUMN job_id`,
 		`CREATE UNIQUE INDEX groups_live_name ON groups (lower(name)) WHERE archived_at = 0`,
 		`INSERT INTO groups (id, name, color, sort_key, created_at) VALUES ('top', 'Top', 'green', 10, 1), ('kid', 'Kid', 'red', 20, 1)`,
@@ -27,7 +27,7 @@ func TestScheduleGroupsMigration(t *testing.T) {
 			('old', 'top', 'archived', 'j1', '', 0, 1), ('far', NULL, 'done', 'j1', '', 0, 1)`,
 		`UPDATE sessions SET host = 'studio', remote_id = 'r1' WHERE id = 'far'`,
 		`PRAGMA user_version = 27`,
-	} {
+	}...) {
 		if _, err := s.db.Exec(q); err != nil {
 			t.Fatal(q, err)
 		}
@@ -71,14 +71,14 @@ func TestScheduleGroupsMigration(t *testing.T) {
 
 func TestScheduleGroupStore(t *testing.T) {
 	s, _ := open(t)
-	plain, err := s.CreateGroup(ctx, "Nightly", "")
+	plain, err := s.CreateGroup(ctx, "", "Nightly", "")
 	must(t, err)
-	g, err := s.CreateScheduleGroup(ctx, "j1", "Nightly", "", plain.ID)
+	g, err := s.CreateScheduleGroup(ctx, "j1", "Nightly", "", "", plain.ID)
 	must(t, err)
 	if g.ParentID != plain.ID || g.Color == "" || !g.IsSchedule() || g.KindMark() != "◷" {
 		t.Errorf("made %+v", g)
 	}
-	if _, err := s.CreateScheduleGroup(ctx, "j1", " ", "", ""); !errors.Is(err, ErrEmptyName) {
+	if _, err := s.CreateScheduleGroup(ctx, "j1", " ", "", "", ""); !errors.Is(err, ErrEmptyName) {
 		t.Errorf("no name: %v", err)
 	}
 	if got, err := s.JobGroup(ctx, "j1"); err != nil || got.ID != g.ID {

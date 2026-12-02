@@ -132,6 +132,8 @@ type RemoteNewRequest struct {
 	Prompt      string   `json:"prompt,omitempty"`
 	Args        []string `json:"args,omitempty"`
 	GroupID     string   `json:"group_id,omitempty"`
+	// WorkspaceID is the host's workspace it goes in when it's in no group.
+	WorkspaceID string `json:"workspace_id,omitempty"`
 	// Resume continues one of the host's agent sessions instead, as
 	// NewRequest.Resume: by its agent session id, in its folder there.
 	Resume string `json:"resume,omitempty"`

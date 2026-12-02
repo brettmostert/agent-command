@@ -23,11 +23,13 @@ type Session struct {
 	// GroupID is its group; none when it's in no group. Parent is the set
 	// it's in, else its group, else none. Order is its place in a set (from
 	// 1), 0 outside one.
-	GroupID    string          `json:"group_id,omitempty"`
-	Parent     string          `json:"parent,omitempty"`
-	Order      int             `json:"order,omitempty"`
-	NameSource core.NameSource `json:"name_source,omitempty"`
-	Cwd        string          `json:"cwd"`
+	GroupID string `json:"group_id,omitempty"`
+	// WorkspaceID is the workspace it's in: its group's, when it's in one.
+	WorkspaceID string          `json:"workspace_id,omitempty"`
+	Parent      string          `json:"parent,omitempty"`
+	Order       int             `json:"order,omitempty"`
+	NameSource  core.NameSource `json:"name_source,omitempty"`
+	Cwd         string          `json:"cwd"`
 	// ClaudeSessionID is the agent's own conversation id, once known.
 	ClaudeSessionID string      `json:"claude_session_id,omitempty"`
 	ClaudeHistory   []string    `json:"claude_history,omitempty"`
@@ -87,6 +89,10 @@ type Group struct {
 	Path string `json:"path,omitempty"`
 	// Parent is the group it's inside (design 7.7); none at the top.
 	Parent string `json:"parent,omitempty"`
+	// WorkspaceID is the workspace it's in. A group inside another is in its
+	// parent's. Parent stays a group: a top-level group names its workspace
+	// here, not as its parent.
+	WorkspaceID string `json:"workspace_id,omitempty"`
 	// JobID makes it a schedule group: it holds only that scheduled job's
 	// runs, and its name is the job's. Nothing moves in or out of it.
 	JobID      string    `json:"job_id,omitempty"`
@@ -97,13 +103,71 @@ type Group struct {
 	Host string `json:"host,omitempty"`
 }
 
+// EntityWorkspace is a Workspace's type.
+const EntityWorkspace = "workspace"
+
+// Workspace is the top level: it holds groups, folders and the sessions in
+// no group.
+type Workspace struct {
+	ID   string `json:"id"`
+	Type string `json:"type"` // EntityWorkspace
+	Name string `json:"name"`
+	// Description says what it's for.
+	Description string `json:"description,omitempty"`
+	// Path is where new groups and sessions in it start, when nothing
+	// closer says. None: it's virtual.
+	Path string `json:"path,omitempty"`
+	// Links are its links, to docs or repos, each with an optional name.
+	Links []core.Link `json:"links,omitempty"`
+	// Default: its host's default workspace. There's always one, and it
+	// can't be archived.
+	Default bool `json:"default,omitempty"`
+	// Order is where you put it among the workspaces.
+	Order      int       `json:"order,omitempty"`
+	CreatedAt  time.Time `json:"created_at,omitzero"`
+	ArchivedAt time.Time `json:"archived_at,omitzero"`
+	// Host is the Remote host it's on, for a host's tree; "" for this
+	// machine's.
+	Host string `json:"host,omitempty"`
+}
+
+// WorkspaceOf is w on the wire.
+func WorkspaceOf(w *core.Workspace) *Workspace {
+	return &Workspace{ID: w.ID, Type: EntityWorkspace, Name: w.Name, Description: w.Description, Path: w.Path, Links: w.Links,
+		Default: w.IsDefault(), Order: w.SortKey, CreatedAt: w.CreatedAt, ArchivedAt: w.ArchivedAt, Host: w.Host}
+}
+
+// WorkspacesOf is ws on the wire.
+func WorkspacesOf(ws []*core.Workspace) []*Workspace {
+	out := make([]*Workspace, 0, len(ws))
+	for _, w := range ws {
+		out = append(out, WorkspaceOf(w))
+	}
+	return out
+}
+
+// Core is the workspace as internal/core has it.
+func (w *Workspace) Core() *core.Workspace {
+	return &core.Workspace{ID: w.ID, Host: w.Host, Name: w.Name, Description: w.Description, Path: w.Path, Links: w.Links,
+		SortKey: w.Order, CreatedAt: w.CreatedAt, ArchivedAt: w.ArchivedAt}
+}
+
+// CoreWorkspaces are the snapshot's workspaces as internal/core has them.
+func (s Snapshot) CoreWorkspaces() []*core.Workspace {
+	out := make([]*core.Workspace, 0, len(s.Workspaces))
+	for _, w := range s.Workspaces {
+		out = append(out, w.Core())
+	}
+	return out
+}
+
 // SessionOf is s on the wire.
 func SessionOf(s *core.Session) *Session {
 	if s == nil {
 		return nil
 	}
 	w := &Session{
-		Type: EntitySession, ID: s.ID, Name: s.Name, Description: s.Description, GroupID: s.GroupID, Parent: s.GroupID,
+		Type: EntitySession, ID: s.ID, Name: s.Name, Description: s.Description, GroupID: s.GroupID, WorkspaceID: s.WorkspaceID, Parent: s.GroupID,
 		NameSource: s.NameSource, Cwd: s.Cwd, ClaudeSessionID: s.ClaudeSessionID, ClaudeHistory: s.ClaudeHistory,
 		TranscriptPath: s.TranscriptPath, Status: s.Status, StatusDetail: s.StatusDetail, Unseen: s.Unseen,
 		Kind: s.Kind, HarnessKind: s.HarnessKind, HarnessID: s.HarnessID, Pid: s.Pid, Remote: s.Remote, Host: s.Host,
@@ -128,7 +192,7 @@ func (w *Session) Core() *core.Session {
 		return nil
 	}
 	s := &core.Session{
-		ID: w.ID, Name: w.Name, Description: w.Description, GroupID: w.GroupID, NameSource: w.NameSource,
+		ID: w.ID, Name: w.Name, Description: w.Description, GroupID: w.GroupID, WorkspaceID: w.WorkspaceID, NameSource: w.NameSource,
 		Cwd: w.Cwd, ClaudeSessionID: w.ClaudeSessionID, ClaudeHistory: w.ClaudeHistory,
 		TranscriptPath: w.TranscriptPath, Status: w.Status, StatusDetail: w.StatusDetail, Unseen: w.Unseen,
 		Kind: w.Kind, HarnessKind: w.HarnessKind, HarnessID: w.HarnessID, HarnessName: w.HarnessName, Pid: w.Pid,
@@ -153,7 +217,7 @@ func SessionsOf(ss []*core.Session) []*Session {
 // GroupOf is g on the wire.
 func GroupOf(g *core.Group) *Group {
 	return &Group{ID: g.ID, Type: "group", Host: g.Host, Name: g.Name, Color: g.Color, Order: g.SortKey, Path: g.Path, Parent: g.ParentID,
-		JobID: g.JobID, CreatedAt: g.CreatedAt, ArchivedAt: g.ArchivedAt}
+		WorkspaceID: g.WorkspaceID, JobID: g.JobID, CreatedAt: g.CreatedAt, ArchivedAt: g.ArchivedAt}
 }
 
 // GroupsOf is gs on the wire.
@@ -167,7 +231,8 @@ func GroupsOf(gs []*core.Group) []*Group {
 
 // Core is the group as internal/core has it.
 func (g *Group) Core() *core.Group {
-	return &core.Group{ID: g.ID, Host: g.Host, Name: g.Name, Color: g.Color, SortKey: g.Order, Path: g.Path, ParentID: g.Parent, JobID: g.JobID,
+	return &core.Group{ID: g.ID, Host: g.Host, Name: g.Name, Color: g.Color, SortKey: g.Order, Path: g.Path, ParentID: g.Parent,
+		WorkspaceID: g.WorkspaceID, JobID: g.JobID,
 		CreatedAt: g.CreatedAt, ArchivedAt: g.ArchivedAt}
 }
 

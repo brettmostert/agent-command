@@ -35,7 +35,15 @@ private func fixture(_ name: String) throws -> Data {
     #expect(api.harnessID == "h-work" && api.harnessKind == "claude" && sessions[2].harnessKind == "terminal")
 
     let groups = try #require(snap.groups)
-    #expect(groups[0] == SessionGroup(id: "g1", name: "Backend", color: "blue", order: 10))
+    #expect(groups[0] == SessionGroup(id: "g1", name: "Backend", color: "blue", order: 10, workspaceID: "local"))
+    #expect(groups[1].workspaceID == "w2" && groups[1].workspaceKey == Workspace.key("", "w2"))
+    // Workspaces: this Mac's default, one with a path and links, an archived
+    // one and a host's default.
+    let spaces = try #require(snap.workspaces)
+    #expect(spaces.map(\.title) == ["mac (local)", "Clients", "Old", "studio (remote)"])
+    #expect(spaces[0].isDefault && !spaces[1].isDefault && spaces[1].path == "/w/clients" && spaces[1].description == "Client work")
+    #expect(spaces[1].links.map(\.title) == ["Docs", "https://github.com/example/repo"] && spaces[2].isArchived && spaces[3].host == "studio")
+    #expect(sessions[2].workspaceID == "w2" && sessions[0].workspaceKey == spaces[0].key)
     #expect(groups[1].name == "Docs" && groups[1].order == 20 && !groups[1].isArchived && !groups[1].isSchedule)
     #expect(groups[2].isSchedule && groups[2].jobID == "j1" && groups[2].parent == "g1", "job j1's schedule group")
     // Sessions in no group have no group or parent on the wire.

@@ -23,7 +23,7 @@ func TestTheCLIUnarchivesUnderANewNameAndRefusesArchivedGroups(t *testing.T) {
 		must(t, json.Unmarshal(raw, &m))
 		muts = append(muts, m)
 		if m.Kind == ipc.MutGroupUnarchive && m.Text == "" {
-			return nil, &ipc.RemoteError{Msg: "another group has that name", Code: ipc.CodeConflict}
+			return nil, &ipc.RemoteError{Msg: "another group in its workspace has that name", Code: ipc.CodeConflict}
 		}
 		return nil, nil
 	})

@@ -53,9 +53,9 @@ func wantRefused(t *testing.T, what string, err error, says string) {
 func TestJobScheduleGroup(t *testing.T) {
 	d, _, _, _ := jobDaemon(t)
 	ctx := context.Background()
-	ops, err := d.store.CreateGroup(ctx, "Ops", "green")
+	ops, err := d.store.CreateGroup(ctx, "", "Ops", "green")
 	must(t, err)
-	inner, err := d.createGroup(ctx, "Inner", "", "", ops.ID)
+	inner, err := d.createGroup(ctx, "", "Inner", "", "", ops.ID)
 	must(t, err)
 
 	j := folderJob(t.TempDir())
@@ -66,7 +66,7 @@ func TestJobScheduleGroup(t *testing.T) {
 		t.Fatalf("schedule group %+v, job's group %q", g, job.GroupID)
 	}
 	// A plain group may share a job's name: the job's name needn't be unique.
-	if _, err := d.store.CreateGroup(ctx, "Morning brief", ""); err != nil {
+	if _, err := d.store.CreateGroup(ctx, "", "Morning brief", ""); err != nil {
 		t.Errorf("a group named like a job: %v", err)
 	}
 
@@ -102,7 +102,7 @@ func TestJobScheduleGroup(t *testing.T) {
 func TestScheduleGroupRules(t *testing.T) {
 	d, _, _, _ := jobDaemon(t)
 	ctx := context.Background()
-	other, err := d.store.CreateGroup(ctx, "Other", "")
+	other, err := d.store.CreateGroup(ctx, "", "Other", "")
 	must(t, err)
 	job := mustSave(t, d, folderJob(t.TempDir()))
 	g := scheduleGroupOf(t, d, job.ID)
@@ -161,7 +161,7 @@ func TestScheduleGroupRules(t *testing.T) {
 func TestArchivedScheduleGroupComesBack(t *testing.T) {
 	d, _, _, _ := jobDaemon(t)
 	ctx := context.Background()
-	ops, err := d.store.CreateGroup(ctx, "Ops", "")
+	ops, err := d.store.CreateGroup(ctx, "", "Ops", "")
 	must(t, err)
 	j := folderJob(t.TempDir())
 	j.GroupID = ops.ID

@@ -10,6 +10,9 @@ struct Job: Codable, Identifiable, Equatable {
     var name = ""
     var description = ""
     var groupID = ""
+    /// The workspace its schedule group is in: the group's, when it's in one.
+    /// "" is the default workspace.
+    var workspaceID = ""
     /// The harness it runs in ("" is the default harness).
     var harnessID = ""
     /// As the daemon keeps it: the words when there are any, else the cron.
@@ -41,7 +44,7 @@ struct Job: Codable, Identifiable, Equatable {
     enum CodingKeys: String, CodingKey {
         case harnessID = "harness_id"
         case id, version, name, description, schedule, prompt, cwd, settings, cron, once, words, summary, paused, wake, form
-        case groupID = "group_id", promptFile = "prompt_file", place = "where", autoArchive = "auto_archive"
+        case groupID = "group_id", workspaceID = "workspace_id", promptFile = "prompt_file", place = "where", autoArchive = "auto_archive"
         case runMissed = "run_missed", createdAt = "created_at", nextRun = "next_run", lastRun = "last_run"
     }
 
@@ -55,6 +58,7 @@ struct Job: Codable, Identifiable, Equatable {
         name = try text(.name)
         description = try text(.description)
         groupID = try text(.groupID)
+        workspaceID = try text(.workspaceID)
         harnessID = try text(.harnessID)
         schedule = try text(.schedule)
         prompt = try text(.prompt)
@@ -84,6 +88,7 @@ struct Job: Codable, Identifiable, Equatable {
         try c.encode(name, forKey: .name)
         try c.encode(description, forKey: .description)
         try c.encode(groupID, forKey: .groupID)
+        if !workspaceID.isEmpty { try c.encode(workspaceID, forKey: .workspaceID) }
         try c.encode(harnessID, forKey: .harnessID)
         try c.encode(schedule, forKey: .schedule)
         try c.encode(prompt, forKey: .prompt)
@@ -299,6 +304,8 @@ struct JobDraft: Equatable {
     var name = ""
     var description = ""
     var groupID = ""
+    /// The workspace its schedule group is in; "" is the default.
+    var workspaceID = ""
     /// The harness it runs in. Set it with setHarness, which drops what was another kind's.
     var harness = HarnessList.shared.defaultHarness ?? Harness.claude
     /// The schedule as the controls set it. The daemon turns it into cron.
@@ -325,6 +332,7 @@ struct JobDraft: Equatable {
         name = job.name
         description = job.description
         groupID = job.groupID
+        workspaceID = job.workspaceID == Workspace.defaultID ? "" : job.workspaceID // the picker's default is ""
         harness = job.harness
         builder = job.form.map { ScheduleBuilder(form: $0) } ?? .custom(job.cron.isEmpty ? job.schedule : job.cron)
         builder.pinned = builder.kind == .custom
@@ -353,6 +361,7 @@ struct JobDraft: Equatable {
         if name != other.name { out.append("name") }
         if description != other.description { out.append("description") }
         if groupID != other.groupID { out.append("group") }
+        if workspaceID != other.workspaceID { out.append("workspace") }
         if harness != other.harness { out.append("harness") }
         if builder.form() != other.builder.form() || builder.cron != other.builder.cron { out.append("schedule") }
         if prompt != other.prompt || promptFile != other.promptFile || promptSource != other.promptSource { out.append("prompt") }
@@ -390,6 +399,7 @@ struct JobDraft: Equatable {
         j.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         j.description = description.trimmingCharacters(in: .whitespacesAndNewlines)
         j.groupID = groupID
+        j.workspaceID = workspaceID
         j.harnessID = harness.harnessID
         j.schedule = builder.kind == .custom ? builder.cron : ""
         j.form = builder.form()

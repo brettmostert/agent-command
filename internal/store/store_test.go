@@ -254,22 +254,22 @@ func names(ss []*core.Session) string {
 
 func TestGroups(t *testing.T) {
 	s, _ := open(t)
-	g1, err := s.CreateGroup(ctx, "  PROJ-123 auth  ", "")
+	g1, err := s.CreateGroup(ctx, "", "  PROJ-123 auth  ", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	g2, _ := s.CreateGroup(ctx, "billing", "")
-	g3, _ := s.CreateGroup(ctx, "custom color", "red")
+	g2, _ := s.CreateGroup(ctx, "", "billing", "")
+	g3, _ := s.CreateGroup(ctx, "", "custom color", "red")
 	if g1.Name != "PROJ-123 auth" || g1.Color != core.ThemeColors[0] || g2.Color != core.ThemeColors[1] || g3.Color != "red" {
 		t.Errorf("names/colors: %q %q %q %q", g1.Name, g1.Color, g2.Color, g3.Color)
 	}
-	if _, err := s.CreateGroup(ctx, "proj-123 AUTH", ""); !errors.Is(err, ErrDuplicateName) {
+	if _, err := s.CreateGroup(ctx, "", "proj-123 AUTH", ""); !errors.Is(err, ErrDuplicateName) {
 		t.Errorf("duplicate (case-insensitive): %v", err)
 	}
-	if _, err := s.CreateGroup(ctx, "  ", ""); !errors.Is(err, ErrEmptyName) {
+	if _, err := s.CreateGroup(ctx, "", "  ", ""); !errors.Is(err, ErrEmptyName) {
 		t.Errorf("empty name: %v", err)
 	}
-	if g, err := s.GroupByName(ctx, "BILLING"); err != nil || g.ID != g2.ID {
+	if g, err := s.GroupByName(ctx, core.DefaultWorkspace, "BILLING"); err != nil || g.ID != g2.ID {
 		t.Errorf("GroupByName: %v %v", g, err)
 	}
 
@@ -320,7 +320,7 @@ func TestGroups(t *testing.T) {
 	if err := s.SetGroupArchived(ctx, g3.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CreateGroup(ctx, "custom color", ""); err != nil {
+	if _, err := s.CreateGroup(ctx, "", "custom color", ""); err != nil {
 		t.Errorf("name of archived group should be reusable: %v", err)
 	}
 	live, _ := s.Groups(ctx, false)
@@ -332,26 +332,26 @@ func TestGroups(t *testing.T) {
 
 func TestMoveAndDeleteGroupKeepsSessions(t *testing.T) {
 	s, _ := open(t)
-	g, _ := s.CreateGroup(ctx, "PROJ-1", "")
+	g, _ := s.CreateGroup(ctx, "", "PROJ-1", "")
 	a := &core.Session{Name: "a"}
 	b := &core.Session{Name: "b"}
 	must(t, s.CreateSession(ctx, a))
 	must(t, s.CreateSession(ctx, b))
-	if err := s.MoveSessions(ctx, g.ID, a.ID, b.ID); err != nil {
+	if err := s.MoveSessions(ctx, "", g.ID, a.ID, b.ID); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := s.Session(ctx, a.ID); got.GroupID != g.ID {
 		t.Errorf("moved group = %s", got.GroupID)
 	}
-	if err := s.MoveSessions(ctx, "nope", a.ID); !errors.Is(err, ErrNotFound) {
+	if err := s.MoveSessions(ctx, "", "nope", a.ID); !errors.Is(err, ErrNotFound) {
 		t.Errorf("move to missing group: %v", err)
 	}
-	if err := s.MoveSessions(ctx, g.ID, "missing"); !errors.Is(err, ErrNotFound) {
+	if err := s.MoveSessions(ctx, "", g.ID, "missing"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("move missing session: %v", err)
 	}
-	archived, _ := s.CreateGroup(ctx, "old", "")
+	archived, _ := s.CreateGroup(ctx, "", "old", "")
 	must(t, s.SetGroupArchived(ctx, archived.ID, true))
-	if err := s.MoveSessions(ctx, archived.ID, a.ID); err == nil {
+	if err := s.MoveSessions(ctx, "", archived.ID, a.ID); err == nil {
 		t.Error("move into archived group should fail")
 	}
 
@@ -805,4 +805,12 @@ func TestNoDefaultGroupMigration(t *testing.T) {
 	if fk != 1 {
 		t.Error("foreign keys are off after the migration")
 	}
+}
+
+// undoWorkspaces takes a database back to before 0029, for the tests of
+// earlier migrations.
+var undoWorkspaces = []string{
+	`DROP TABLE workspaces`, `DROP INDEX groups_workspace`, `DROP INDEX sessions_workspace`, `DROP INDEX groups_live_name`,
+	`CREATE UNIQUE INDEX groups_live_name ON groups (lower(name)) WHERE archived_at = 0 AND job_id = ''`,
+	`ALTER TABLE groups DROP COLUMN workspace_id`, `ALTER TABLE sessions DROP COLUMN workspace_id`,
 }

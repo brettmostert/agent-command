@@ -22,8 +22,9 @@ Run Claude Code and Antigravity sessions, and terminals, side by side, in a nati
 - **Resume** a stopped or archived session, here or on a Remote host, or a Claude or Antigravity session acmd never ran.
 - **Agent Remote Control:** start sessions with `--remote-control`, to use them from claude.ai, the Claude app or Antigravity.
 
-**Groups and folders**
+**Workspaces, groups and folders**
 
+- **Workspaces:** your top level, such as work or personal. Each has a name, a description, links to its docs or repos, and optionally a folder, where its new groups and sessions start. Show one workspace in the sidebar, or all of them. Every machine has a default workspace, named after it.
 - **Groups:** named, coloured groups in the sidebar, which you can collapse, focus, archive and nest two levels deep. A session can also be in no group.
 - **Folders:** a group with a path. New sessions and scheduled jobs in it start there.
 
@@ -83,7 +84,7 @@ Pair another Agent Command with this one, and it shows this Mac's sessions, grou
 
 ## Scripting with acmd
 
-Every command that reads or changes state takes `--json`, which prints the answer of the daemon op it runs, in the daemon's wire types (`internal/ipc`), and nothing else. A command that runs several ops prints one answer per line. `acmd events` follows the daemon as it changes: a snapshot, then each session, group, inbox item, job or setting added, updated or removed, one JSON event per line (`--types` to pick, `--since` to resume). Errors go to stderr as `{"error": {"code": "…", "message": "…"}}`. Commands take ids, never names or numbers in a list: `acmd list` shows each session's id, and `acmd find <name>` (or `acmd group find <name>`) prints the ids of those whose name has it. How `acmd list` lays sessions out is its own flags' (`--mode`, `--sort`, `--desc`): the daemon keeps no view, and each client keeps its own.
+Every command that reads or changes state takes `--json`, which prints the answer of the daemon op it runs, in the daemon's wire types (`internal/ipc`), and nothing else. A command that runs several ops prints one answer per line. `acmd events` follows the daemon as it changes: a snapshot, then each session, group, inbox item, job or setting added, updated or removed, one JSON event per line (`--types` to pick, `--since` to resume). Errors go to stderr as `{"error": {"code": "…", "message": "…"}}`. Commands take ids, never names or numbers in a list: `acmd list` shows each session's id, and `acmd find <name>` (or `acmd group find <name>`, `acmd workspace find <name>`) prints the ids of those whose name has it. How `acmd list` lays sessions out is its own flags' (`--mode`, `--sort`, `--desc`): the daemon keeps no view, and each client keeps its own.
 
 `acmd list` filters too. Each filter is a flag, or `--filter key=value`, which is the same filter; `--filter` with no key is a text search. Different filters must all match, and one given twice matches either value:
 
@@ -93,6 +94,7 @@ Every command that reads or changes state takes `--json`, which prints the answe
 | `resumable` | `--resumable` | what can be resumed: stopped sessions, here and on your hosts, and agents' sessions acmd never ran (no acmd id) |
 | `harness` | `--harness` | a harness's name, such as `Work` or `Terminal` |
 | `group` | `--group` | a group's id |
+| `workspace` | `--workspace` | a workspace's id |
 | `status` | `--status` | a status, such as `busy` or `waiting` (comma-separated, or repeated) |
 | `archived` | `--archived` | `true`: include archived sessions |
 | `text` | `--filter <text>` | text in the name, description, folder or group (`g:<text>` for the group only) |

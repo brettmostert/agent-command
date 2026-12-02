@@ -23,7 +23,7 @@ var (
 // out of its set.
 
 // CreateSet makes a set of ids, in that order. An empty id gets a new one.
-// The sessions move to the first one's group.
+// The sessions move to the first one's group and workspace.
 func (s *Store) CreateSet(ctx context.Context, id string, ids ...string) (*core.Set, error) {
 	if id == "" {
 		id = NewID()
@@ -48,10 +48,10 @@ func (s *Store) CreateSet(ctx context.Context, id string, ids ...string) (*core.
 		if _, err := tx.ExecContext(ctx, `INSERT INTO sets (id, created_at) VALUES (?, ?)`, id, ms(now)); err != nil {
 			return err
 		}
-		group := members[0].GroupID
+		group, ws := members[0].GroupID, members[0].WorkspaceID
 		for i, m := range members {
-			if _, err := tx.ExecContext(ctx, `UPDATE sessions SET set_id = ?, set_order = ?, group_id = ? WHERE id = ?`,
-				id, i+1, groupRef(group), m.ID); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE sessions SET set_id = ?, set_order = ?, group_id = ?, workspace_id = ? WHERE id = ?`,
+				id, i+1, groupRef(group), ws, m.ID); err != nil {
 				return err
 			}
 		}
@@ -65,7 +65,7 @@ func (s *Store) CreateSet(ctx context.Context, id string, ids ...string) (*core.
 }
 
 // AddToSet puts session id in set setID, right after member after ("": at
-// the end). It moves to the set's group.
+// the end). It moves to the set's group and workspace.
 func (s *Store) AddToSet(ctx context.Context, setID, id, after string) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
 		members, err := setMembers(ctx, tx, setID)
@@ -103,8 +103,8 @@ func (s *Store) AddToSet(ctx context.Context, setID, id, after string) error {
 		for _, m := range members[at:] {
 			order = append(order, m.ID)
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET set_id = ?, group_id = ? WHERE id = ?`,
-			setID, groupRef(members[0].GroupID), sess.ID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET set_id = ?, group_id = ?, workspace_id = ? WHERE id = ?`,
+			setID, groupRef(members[0].GroupID), members[0].WorkspaceID, sess.ID); err != nil {
 			return err
 		}
 		return renumber(ctx, tx, order)

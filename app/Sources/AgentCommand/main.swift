@@ -100,9 +100,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 archiveGroup: { [weak self] group in self?.archiveGroup(group.key) },
                 deleteGroup: { [weak self] group in self?.deleteGroup(group.key) },
                 purge: { [weak self] session in self?.purge(session) },
-                clearArchive: { [weak self] in self?.clearArchive() }
+                clearArchive: { [weak self] in self?.clearArchive() },
+                newWorkspace: { [weak self] in self?.showWorkspaceForm(nil) },
+                editWorkspace: { [weak self] workspace in self?.showWorkspaceForm(workspace) },
+                archiveWorkspace: { [weak self] workspace in self?.archiveWorkspace(workspace.key) },
+                unarchiveIntoNewWorkspace: { [weak self] session in
+                    self?.showWorkspaceForm(nil) { self?.store.unarchive(session.id, into: $0.key) }
+                },
+                unarchiveGroupIntoNewWorkspace: { [weak self] group in
+                    self?.showWorkspaceForm(nil) { self?.store.unarchiveGroup(group.key, sessions: true, into: $0.key) }
+                }
             ))
         store.onUnarchiveClash = { [weak self] group, sessions, name in self?.askUnarchiveName(group, sessions: sessions, suggested: name) }
+        store.onUnarchiveWorkspaceClash = { [weak self] workspace, sessions, name in
+            self?.askUnarchiveWorkspaceName(workspace, sessions: sessions, suggested: name)
+        }
         let split = NSSplitViewController()
         split.splitView = ThemedSplitView()
         split.splitView.isVertical = true
@@ -516,13 +528,60 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if confirm(Palette.purgePrompt(session), button: "Delete") { store.purge(session.id) }
     }
 
-    /// Asks, then deletes this Mac's archived sessions and empty archived groups.
+    /// Asks, then deletes this Mac's archived sessions, empty archived groups
+    /// and archived workspaces.
     private func clearArchive() {
         let clear = store.clearable
-        guard !clear.sessions.isEmpty || !clear.groups.isEmpty else { return }
-        if confirm(Palette.clearArchivePrompt(sessions: clear.sessions.count, groups: clear.groups.count), button: "Delete") {
+        let spaces = store.clearableWorkspaces.count
+        guard !clear.sessions.isEmpty || !clear.groups.isEmpty || spaces > 0 else { return }
+        if confirm(Palette.clearArchivePrompt(sessions: clear.sessions.count, groups: clear.groups.count, workspaces: spaces),
+                   button: "Delete") {
             store.clearArchive()
         }
+    }
+
+    /// Asks, then archives a workspace, its groups and its sessions.
+    private func archiveWorkspace(_ key: String) {
+        guard let workspace = store.workspace(key: key), !workspace.isDefault else { return }
+        let members = store.members(ofWorkspace: key)
+        if confirm(Palette.workspaceArchivePrompt(workspace, groups: members.groups.count, sessions: members.sessions), button: "Archive") {
+            store.archiveWorkspace(key)
+        }
+    }
+
+    /// The form for a new workspace on this Mac, or for editing one. made gets
+    /// a new one once it's made; with none, the sidebar shows it.
+    private func showWorkspaceForm(_ editing: Workspace?, made: ((Workspace) -> Void)? = nil) {
+        closePopup()
+        showMainWindow()
+        let title = editing.map { "Edit \($0.title)" } ?? "New workspace"
+        showPopup(WorkspaceFormView(
+            title: title, draft: editing.map(WorkspaceDraft.init) ?? WorkspaceDraft(),
+            close: { [weak self] in self?.closePopup() },
+            choosePath: { [weak self] start, done in self?.choosePath(on: "", start: start, title: "Choose the workspace's folder", done) },
+            save: { [weak self] draft in
+                guard let self else { return }
+                let name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                if let editing {
+                    self.store.editWorkspace(editing.key, name: name, description: draft.description, path: draft.path, links: draft.cleanLinks)
+                } else {
+                    self.store.createWorkspace(name, description: draft.description, path: draft.path, links: draft.cleanLinks) { [weak self] made_ in
+                        if let made { made(made_) } else { self?.store.showWorkspace(made_.key) }
+                    }
+                }
+                self.closePopup()
+            }))
+    }
+
+    /// Another workspace has taken an archived workspace's name: ask for a new
+    /// one, with a free one filled in, and bring it back under that.
+    private func askUnarchiveWorkspaceName(_ workspace: Workspace, sessions: Bool, suggested: String) {
+        closePopup()
+        showPopup(GroupNameView(title: "\(workspace.name) is taken: unarchive it as", name: suggested,
+                                close: { [weak self] in self?.closePopup() }) { [weak self] name in
+            self?.store.unarchiveWorkspace(workspace.key, sessions: sessions, as: name)
+            self?.closePopup()
+        })
     }
 
     /// Asks prompt, with button to go ahead and Cancel: true to go ahead.
@@ -658,7 +717,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let group = NewSessionGroup.existing(place.group)
         if place.host.isEmpty {
             if let dir {
-                store.newSession(harness: harness, in: dir, group: place.group?.id)
+                store.newSession(harness: harness, in: dir, group: place.group?.id, workspace: place.workspace)
             } else {
                 newSession(harness: harness, asksRemote: asksRemote, group: group)
             }
@@ -666,7 +725,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         hostHarness(place.host, like: harness) { [weak self] pick in
             if let dir {
-                self?.store.newRemoteSession(host: place.host, dir: dir, harness: pick, group: place.group?.id)
+                self?.store.newRemoteSession(host: place.host, dir: dir, harness: pick, group: place.group?.id, workspace: place.workspace)
             } else {
                 self?.chooseRemoteFolder(host: place.host, harness: pick, group: group)
             }
@@ -686,20 +745,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     /// The group's id, making it first if it's new; nil is no group. A new
-    /// folder is made at dir, the session's folder.
-    private func withGroup(_ group: NewSessionGroup, on host: String, at dir: String, _ start: @escaping (String?) -> Void) {
+    /// folder is made at dir, the session's folder. start gets the group, and
+    /// for no group the workspace it goes in: the one you're in on host.
+    private func withGroup(_ group: NewSessionGroup, on host: String, at dir: String, _ start: @escaping (String?, String?) -> Void) {
+        let space = workspace(on: host)
         switch group {
-        case .existing(let found): start(found?.id)
-        case .new(let name): store.createGroup(name, on: host) { start($0.id) }
-        case .newFolder(let name): store.createGroup(name, path: dir, on: host) { start($0.id) }
+        case .existing(let found): start(found?.id, found == nil ? space : nil)
+        case .new(let name): store.createGroup(name, on: host, workspace: space) { start($0.id, nil) }
+        case .newFolder(let name): store.createGroup(name, path: dir, on: host, workspace: space) { start($0.id, nil) }
         }
     }
 
+    /// The workspace you're in on host, by id: where a session in no group, or
+    /// a new group, goes. nil is the host's default.
+    private func workspace(on host: String) -> String? {
+        let place = store.newSessionPlace
+        if place.host == host, !place.workspace.isEmpty { return place.workspace }
+        return store.contextWorkspace.flatMap { $0.host == host ? $0.id : nil }
+    }
+
     /// Where a new session in group starts the folder chooser: a folder's
-    /// path; for a group, the closest path (SidebarLayout.closestPath).
-    private func startPath(_ group: NewSessionGroup) -> String? {
-        guard case .existing(let found?) = group else { return nil }
-        return SidebarLayout.closestPath(found, groups: store.groups, sessions: store.sessions)
+    /// path; for a group, the closest path (SidebarLayout.closestPath); with
+    /// none, the path of the workspace you're in.
+    private func startPath(_ group: NewSessionGroup, on host: String = "") -> String? {
+        if case .existing(let found?) = group, let path = SidebarLayout.closestPath(found, groups: store.groups, sessions: store.sessions) {
+            return path
+        }
+        let space = workspace(on: host).flatMap { id in store.workspaces.first { $0.host == host && $0.id == id } }
+        return space?.path.nilIfEmpty
     }
 
     /// Asks for a folder, on host ("" is this Mac), starting at start: the
@@ -733,7 +806,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// with), and makes it with these sessions in it, on their host.
     private func showNewFolder(_ sessions: [Session]) {
         let host = sessions.first?.hostName ?? ""
-        choosePath(on: host, start: nil, title: "Choose the new folder's path") { [weak self] path in
+        choosePath(on: host, start: startPath(.existing(nil), on: host), title: "Choose the new folder's path") { [weak self] path in
             guard let self else { return }
             self.closePopup()
             self.showMainWindow()
@@ -796,11 +869,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// The host's folders, for a session on it. It's created there, Remote, and shown here.
     private func chooseRemoteFolder(host: String, harness: Harness, group: NewSessionGroup = .existing(nil)) {
         let chooser = RemoteFolderChooser(host: host, client: store.remoteClient)
-        chooser.startPath = startPath(group)
+        chooser.startPath = startPath(group, on: host)
         chooser.offersMute = true
         chooser.choose = { [weak self, weak chooser] dir in
-            self?.withGroup(group, on: host, at: dir) { id in
-                self?.store.newRemoteSession(host: host, dir: dir, harness: harness, group: id, mute: chooser?.mute == true, done: { failure in
+            self?.withGroup(group, on: host, at: dir) { id, space in
+                self?.store.newRemoteSession(host: host, dir: dir, harness: harness, group: id, workspace: space,
+                                             mute: chooser?.mute == true, done: { failure in
                     if let failure, let chooser {
                         chooser.fail(failure)
                     } else {
@@ -855,8 +929,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         lastFolder = url
         let remote = asksRemote ? remoteBox.state == .on : nil
         let mute = muteBox.state == .on
-        withGroup(group, on: "", at: url.path) { [weak self] id in
-            self?.store.newSession(harness: harness, in: url.path, remote: remote, group: id, mute: mute)
+        withGroup(group, on: "", at: url.path) { [weak self] id, space in
+            self?.store.newSession(harness: harness, in: url.path, remote: remote, group: id, workspace: space, mute: mute)
         }
     }
 
@@ -1377,7 +1451,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             targets: targets, sessions: store.sessions, needsYou: store.nextAttentionID != nil, setMembers: store.setMembers, groups: store.groups,
             group: store.selectedGroupKey.flatMap(store.group(key:))
                 ?? (targets.count == 1 ? targets[0].groupKey.flatMap(store.group(key:)) : nil),
-            focusedGroup: store.focusedGroup, muted: store.muted,
+            focusedGroup: store.focusedGroup, workspaces: store.workspaces, shownWorkspace: store.shownWorkspace, muted: store.muted,
             paneCount: pane?.tree.shownLeaves.count ?? 0, showsScreen: pane?.shown != nil,
             speechOn: speech.isEnabled, speaking: speech.isSpeaking, agentRemoteControl: AgentRemoteControlSetting.isOn,
             hostingOn: remote.hostingOn,
@@ -1413,6 +1487,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case .chooseGroupPath(let key): chooseGroupPath(key)
         case .clearGroupPath(let key): store.setGroupPath(key, nil)
         case .nestGroup(let key, let parent): store.nestGroup(key, into: parent)
+        case .showWorkspace(let key): store.showWorkspace(key)
+        case .newWorkspace: showWorkspaceForm(nil)
+        case .editWorkspace(let key): if let workspace = store.workspace(key: key) { showWorkspaceForm(workspace) }
+        case .archiveWorkspace(let key): archiveWorkspace(key)
+        case .moveToWorkspace(let sessions, let workspace):
+            store.moveSessions(sessions.map(\.id), toWorkspace: workspace)
+            store.clearMarks()
+        case .moveGroupToWorkspace(let key, let workspace): store.moveGroup(key, toWorkspace: workspace)
+        case .openLink(let link): WorkspaceLinks.open(link)
         case .setMuted(let sessions, let on):
             store.setMuted(sessions.map(\.id), on)
             store.clearMarks()
@@ -1480,11 +1563,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
+    @objc private func showNextWorkspace() { store.showNextWorkspace(1) }
+    @objc private func showPreviousWorkspace() { store.showNextWorkspace(-1) }
+
     /// ⇧⌘A and ⌘1 to ⌘9. Its session items are named when the menu opens.
     private func makeGoMenu() -> NSMenuItem {
         let go = NSMenuItem()
         go.submenu = NSMenu(title: "Go")
         go.submenu?.addItem(menuItem("Next Needing Attention", #selector(showNextAttention), .nextAttention))
+        go.submenu?.addItem(menuItem("Next Workspace", #selector(showNextWorkspace), .nextWorkspace))
+        go.submenu?.addItem(menuItem("Previous Workspace", #selector(showPreviousWorkspace), .previousWorkspace))
         go.submenu?.addItem(.separator())
         for (index, action) in KeyAction.sessions.enumerated() {
             let item = menuItem("Session \(index + 1)", #selector(goToNumber(_:)), action)

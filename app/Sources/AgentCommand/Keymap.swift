@@ -266,6 +266,8 @@ enum KeyAction: String, CaseIterable, Identifiable {
     case equalize = "panes.equalize"
 
     case nextAttention = "go.next-attention"
+    case nextWorkspace = "go.next-workspace"
+    case previousWorkspace = "go.previous-workspace"
     case session1 = "go.session-1", session2 = "go.session-2", session3 = "go.session-3"
     case session4 = "go.session-4", session5 = "go.session-5", session6 = "go.session-6"
     case session7 = "go.session-7", session8 = "go.session-8", session9 = "go.session-9"
@@ -349,6 +351,8 @@ enum KeyAction: String, CaseIterable, Identifiable {
         case .focusRight: "Focus the pane on the right"
         case .equalize: "Equalize panes"
         case .nextAttention: "Next session needing attention"
+        case .nextWorkspace: "Show the next workspace"
+        case .previousWorkspace: "Show the workspace before"
         case .up: "Move up"
         case .down: "Move down"
         case .left: "Previous option"
@@ -390,6 +394,7 @@ enum KeyAction: String, CaseIterable, Identifiable {
         case .left, .right: "While answering with an option."
         case .splitRight, .splitDown: "A terminal, in the same folder: on its host, for a host's session."
         case .splitRightAgent, .splitDownAgent: "The agent ⌘N starts, in the same folder."
+        case .nextWorkspace, .previousWorkspace: "In the sidebar, after All workspaces, each workspace in turn."
         default: ""
         }
     }
@@ -425,6 +430,8 @@ enum KeyAction: String, CaseIterable, Identifiable {
         case .focusRight: ["ctrl+cmd+l"]
         case .equalize: ["ctrl+cmd+="]
         case .nextAttention: ["shift+cmd+a"]
+        case .nextWorkspace: ["ctrl+cmd+down"]
+        case .previousWorkspace: ["ctrl+cmd+up"]
         case .up: ["up", "ctrl+k", "k"]
         case .down: ["down", "ctrl+j", "j"]
         case .left: ["left", "ctrl+h", "h"]

@@ -56,7 +56,7 @@ func TestHarnesses(t *testing.T) {
 // it makes, by their kind.
 func TestHarnessMigrationLinksSessionsAndJobs(t *testing.T) {
 	s, p := open(t)
-	for _, q := range []string{
+	for _, q := range append(undoWorkspaces, []string{
 		`DROP TABLE harnesses`, `ALTER TABLE sessions DROP COLUMN harness_id`, `ALTER TABLE sessions RENAME COLUMN harness_kind TO harness`,
 		`INSERT INTO sessions (id, name, cwd, status, kind, created_at, harness) VALUES ('s-agy', 'a', '/w', 'done', 'hosted', 1, 'antigravity'),
 			('s-claude', 'c', '/w', 'done', 'hosted', 1, 'claude'), ('s-term', 't', '/w', 'done', 'hosted', 1, 'terminal')`,
@@ -64,7 +64,7 @@ func TestHarnessMigrationLinksSessionsAndJobs(t *testing.T) {
 			('j-agy', '{"name":"a","harness":"antigravity","where":"folder"}', '0 9 * * *', 1, 1, 1),
 			('j-claude', '{"name":"c","where":"folder"}', '0 9 * * *', 1, 1, 1)`,
 		`ALTER TABLE sessions ADD COLUMN bg_id TEXT NOT NULL DEFAULT ''`, `ALTER TABLE sessions ADD COLUMN external TEXT NOT NULL DEFAULT ''`, `DROP INDEX groups_job`, `DROP INDEX groups_live_name`, `ALTER TABLE groups DROP COLUMN job_id`, `CREATE UNIQUE INDEX groups_live_name ON groups (lower(name)) WHERE archived_at = 0`, `ALTER TABLE groups DROP COLUMN parent_id`, `ALTER TABLE groups DROP COLUMN path`, `ALTER TABLE groups ADD COLUMN is_default INTEGER NOT NULL DEFAULT 0`, `ALTER TABLE groups ADD COLUMN collapsed INTEGER NOT NULL DEFAULT 0`, `CREATE TABLE view_state (id INTEGER PRIMARY KEY, state TEXT NOT NULL)`, `DROP TABLE remote_hosts_disconnected`, `PRAGMA user_version = 19`,
-	} {
+	}...) {
 		if _, err := s.db.Exec(q); err != nil {
 			t.Fatal(q, err)
 		}

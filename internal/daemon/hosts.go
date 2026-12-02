@@ -85,6 +85,7 @@ func (d *Daemon) hostSession(ctx context.Context, req ipc.NewRequest) (*core.Ses
 	if req.GroupID != "" {
 		s.GroupID = req.GroupID
 	}
+	s.WorkspaceID = req.WorkspaceID // the store makes it the group's, if it's in one
 	if req.Name != "" {
 		s.Name, s.NameSource = req.Name, core.NameUser
 	}

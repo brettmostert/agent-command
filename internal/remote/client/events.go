@@ -15,18 +15,19 @@ import (
 // archived gets a local socket that relays to it (proxy.go).
 
 // treeTypes are what the client follows of a host.
-var treeTypes = []string{ipc.EntitySession, ipc.EntityGroup, ipc.EntitySet, ipc.EntityInbox, ipc.EntityNotice}
+var treeTypes = []string{ipc.EntitySession, ipc.EntityGroup, ipc.EntityWorkspace, ipc.EntitySet, ipc.EntityInbox, ipc.EntityNotice}
 
 type tree struct {
 	sessions map[string]*ipc.Session
 	groups   map[string]*ipc.Group
+	spaces   map[string]*ipc.Workspace
 	sets     map[string]ipc.Set
 	inbox    map[int64]core.InboxItem
 	order    map[string][]string // ids by entity type, as they came
 }
 
 func newTree() *tree {
-	return &tree{sessions: map[string]*ipc.Session{}, groups: map[string]*ipc.Group{}, sets: map[string]ipc.Set{},
+	return &tree{sessions: map[string]*ipc.Session{}, groups: map[string]*ipc.Group{}, spaces: map[string]*ipc.Workspace{}, sets: map[string]ipc.Set{},
 		inbox: map[int64]core.InboxItem{}, order: map[string][]string{}}
 }
 
@@ -58,6 +59,12 @@ func (t *tree) apply(ev ipc.Event) *ipc.Notice {
 			if x.Host == "" {
 				t.groups[x.ID] = x
 				t.keep(ipc.EntityGroup, x.ID)
+			}
+		}
+		for _, x := range s.Workspaces {
+			if x.Host == "" {
+				t.spaces[x.ID] = x
+				t.keep(ipc.EntityWorkspace, x.ID)
 			}
 		}
 		for _, x := range s.Sets {
@@ -95,6 +102,15 @@ func (t *tree) apply(ev ipc.Event) *ipc.Notice {
 			return nil
 		}
 		t.groups[ev.ID] = &x
+		t.keep(ev.Entity, ev.ID)
+	case ipc.EntityWorkspace:
+		var x ipc.Workspace
+		if removed || json.Unmarshal(ev.Data, &x) != nil {
+			delete(t.spaces, ev.ID)
+			t.drop(ev.Entity, ev.ID)
+			return nil
+		}
+		t.spaces[ev.ID] = &x
 		t.keep(ev.Entity, ev.ID)
 	case ipc.EntitySet:
 		var x ipc.Set
@@ -156,9 +172,10 @@ func (c *Client) syncLocked(h *hostConn) {
 // Tree is the hosts' sessions, groups and sets, each with its host, as the
 // hosts have them.
 type Tree struct {
-	Sessions []*ipc.Session
-	Groups   []*ipc.Group
-	Sets     []ipc.Set
+	Sessions   []*ipc.Session
+	Groups     []*ipc.Group
+	Workspaces []*ipc.Workspace
+	Sets       []ipc.Set
 }
 
 // Tree is what the known hosts have, as they last said: each host's own
@@ -193,6 +210,13 @@ func (c *Client) Tree() Tree {
 				x := *g
 				x.Host = name
 				out.Groups = append(out.Groups, &x)
+			}
+		}
+		for _, id := range t.order[ipc.EntityWorkspace] {
+			if w := t.spaces[id]; w != nil {
+				x := *w
+				x.Host = name
+				out.Workspaces = append(out.Workspaces, &x)
 			}
 		}
 		for _, id := range t.order[ipc.EntitySet] {

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 	"time"
@@ -13,7 +14,7 @@ import (
 )
 
 // `acmd purge`: permanently delete archived sessions, and archived groups
-// with nothing left in them. The daemon also does it by itself for what's
+// and workspaces with nothing left in them. The daemon also does it by itself for what's
 // been archived longer than archive.clear_after. An agent's conversation is
 // kept, so its session can still be resumed.
 
@@ -22,8 +23,8 @@ func newPurgeCmd() *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{
 		Use:   "purge [--older-than 30d]",
-		Short: "Permanently delete archived sessions and empty archived groups (an agent's conversation is kept)",
-		Long: "Permanently delete archived sessions, and archived groups with nothing left in them.\n" +
+		Short: "Permanently delete archived sessions and empty archived groups and workspaces (an agent's conversation is kept)",
+		Long: "Permanently delete archived sessions, and archived groups and workspaces with nothing left in them.\n" +
 			"An agent's conversation is kept, so its session can still be resumed.\n" +
 			"acmd also does this by itself for what's been archived longer than\n" +
 			"archive.clear_after (14 days unless you change it; \"0\" never).",
@@ -42,13 +43,18 @@ func newPurgeCmd() *cobra.Command {
 					}
 				}
 				groups := emptyArchivedGroups(snap, cutoff)
+				spaces := archivedWorkspaces(snap, cutoff)
 				out := cmd.OutOrStdout()
-				if len(ids) == 0 && len(groups) == 0 {
+				if len(ids) == 0 && len(groups) == 0 && len(spaces) == 0 {
 					_, err := fmt.Fprintln(out, "Nothing archived to purge.")
 					return err
 				}
 				q := fmt.Sprintf("Permanently delete %d archived session(s) and %d empty archived group(s)? This can't be undone.", len(ids), len(groups))
-				if len(groups) == 0 {
+				switch {
+				case len(spaces) > 0:
+					q = fmt.Sprintf("Permanently delete %d archived session(s), %d empty archived group(s) and %d archived workspace(s)? This can't be undone.",
+						len(ids), len(groups), len(spaces))
+				case len(groups) == 0:
 					q = fmt.Sprintf("Permanently delete %d archived session(s)? This can't be undone.", len(ids))
 				}
 				if err := confirm(cmd.InOrStdin(), out, yes, q); err != nil {
@@ -62,15 +68,17 @@ func newPurgeCmd() *cobra.Command {
 				if len(groups) > 0 {
 					fmt.Fprintf(out, "Deleted %d empty archived group(s).\n", len(groups))
 				}
-				if len(ids) == 0 {
-					return nil
+				if len(ids) > 0 {
+					// A group or workspace a purge leaves empty goes with its last session.
+					var res ipc.Results
+					if err := c.mutate(ipc.Mutation{Kind: ipc.MutPurge, Targets: ids}, &res); err != nil {
+						return err
+					}
+					if err := reportResults(out, res, "Purged %d session(s).\n"); err != nil {
+						return err
+					}
 				}
-				// A group a purge leaves empty goes with its last session.
-				var res ipc.Results
-				if err := c.mutate(ipc.Mutation{Kind: ipc.MutPurge, Targets: ids}, &res); err != nil {
-					return err
-				}
-				return reportResults(out, res, "Purged %d session(s).\n")
+				return purgeWorkspaces(c, out, spaces)
 			})
 		},
 	}
@@ -138,4 +146,35 @@ func parseAge(s string) (time.Duration, error) {
 		return 0, fmt.Errorf("--older-than %q: use e.g. 30d or 12h", s)
 	}
 	return d, nil
+}
+
+// archivedWorkspaces are this machine's workspaces archived before cutoff.
+// Everything in one was archived with it or before, so a purge empties it.
+func archivedWorkspaces(snap snapshot, cutoff time.Time) []string {
+	var out []string
+	for _, w := range snap.Workspaces {
+		if w.Host == "" && !w.IsDefault() && !w.ArchivedAt.IsZero() && !w.ArchivedAt.After(cutoff) {
+			out = append(out, w.ID)
+		}
+	}
+	return out
+}
+
+// purgeWorkspaces deletes the archived workspaces ids, once the purge left
+// them empty. One its last session's purge took already is gone.
+func purgeWorkspaces(c *client, out io.Writer, ids []string) error {
+	n := 0
+	for _, id := range ids {
+		err := c.mutate(ipc.Mutation{Kind: ipc.MutWorkspacePurge, WorkspaceID: id}, nil)
+		switch {
+		case err == nil, hasCode(err, ipc.CodeNotFound):
+			n++
+		default:
+			return err
+		}
+	}
+	if n > 0 {
+		fmt.Fprintf(out, "Deleted %d archived workspace(s).\n", n)
+	}
+	return nil
 }

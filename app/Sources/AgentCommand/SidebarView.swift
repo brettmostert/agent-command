@@ -37,6 +37,16 @@ struct SidebarView: View {
     var purge: (Session) -> Void = { _ in }
     /// Asks, then deletes everything archived on this Mac for good.
     var clearArchive: () -> Void = {}
+    /// Asks for a new workspace's name, description, path and links, on this Mac.
+    var newWorkspace: () -> Void = {}
+    /// Asks for a workspace's new name, description, path and links.
+    var editWorkspace: (Workspace) -> Void = { _ in }
+    /// Asks, then archives a workspace, its groups and its sessions.
+    var archiveWorkspace: (Workspace) -> Void = { _ in }
+    /// Asks for a new workspace, and unarchives an archived session into it.
+    var unarchiveIntoNewWorkspace: (Session) -> Void = { _ in }
+    /// Asks for a new workspace, and unarchives an archived group into it.
+    var unarchiveGroupIntoNewWorkspace: (SessionGroup) -> Void = { _ in }
     @State private var showArchived = false
 
     private var theme: AppTheme { .shared }
@@ -59,6 +69,7 @@ struct SidebarView: View {
             Divider()
             Button("New Group…") { newGroup([]) }
             Button("New Folder…") { newFolder([]) }
+            Button("New Workspace…") { newWorkspace() }
         } label: {
             Text(store.options.mode == .groups ? "groups ▾" : "list ▾").font(AppFont.ui(11)).foregroundStyle(theme.dim)
         }
@@ -71,7 +82,8 @@ struct SidebarView: View {
     /// Takes sessions or a group dropped on a group.
     private func drop(_ items: [String], onto group: String) -> Bool {
         let locked = Set(store.sessions.filter { SidebarLayout.inScheduleGroup($0, groups: store.groups) }.map(\.id))
-        guard let action = SidebarDrop.action(items: items, onto: group, groups: store.groups, marked: store.markedIDs, locked: locked) else {
+        guard let action = SidebarDrop.action(items: items, onto: group, groups: store.groups, marked: store.markedIDs, locked: locked,
+                                              workspaces: store.workspaces) else {
             return false
         }
         store.perform(action)
@@ -120,6 +132,7 @@ struct SidebarView: View {
             ScrollViewReader { scroll in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
+                    workspacePicker
                     HStack {
                         heading("Sessions")
                         filterMenu.padding(.bottom, 2)
@@ -136,11 +149,12 @@ struct SidebarView: View {
                         }
                     }
                     if rows.isEmpty {
-                        Text(store.sessions.isEmpty ? "none" : "none here: \(store.sessions.count) in All")
-                            .foregroundStyle(theme.dim).padding(.horizontal, 12)
+                        Text(emptyText).foregroundStyle(theme.dim).padding(.horizontal, 12)
                     }
                     ForEach(rows) { sidebarRow in
                         switch sidebarRow {
+                        case .workspace(let header):
+                            workspaceHeader(header)
                         case .header(let header):
                             groupHeader(header)
                         case .noGroup(let header):
@@ -149,7 +163,7 @@ struct SidebarView: View {
                             sessionRow(session, link: link, depth: depth)
                         }
                     }
-                    if !store.archivedSections.isEmpty {
+                    if store.shownWorkspace == nil ? !store.archivedBlocks.isEmpty : !store.archivedSections.isEmpty {
                         archivedSection
                     }
                 }
@@ -227,6 +241,14 @@ struct SidebarView: View {
                 if !group.parent.isEmpty {
                     Button("Move to Top Level") { store.nestGroup(group.key, into: nil) }
                 }
+                let spaces = SidebarLayout.workspaces(for: group, in: store.workspaces)
+                if !spaces.isEmpty {
+                    Menu("Move to Workspace") {
+                        ForEach(spaces) { space in
+                            Button { store.moveGroup(group.key, toWorkspace: space.key) } label: { Label(space.title, systemImage: space.symbol) }
+                        }
+                    }
+                }
                 Divider()
                 Button("Archive Group…") { archiveGroup(group) }
                 if !group.isSchedule { Button("Delete Group…") { deleteGroup(group) } }
@@ -242,7 +264,8 @@ struct SidebarView: View {
             Text("\(header.count)").foregroundStyle(theme.dim)
         }
         .font(AppFont.ui(12))
-        .padding(.horizontal, 12)
+        .padding(.leading, 12 + CGFloat(header.depth) * GroupHeaderRow.level)
+        .padding(.trailing, 12)
         .padding(.top, 10)
         .padding(.bottom, 2)
         .contentShape(Rectangle())
@@ -277,6 +300,112 @@ struct SidebarView: View {
                 Button("No Group") { store.moveToNoGroup(store.actionTargets(forRow: session).map(\.id)) }
             }
         }
+        let spaces = SidebarLayout.workspaces(for: session, in: store.workspaces, groups: store.groups)
+        if !spaces.isEmpty {
+            Menu("Move to Workspace") {
+                ForEach(spaces) { space in
+                    Button {
+                        store.moveSessions(store.actionTargets(forRow: session).map(\.id), toWorkspace: space.key)
+                    } label: {
+                        Label(space.title, systemImage: space.symbol)
+                    }
+                }
+            }
+        }
+    }
+
+    /// What the sidebar says when it lists nothing.
+    private var emptyText: String {
+        if let shown = store.shownWorkspace {
+            let all = store.sessions.count
+            return all == 0 ? "none" : "none in \(shown.title): \(all) in all workspaces"
+        }
+        return store.sessions.isEmpty ? "none" : "none here: \(store.sessions.count) in All"
+    }
+
+    /// The workspace shown, and the menu that picks another: all of them, or
+    /// one, this Mac's first, then each host's.
+    private var workspacePicker: some View {
+        let shown = store.shownWorkspace
+        let spaces = SidebarLayout.orderedWorkspaces(store.workspaces)
+        let hosts = Array(Set(spaces.map(\.host))).sorted { a, b in a.isEmpty || (!b.isEmpty && a < b) }
+        return HStack(spacing: 6) {
+            Menu {
+                Button { store.showWorkspace(nil) } label: { pickerLabel("All Workspaces", ticked: shown == nil, symbol: nil) }
+                ForEach(hosts, id: \.self) { host in
+                    Section(host.isEmpty ? "This Mac" : host) {
+                        ForEach(spaces.filter { $0.host == host }) { space in
+                            Button { store.showWorkspace(space.key) } label: {
+                                pickerLabel(space.title, ticked: shown?.key == space.key, symbol: space.symbol)
+                            }
+                        }
+                    }
+                }
+                Divider()
+                Button("New Workspace…") { newWorkspace() }
+                if let shown {
+                    workspaceItems(shown, inPicker: true)
+                }
+            } label: {
+                Text((shown?.title ?? "All workspaces") + " ▾").fontWeight(.bold).foregroundStyle(theme.cyan).lineLimit(1)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Show one workspace, or all of them")
+            .accessibilityLabel("Workspace: " + (shown?.title ?? "All workspaces"))
+            Spacer(minLength: 0)
+            if let path = shown?.shownPath {
+                Text(path).font(AppFont.ui(11)).foregroundStyle(theme.dim).lineLimit(1).truncationMode(.head)
+                    .help(shown?.path ?? "")
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.bottom, 4)
+    }
+
+    private func pickerLabel(_ title: String, ticked: Bool, symbol: String?) -> some View {
+        Label { Text((ticked ? "✓ " : "") + title) } icon: { if let symbol { Image(systemName: symbol) } }
+    }
+
+    /// What a workspace's menu offers: its links, Edit, and Archive for one
+    /// that isn't the default. A host's is edited there.
+    @ViewBuilder private func workspaceItems(_ space: Workspace, inPicker: Bool) -> some View {
+        if !space.links.isEmpty {
+            Menu("Links") {
+                ForEach(space.links, id: \.self) { link in
+                    Button(link.title) { WorkspaceLinks.open(link) }
+                }
+            }
+        }
+        if space.host.isEmpty {
+            Button("Edit Workspace…") { editWorkspace(space) }
+        }
+        if !inPicker {
+            Button("Move Up") { store.moveWorkspace(space.key, by: -1) }
+            Button("Move Down") { store.moveWorkspace(space.key, by: 1) }
+        }
+        if !space.isDefault {
+            Divider()
+            Button("Archive Workspace…") { archiveWorkspace(space) }
+        }
+    }
+
+    /// A workspace's header in All workspaces: its arrow collapses it, a click
+    /// makes it where ⌘N starts, and sessions or a group dropped on it go in it.
+    private func workspaceHeader(_ header: WorkspaceHeader) -> some View {
+        let space = header.workspace
+        return WorkspaceHeaderRow(header: header, isSelected: store.selectedWorkspaceKey == space.key,
+                                  toggle: { store.toggleCollapsed(workspace: space.key) })
+            .contentShape(Rectangle())
+            .onTapGesture { store.selectWorkspace(space.key) }
+            .dropDestination(for: String.self) { items, _ in drop(items, onto: header.dropKey) }
+            .contextMenu {
+                Button(header.collapsed ? "Expand" : "Collapse") { store.toggleCollapsed(workspace: space.key) }
+                Button("Show Only This Workspace") { store.showWorkspace(space.key) }
+                Divider()
+                workspaceItems(space, inPicker: false)
+            }
     }
 
     /// Mute or Unmute; greyed out when its group mutes it.
@@ -380,7 +509,7 @@ struct SidebarView: View {
                     .frame(width: GroupHeaderRow.arrowWidth, alignment: .leading)
                 Text("Archived").fontWeight(.bold).foregroundStyle(theme.magenta)
                 Spacer()
-                Text("\(store.archived.count)").foregroundStyle(theme.dim)
+                Text("\(store.archivedCount)").foregroundStyle(theme.dim)
             }
             .padding(.horizontal, 12)
             .padding(.top, 16)
@@ -390,32 +519,86 @@ struct SidebarView: View {
             .contextMenu {
                 let clear = store.clearable
                 Button("Clear Archive…") { clearArchive() }
-                    .disabled(clear.sessions.isEmpty && clear.groups.isEmpty)
+                    .disabled(clear.sessions.isEmpty && clear.groups.isEmpty && store.clearableWorkspaces.isEmpty)
             }
             if showArchived {
-                ForEach(store.archivedSections) { section in
-                    archivedHeader(section)
-                    ForEach(section.sessions) { session in
-                        SessionRow(session: session, link: .none, isSelected: false, isVisible: false, isClosed: false,
-                            isCursor: false, isMarked: false, unread: 0, showsFolder: true, depth: 1,
-                            scheduled: session.scheduledNote(jobs: store.jobs))
-                            .contextMenu {
-                                if session.can(.unarchive) {
-                                    Button("Unarchive") { store.unarchive(session.id) }
-                                }
-                                if session.can(.purge) {
-                                    Button("Delete…") { purge(session) }
-                                }
-                            }
+                if store.shownWorkspace != nil {
+                    archivedSections(store.archivedSections, depth: 0)
+                } else {
+                    ForEach(store.archivedBlocks) { block in
+                        if let space = block.workspace { archivedWorkspaceLine(space, count: block.sections.reduce(0) { $0 + $1.sessions.count }) }
+                        archivedSections(block.sections, depth: block.workspace == nil ? 0 : 1)
                     }
                 }
             }
         }
     }
 
+    /// The Archived section's groups and sessions, depth levels in.
+    private func archivedSections(_ sections: [ArchivedSection], depth: Int) -> some View {
+        ForEach(sections) { section in
+            archivedHeader(section, depth: depth)
+            ForEach(section.sessions) { session in
+                SessionRow(session: session, link: .none, isSelected: false, isVisible: false, isClosed: false,
+                    isCursor: false, isMarked: false, unread: 0, showsFolder: true, depth: depth + 1,
+                    scheduled: session.scheduledNote(jobs: store.jobs))
+                    .contextMenu {
+                        if session.can(.unarchive) {
+                            Button("Unarchive") { store.unarchive(session.id) }
+                            unarchiveIntoMenu(host: session.hostName, current: session.workspaceKey,
+                                              into: { store.unarchive(session.id, into: $0) },
+                                              new: { unarchiveIntoNewWorkspace(session) })
+                        }
+                        if session.can(.purge) {
+                            Button("Delete…") { purge(session) }
+                        }
+                    }
+            }
+        }
+    }
+
+    /// Unarchive Into: another live workspace on host, or a new one.
+    @ViewBuilder private func unarchiveIntoMenu(host: String, current: String, into: @escaping (String) -> Void,
+                                                new: @escaping () -> Void) -> some View {
+        let others = SidebarLayout.orderedWorkspaces(store.workspaces).filter { $0.host == host && $0.key != current }
+        Menu("Unarchive Into") {
+            ForEach(others) { space in
+                Button { into(space.key) } label: { Label(space.title, systemImage: space.symbol) }
+            }
+            if host.isEmpty {
+                if !others.isEmpty { Divider() }
+                Button("New Workspace…", action: new)
+            }
+        }
+    }
+
+    /// A workspace's line in the Archived section: what's archived in it is
+    /// under it. An archived workspace comes back from its menu.
+    private func archivedWorkspaceLine(_ space: Workspace, count: Int) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: space.symbol).font(AppFont.ui(11)).foregroundStyle(theme.cyan).frame(width: 12)
+            Text(space.title).fontWeight(.bold).foregroundStyle(theme.cyan).lineLimit(1)
+            if space.isArchived {
+                Text("archived").font(AppFont.ui(11)).foregroundStyle(theme.dim)
+            }
+            Spacer(minLength: 0)
+            Text("\(count)").foregroundStyle(theme.dim)
+        }
+        .padding(.leading, 12 + GroupHeaderRow.level)
+        .padding(.trailing, 12)
+        .padding(.top, 8)
+        .contentShape(Rectangle())
+        .contextMenu {
+            if space.isArchived {
+                Button("Unarchive Workspace") { store.unarchiveWorkspace(space.key, sessions: false) }
+                Button("Unarchive Workspace and Sessions") { store.unarchiveWorkspace(space.key, sessions: true) }
+            }
+        }
+    }
+
     /// A group in the Archived section: its archived sessions are under it.
     /// An archived group can come back from its menu.
-    private func archivedHeader(_ section: ArchivedSection) -> some View {
+    private func archivedHeader(_ section: ArchivedSection, depth: Int = 0) -> some View {
         let group = section.group
         return HStack(spacing: 6) {
             if let group {
@@ -430,7 +613,7 @@ struct SidebarView: View {
             Spacer(minLength: 0)
             Text("\(section.sessions.count)").foregroundStyle(theme.dim)
         }
-        .padding(.leading, 12 + GroupHeaderRow.level) // under the Archived arrow, as its sessions are
+        .padding(.leading, 12 + GroupHeaderRow.level * CGFloat(depth + 1)) // under the Archived arrow, as its sessions are
         .padding(.trailing, 12)
         .padding(.top, 6)
         .contentShape(Rectangle())
@@ -438,6 +621,9 @@ struct SidebarView: View {
             if let group, group.isArchived {
                 Button("Unarchive Group") { store.unarchiveGroup(group.key, sessions: false) }
                 Button("Unarchive Group and Sessions") { store.unarchiveGroup(group.key, sessions: true) }
+                unarchiveIntoMenu(host: group.host, current: group.workspaceKey,
+                                  into: { store.unarchiveGroup(group.key, sessions: true, into: $0) },
+                                  new: { unarchiveGroupIntoNewWorkspace(group) })
             }
         }
     }
@@ -565,6 +751,63 @@ struct GroupHeaderRow: View {
             }
             Text("\(header.count)").foregroundStyle(theme.dim)
         }
+    }
+}
+
+/// A workspace's line in All workspaces: its arrow, its name (a host's marked
+/// remote), its path, and how many sessions it lists; collapsed, what in it
+/// needs you.
+struct WorkspaceHeaderRow: View {
+    let header: WorkspaceHeader
+    var isSelected = false
+    var toggle: () -> Void = {}
+
+    private var theme: AppTheme { .shared }
+
+    var body: some View {
+        let space = header.workspace
+        let color = isSelected ? theme.bg : theme.cyan
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 6) {
+                Text(header.collapsed ? "▸" : "▾").foregroundStyle(isSelected ? theme.bg : theme.dim)
+                    .frame(width: GroupHeaderRow.arrowWidth, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: toggle)
+                    .help(header.collapsed ? "Expand" : "Collapse")
+                Image(systemName: space.symbol).font(AppFont.ui(11)).foregroundStyle(color).frame(width: 12)
+                    .help(space.host.isEmpty ? "Workspace" : "A workspace on \(space.host)")
+                Text(space.title).fontWeight(.bold).foregroundStyle(color).lineLimit(1)
+                Spacer(minLength: 0)
+                if header.collapsed, let urgent = header.urgent {
+                    Text(urgent.reason == "unseen_done" ? "done" : urgent.reason.replacingOccurrences(of: "_", with: " "))
+                        .font(AppFont.ui(11))
+                        .foregroundStyle(urgent.rank == 1 ? theme.yellow : urgent.rank == 2 ? theme.red : theme.green)
+                }
+                Text("\(header.count)").foregroundStyle(isSelected ? theme.bg : theme.dim)
+            }
+            if !space.description.isEmpty || space.shownPath != nil {
+                Text([space.shownPath, space.description.nilIfEmpty].compactMap { $0 }.joined(separator: " · "))
+                    .font(AppFont.ui(11))
+                    .foregroundStyle(isSelected ? theme.bg : theme.dim)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .padding(.leading, GroupHeaderRow.level + 12)
+                    .help(space.description)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 12)
+        .padding(.bottom, 2)
+        .background(isSelected ? theme.cyan : Color.clear)
+        .accessibilityLabel("Workspace " + space.title)
+    }
+}
+
+/// Opens a workspace's links in their app: the browser, for a web page.
+enum WorkspaceLinks {
+    static func open(_ link: WorkspaceLink) {
+        guard let url = URL(string: link.url), url.scheme != nil else { return }
+        NSWorkspace.shared.open(url)
     }
 }
 

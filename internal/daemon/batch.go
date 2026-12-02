@@ -136,10 +136,10 @@ func (d *Daemon) mutateOne(ctx context.Context, m ipc.Mutation) error {
 		if _, err := d.store.Session(ctx, m.LocalID); err != nil {
 			return err
 		}
-		if err := checkSessionsMove(ctx, d.store, m.GroupID, []string{m.LocalID}); err != nil {
+		if err := checkSessionsMove(ctx, d.store, m.WorkspaceID, m.GroupID, []string{m.LocalID}); err != nil {
 			return err
 		}
-		return d.store.MoveSessions(ctx, m.GroupID, m.LocalID)
+		return d.store.MoveSessions(ctx, m.WorkspaceID, m.GroupID, m.LocalID)
 	case ipc.MutPurge:
 		d.mu.Lock()
 		defer d.mu.Unlock()
@@ -150,8 +150,8 @@ func (d *Daemon) mutateOne(ctx context.Context, m ipc.Mutation) error {
 	}
 }
 
-// purge deletes an archived session for good, and its group if that's
-// archived and now empty (d.mu is held). The agent's conversation is kept.
+// purge deletes an archived session for good, and its group and workspace
+// if they're archived and now empty (d.mu is held). The agent's conversation is kept.
 func (d *Daemon) purge(ctx context.Context, id string) error {
 	sess, err := d.store.Session(ctx, id)
 	if err != nil {
@@ -164,6 +164,10 @@ func (d *Daemon) purge(ctx context.Context, id string) error {
 		return err
 	}
 	d.forget(id)
+	if sess.GroupID == "" {
+		_, err = d.dropWorkspaceIfEmpty(ctx, d.store, sess.WorkspaceID)
+		return err
+	}
 	_, err = d.dropIfEmpty(ctx, sess.GroupID)
 	return err
 }
