@@ -32,6 +32,22 @@ nonisolated struct SidebarOptions: Codable, Equatable {
     var focused: String?
     /// What was collapsed before you focused a group, to bring back after.
     var beforeFocus: Set<String>?
+    /// The one workspace the sidebar shows, by key (Workspace.key). nil: all
+    /// of them, each under its header.
+    var workspace: String?
+    /// The workspaces collapsed to their header, in All workspaces. nil from
+    /// before workspaces: none.
+    var collapsedSpaces: Set<String>?
+
+    /// Whether a workspace is collapsed to its header.
+    func isCollapsed(workspace key: String) -> Bool { collapsedSpaces?.contains(key) ?? false }
+
+    /// Collapses a workspace to its header, or opens it again.
+    mutating func toggleCollapsed(workspace key: String) {
+        var keys = collapsedSpaces ?? []
+        if keys.remove(key) == nil { keys.insert(key) }
+        collapsedSpaces = keys
+    }
 
     /// Focuses a group: it's open, and the other groups are collapsed. Focusing
     /// another keeps what was collapsed before the first.
@@ -84,16 +100,36 @@ nonisolated struct GroupHeader: Equatable {
     var depth = 0
 }
 
+/// A workspace's header, in All workspaces: its groups and sessions are
+/// under it. The cursor passes it by.
+nonisolated struct WorkspaceHeader: Equatable {
+    let workspace: Workspace
+    /// The sessions listed in it.
+    let count: Int
+    /// What in it needs you most, shown while it's collapsed.
+    let urgent: SessionAttention?
+    let collapsed: Bool
+
+    /// What dropping on it names: sessions go in its No group, a group to its top.
+    var dropKey: String { SidebarLayout.workspaceDropKey(workspace.key) }
+}
+
 /// The quiet line over a host's sessions in no group. It isn't a group: it has
 /// no menu, colour or collapse, and the cursor passes it by.
 nonisolated struct NoGroupHeader: Equatable {
     /// "" for this Mac.
     let host: String
     let count: Int
+    /// The workspace it's in, by id on its host: "" for none known.
+    var workspace = ""
+    /// Under its workspace's header, the host is said there.
+    var inWorkspace = false
+    /// How many levels in it sits: one under a workspace's header.
+    var depth = 0
 
-    var title: String { SessionGroup.noGroupTitle(host: host) }
-    /// What dropping sessions on it names: no group, on its host.
-    var dropKey: String { SidebarLayout.noGroupKey(host) }
+    var title: String { inWorkspace ? SessionGroup.noGroupTitle(host: "") : SessionGroup.noGroupTitle(host: host) }
+    /// What dropping sessions on it names: no group, in its workspace, on its host.
+    var dropKey: String { SidebarLayout.noGroupKey(host, workspace: workspace) }
 }
 
 /// A group in the sidebar's Archived section, or no group, with its archived sessions.
@@ -108,8 +144,19 @@ nonisolated struct ArchivedSection: Equatable, Identifiable {
     var title: String { group?.title ?? SessionGroup.noGroupTitle(host: host) }
 }
 
+/// A workspace's part of the Archived section: its archived groups and
+/// sessions. An archived workspace's is there even with nothing in it.
+nonisolated struct ArchivedBlock: Equatable, Identifiable {
+    /// nil: what's in no workspace known, from a host from before them.
+    let workspace: Workspace?
+    let sections: [ArchivedSection]
+
+    var id: String { workspace?.key ?? "noworkspace" }
+}
+
 /// One line of the sidebar.
 nonisolated enum SidebarRow: Equatable, Identifiable {
+    case workspace(WorkspaceHeader)
     case header(GroupHeader)
     case noGroup(NoGroupHeader)
     /// depth: how many levels in it sits, one more than its group's header.
@@ -118,6 +165,7 @@ nonisolated enum SidebarRow: Equatable, Identifiable {
 
     var id: String {
         switch self {
+        case .workspace(let header): header.dropKey
         case .header(let header): "group:" + header.group.key
         case .noGroup(let header): header.dropKey
         case .session(let session, _, _): session.id
@@ -138,14 +186,20 @@ nonisolated struct NewSessionPlace: Equatable {
     let host: String
     let path: String?
     let group: SessionGroup?
+    /// The workspace it goes in, by id on its host: the group's, when it's in
+    /// one. "" is the host's default.
+    var workspace = ""
 
     /// The folder ⌘N starts in without asking, or nil to ask. On this Mac a
     /// missing folder asks, except a folder group's path: the daemon makes it again.
     func folder(exists: (String) -> Bool) -> String? {
         guard let path else { return nil }
-        if !host.isEmpty || exists(path) || group?.path == path { return path }
+        if !host.isEmpty || exists(path) || group?.path == path || pathIsWorkspaces { return path }
         return nil
     }
+
+    /// Whether path is its workspace's, which the daemon makes again too.
+    var pathIsWorkspaces = false
 }
 
 enum SidebarLayout {
@@ -155,11 +209,11 @@ enum SidebarLayout {
     /// with each set's together in its order. A collapsed group shows only its
     /// header. While filtering, groups with nothing listed are left out.
     static func rows(sessions: [Session], groups: [SessionGroup], sets: [[String]], options: SidebarOptions,
-                     filtering: Bool = false) -> [SidebarRow] {
+                     filtering: Bool = false, workspace: String? = nil, indent: Int = 0) -> [SidebarRow] {
         let sorted = sort(sessions, by: options.sort, descending: options.descending)
         let ordered = orderedGroups(groups)
         let hosts = machines(sorted.map(\.hostName) + ordered.map(\.host))
-        guard options.mode == .groups, !ordered.isEmpty || hosts.count > 1 else { return sessionRows(sorted, sets: sets) }
+        guard options.mode == .groups, !ordered.isEmpty || hosts.count > 1 else { return sessionRows(sorted, sets: sets, depth: indent) }
 
         // Each session in its group, on its own host. One whose group isn't
         // known is in no group.
@@ -179,9 +233,9 @@ enum SidebarLayout {
             let all = (byGroup[group.key] ?? []) + inside.flatMap { byGroup[$0.key] ?? [] }
             if filtering && all.isEmpty { return }
             let collapsed = options.collapsed.contains(group.key) && !filtering
-            rows.append(.header(GroupHeader(group: group, count: all.count, urgent: mostUrgent(all), collapsed: collapsed, depth: depth)))
+            rows.append(.header(GroupHeader(group: group, count: all.count, urgent: mostUrgent(all), collapsed: collapsed, depth: depth + indent)))
             if collapsed { return } // a collapsed parent hides its children too
-            rows += sessionRows(byGroup[group.key] ?? [], sets: sets, depth: depth + 1)
+            rows += sessionRows(byGroup[group.key] ?? [], sets: sets, depth: depth + indent + 1)
             for child in inside { add(child, depth: depth + 1) }
         }
         for host in hosts {
@@ -189,11 +243,62 @@ enum SidebarLayout {
                 add(group, depth: 0)
             }
             if let loose = byGroup[noGroupKey(host)], !loose.isEmpty {
-                rows.append(.noGroup(NoGroupHeader(host: host, count: loose.count)))
-                rows += sessionRows(loose, sets: sets)
+                rows.append(.noGroup(NoGroupHeader(host: host, count: loose.count, workspace: workspace ?? "", inWorkspace: workspace != nil,
+                                                   depth: indent)))
+                rows += sessionRows(loose, sets: sets, depth: indent)
             }
         }
         return rows
+    }
+
+    /// The rows for All workspaces: each live workspace's header, this Mac's
+    /// first, then each host's, with its groups and its No group line under
+    /// it as rows lays them out. A collapsed one shows only its header; while
+    /// filtering, one with nothing listed is left out. What's in no workspace
+    /// known (a host from before them) comes last. In list view, one list.
+    static func workspaceRows(sessions: [Session], groups: [SessionGroup], workspaces: [Workspace], sets: [[String]],
+                              options: SidebarOptions, filtering: Bool = false) -> [SidebarRow] {
+        guard options.mode == .groups else { return rows(sessions: sessions, groups: groups, sets: sets, options: options, filtering: filtering) }
+        let live = orderedWorkspaces(workspaces)
+        var out: [SidebarRow] = []
+        for workspace in live {
+            let mine = sessions.filter { $0.workspaceKey == workspace.key }
+            if filtering && mine.isEmpty { continue }
+            let collapsed = options.isCollapsed(workspace: workspace.key) && !filtering
+            out.append(.workspace(WorkspaceHeader(workspace: workspace, count: mine.count, urgent: mostUrgent(mine), collapsed: collapsed)))
+            if collapsed { continue }
+            out += rows(sessions: mine, groups: groups.filter { $0.workspaceKey == workspace.key }, sets: sets, options: options,
+                        filtering: filtering, workspace: workspace.id, indent: 1)
+        }
+        let known = Set(live.map(\.key))
+        let rest = sessions.filter { !known.contains($0.workspaceKey) }
+        let restGroups = groups.filter { !known.contains($0.workspaceKey) }
+        if !rest.isEmpty || !restGroups.isEmpty {
+            out += rows(sessions: rest, groups: restGroups, sets: sets, options: options, filtering: filtering)
+        }
+        return out
+    }
+
+    /// Live workspaces in order: this Mac's, then each host's by name, each
+    /// as arranged.
+    static func orderedWorkspaces(_ workspaces: [Workspace]) -> [Workspace] {
+        workspaces.filter { !$0.isArchived }.sorted(by: inOrder)
+    }
+
+    /// The workspace with key, live or archived.
+    static func workspace(_ key: String?, in workspaces: [Workspace]) -> Workspace? {
+        key.flatMap { key in workspaces.first { $0.key == key } }
+    }
+
+    /// The key that names a workspace's header, for drops.
+    nonisolated static func workspaceDropKey(_ key: String) -> String { "workspace:" + key }
+
+    /// The workspace whose header this drop key names, if it's one.
+    nonisolated static func workspaceKey(drop key: String) -> String? { key.hasPrefix("workspace:") ? String(key.dropFirst(10)) : nil }
+
+    private static func inOrder(_ a: Workspace, _ b: Workspace) -> Bool {
+        if a.host != b.host { return a.host.isEmpty || (!b.host.isEmpty && a.host < b.host) }
+        return (a.order, a.id) < (b.order, b.id)
     }
 
     /// The machines, this Mac ("") first, then each host by name.
@@ -201,11 +306,24 @@ enum SidebarLayout {
         Array(Set(names)).sorted { a, b in a.isEmpty || (!b.isEmpty && a < b) }
     }
 
-    /// The key that names no group on a host, for drops and the Archived section.
-    nonisolated static func noGroupKey(_ host: String) -> String { "nogroup:" + host }
+    /// The key that names no group on a host, in a workspace ("" for its
+    /// own), for drops and the Archived section.
+    nonisolated static func noGroupKey(_ host: String, workspace: String = "") -> String {
+        "nogroup:" + host + (workspace.isEmpty ? "" : "\u{1E}" + workspace)
+    }
 
     /// The host whose no group key this is, if it's one.
-    nonisolated static func noGroupHost(_ key: String) -> String? { key.hasPrefix("nogroup:") ? String(key.dropFirst(8)) : nil }
+    nonisolated static func noGroupHost(_ key: String) -> String? {
+        guard key.hasPrefix("nogroup:") else { return nil }
+        return String(key.dropFirst(8).split(separator: "\u{1E}", maxSplits: 1, omittingEmptySubsequences: false).first ?? "")
+    }
+
+    /// The workspace a no group key names, by id on its host: "" for its own.
+    nonisolated static func noGroupWorkspace(_ key: String) -> String {
+        guard key.hasPrefix("nogroup:") else { return "" }
+        let parts = key.dropFirst(8).split(separator: "\u{1E}", maxSplits: 1, omittingEmptySubsequences: false)
+        return parts.count > 1 ? String(parts[1]) : ""
+    }
 
     /// The sessions you can see, top to bottom: what ⌘1-9 go by.
     static func sessionIDs(_ rows: [SidebarRow]) -> [String] { rows.compactMap(\.session?.id) }
@@ -214,8 +332,10 @@ enum SidebarLayout {
     /// It passes "No group" by: there's nothing to do on it.
     static func cursorIDs(_ rows: [SidebarRow]) -> [String] {
         rows.compactMap { row in
-            if case .noGroup = row { return nil }
-            return row.id
+            switch row {
+            case .noGroup, .workspace: return nil
+            default: return row.id
+            }
         }
     }
 
@@ -239,16 +359,27 @@ enum SidebarLayout {
 
     /// Where ⌘N starts a session: a selected group header's host and closest
     /// path; else the selected session's host and folder, in its group; else
-    /// the focused group's. With no folder, ⌘N asks for one.
+    /// the focused group's; else workspace, the one you picked or clicked. Its
+    /// workspace's path is the last fallback. With no folder, ⌘N asks for one.
     static func newSessionPlace(selectedGroup: String?, selected: Session?, focused: String?,
-                                groups: [SessionGroup], sessions: [Session]) -> NewSessionPlace {
+                                groups: [SessionGroup], sessions: [Session], workspaces: [Workspace] = [],
+                                workspace: Workspace? = nil) -> NewSessionPlace {
         let group = newSessionGroup(selectedGroup: selectedGroup, selected: selected, focused: focused, groups: groups)
         let closest = group.flatMap { closestPath($0, groups: groups, sessions: sessions) }
         let onHeader = selectedGroup != nil && group?.key == selectedGroup
-        if let selected, !onHeader {
-            return NewSessionPlace(host: selected.hostName, path: selected.cwd.isEmpty ? closest : selected.cwd, group: group)
+        func place(host: String, path: String?, workspaceKey: String?) -> NewSessionPlace {
+            let space = self.workspace(workspaceKey, in: workspaces)
+            let fallback = path == nil ? space?.path.nilIfEmpty : nil
+            var out = NewSessionPlace(host: host, path: path ?? fallback, group: group, workspace: space?.id ?? "")
+            out.pathIsWorkspaces = fallback != nil
+            return out
         }
-        return NewSessionPlace(host: group?.host ?? "", path: closest, group: group)
+        if let selected, !onHeader {
+            return place(host: selected.hostName, path: selected.cwd.isEmpty ? closest : selected.cwd,
+                         workspaceKey: group?.workspaceKey ?? selected.workspaceKey)
+        }
+        if let group { return place(host: group.host, path: closest, workspaceKey: group.workspaceKey) }
+        return place(host: workspace?.host ?? "", path: nil, workspaceKey: workspace?.key)
     }
 
     /// The Archived section: each machine's groups with archived sessions, or
@@ -274,6 +405,31 @@ enum SidebarLayout {
             }
         }
         return out
+    }
+
+    /// The Archived section by workspace: each workspace's archived groups and
+    /// sessions, as archivedSections has them, in the workspaces' order; an
+    /// archived workspace's even with nothing in it. What's in no workspace
+    /// known comes last.
+    static func archivedBlocks(sessions: [Session], groups: [SessionGroup], workspaces: [Workspace]) -> [ArchivedBlock] {
+        let all = workspaces.sorted(by: inOrder)
+        var out: [ArchivedBlock] = []
+        for workspace in all {
+            let sections = archivedSections(sessions: sessions.filter { $0.workspaceKey == workspace.key },
+                                            groups: groups.filter { $0.workspaceKey == workspace.key })
+            if !sections.isEmpty || workspace.isArchived { out.append(ArchivedBlock(workspace: workspace, sections: sections)) }
+        }
+        let known = Set(all.map(\.key))
+        let rest = archivedSections(sessions: sessions.filter { !known.contains($0.workspaceKey) },
+                                    groups: groups.filter { !known.contains($0.workspaceKey) })
+        if !rest.isEmpty { out.append(ArchivedBlock(workspace: nil, sections: rest)) }
+        return out
+    }
+
+    /// The archived workspaces Clear Archive deletes too: this Mac's. Everything
+    /// in one was archived with it or before, so clearing the rest empties it.
+    static func clearableWorkspaces(_ workspaces: [Workspace]) -> [Workspace] {
+        workspaces.filter { $0.host.isEmpty && $0.isArchived && !$0.isDefault }.sorted(by: inOrder)
     }
 
     /// What Clear Archive deletes: this Mac's archived sessions, and its
@@ -326,7 +482,23 @@ enum SidebarLayout {
     static func parents(for group: SessionGroup, in groups: [SessionGroup]) -> [SessionGroup] {
         let live = orderedGroups(groups)
         guard !live.contains(where: { $0.parentKey == group.key }) else { return [] }
-        return live.filter { $0.host == group.host && $0.parent.isEmpty && $0.key != group.key && $0.key != group.parentKey && !$0.isSchedule }
+        return live.filter {
+            $0.host == group.host && $0.workspaceKey == group.workspaceKey && $0.parent.isEmpty && $0.key != group.key &&
+                $0.key != group.parentKey && !$0.isSchedule
+        }
+    }
+
+    /// The workspaces a group can move to: its host's live ones but its own,
+    /// unless it's inside another group (moving takes it to the top).
+    static func workspaces(for group: SessionGroup, in workspaces: [Workspace]) -> [Workspace] {
+        orderedWorkspaces(workspaces).filter { $0.host == group.host && ($0.key != group.workspaceKey || !group.parent.isEmpty) }
+    }
+
+    /// The workspaces a session can move to the No group of: its host's live
+    /// ones but the No group it's in. None for a scheduled job's run.
+    static func workspaces(for session: Session, in workspaces: [Workspace], groups: [SessionGroup]) -> [Workspace] {
+        guard !inScheduleGroup(session, groups: groups) else { return [] }
+        return orderedWorkspaces(workspaces).filter { $0.host == session.hostName && ($0.key != session.workspaceKey || session.groupKey != nil) }
     }
 
     /// Where a new session in group starts the folder chooser: a folder's
@@ -422,6 +594,8 @@ enum SidebarLayout {
 enum SidebarDrop: Equatable {
     case moveSessions([String], to: String)
     case moveGroup(String, before: String?, after: String?)
+    /// A group, with what's in it, to the top of a workspace (its key).
+    case moveGroupToWorkspace(String, workspace: String)
 
     static func sessionItem(_ id: String) -> String { "session:" + id }
     static func groupItem(_ id: String) -> String { "group:" + id }
@@ -434,8 +608,21 @@ enum SidebarDrop: Equatable {
     /// only among its own host's. Nothing moves into a schedule group, and the
     /// sessions in locked (those in one) don't move out.
     static func action(items: [String], onto target: String, groups: [SessionGroup], marked: Set<String> = [],
-                       locked: Set<String> = []) -> SidebarDrop? {
+                       locked: Set<String> = [], workspaces: [Workspace] = []) -> SidebarDrop? {
         guard let item = items.first else { return nil }
+        // A workspace's header: sessions go in its No group, a group to its top.
+        if let space = SidebarLayout.workspaceKey(drop: target) {
+            let host = SidebarLayout.workspace(space, in: workspaces)?.host ?? ""
+            let id = SidebarLayout.workspace(space, in: workspaces)?.id ?? ""
+            if item.hasPrefix("group:") {
+                let key = String(item.dropFirst(6))
+                guard let dragged = SidebarLayout.orderedGroups(groups).first(where: { $0.key == key }), dragged.host == host,
+                      dragged.workspaceKey != space || !dragged.parent.isEmpty else { return nil }
+                return .moveGroupToWorkspace(key, workspace: space)
+            }
+            guard !id.isEmpty else { return nil }
+            return action(items: items, onto: SidebarLayout.noGroupKey(host, workspace: id), groups: groups, marked: marked, locked: locked)
+        }
         if item.hasPrefix("session:") {
             guard groups.first(where: { $0.key == target })?.isSchedule != true else { return nil }
             var ids = items.compactMap { $0.hasPrefix("session:") ? String($0.dropFirst(8)) : nil }
@@ -448,12 +635,25 @@ enum SidebarDrop: Equatable {
         let ordered = SidebarLayout.orderedGroups(groups)
         guard key != target, let dragged = ordered.first(where: { $0.key == key }) else { return nil }
         // A group moves among its siblings: the same parent, or the top.
+        // On a "No group" line: after its workspace's last top-level group;
+        // from another workspace, to that one's top.
         if let host = SidebarLayout.noGroupHost(target) {
-            guard host == dragged.host, dragged.parent.isEmpty,
-                  let last = ordered.last(where: { $0.host == host && $0.parent.isEmpty }), last.key != key else { return nil }
+            let space = SidebarLayout.noGroupWorkspace(target)
+            let spaceKey = space.isEmpty ? dragged.workspaceKey : Workspace.key(host, space)
+            guard host == dragged.host else { return nil }
+            if spaceKey != dragged.workspaceKey { return .moveGroupToWorkspace(key, workspace: spaceKey) }
+            guard dragged.parent.isEmpty,
+                  let last = ordered.last(where: { $0.host == host && $0.parent.isEmpty && $0.workspaceKey == spaceKey }),
+                  last.key != key else { return nil }
             return .moveGroup(key, before: nil, after: last.key)
         }
-        guard let onto = ordered.first(where: { $0.key == target }), onto.host == dragged.host, onto.parent == dragged.parent else { return nil }
+        guard let onto = ordered.first(where: { $0.key == target }), onto.host == dragged.host, onto.parent == dragged.parent,
+              onto.workspaceKey == dragged.workspaceKey else { return nil }
         return .moveGroup(key, before: target, after: nil)
     }
+}
+
+extension String {
+    /// nil when it's empty.
+    nonisolated var nilIfEmpty: String? { isEmpty ? nil : self }
 }

@@ -102,6 +102,8 @@ type Model struct {
 // or a session.
 type row struct {
 	section   string // a section header: "" for others
+	space     string // a workspace's heading, in All workspaces: "" for others
+	workspace string // the workspace a session or group is in, or a heading's
 	group     string // a group header: "" for others
 	groupID   string // the header's group ("" for No group), and a session's group
 	collapsed bool   // a group header's, in this view
@@ -293,7 +295,10 @@ func (m *Model) build() {
 		r := m.rows[m.sel]
 		keep = &r
 	}
-	sessions, groups := m.snap.CoreSessions(), m.snap.CoreGroups()
+	sessions, groups, workspaces := m.snap.CoreSessions(), m.snap.CoreGroups(), m.snap.CoreWorkspaces()
+	if w := m.view.Workspace; w != nil && m.workspace(w.Host, w.ID) == nil {
+		m.view.Workspace = nil // gone: show them all
+	}
 	waiting := map[[2]string]*core.InboxItem{}
 	for i := range m.snap.Inbox {
 		it := &m.snap.Inbox[i]
@@ -315,6 +320,9 @@ func (m *Model) build() {
 	}
 	m.rows, m.total, m.needYou = nil, 0, 0
 	for _, host := range append([]string{""}, hosts...) {
+		if w := m.view.Workspace; w != nil && w.Host != host {
+			continue // the one workspace shown is on another host
+		}
 		var hs []*core.Session
 		for _, s := range sessions {
 			if s.Host == host {
@@ -327,15 +335,28 @@ func (m *Model) build() {
 				hg = append(hg, g)
 			}
 		}
-		// The host's structure, laid out in this view.
+		// The host's structure, laid out in this view: each workspace shown,
+		// on its own.
 		vs := m.view.layout(host, m.filter)
-		laid := core.Layout(hs, hg, vs)
-		vs.Collapsed = nil
-		for _, r := range core.Layout(hs, hg, vs) {
-			if r.Session != nil {
-				m.total++
-				if waiting[[2]string{host, r.Session.ID}] != nil || r.Session.Status.NeedsAttention() {
-					m.needYou++
+		var blocks []core.WorkspaceBlock
+		for _, b := range core.LayoutByWorkspace(hs, hg, workspaces, vs, false) {
+			if b.Workspace == nil || m.view.shows(host, b.Workspace.ID) {
+				blocks = append(blocks, b)
+			}
+		}
+		// What's counted: the same, with every group open.
+		open := vs
+		open.Collapsed = nil
+		for _, b := range core.LayoutByWorkspace(hs, hg, workspaces, open, false) {
+			if b.Workspace != nil && !m.view.shows(host, b.Workspace.ID) {
+				continue
+			}
+			for _, r := range b.Rows {
+				if r.Session != nil {
+					m.total++
+					if waiting[[2]string{host, r.Session.ID}] != nil || r.Session.Status.NeedsAttention() {
+						m.needYou++
+					}
 				}
 			}
 		}
@@ -344,7 +365,29 @@ func (m *Model) build() {
 			title = host + m.hostState(host)
 		}
 		m.rows = append(m.rows, row{section: title, host: host})
-		for _, r := range laid {
+		for _, b := range blocks {
+			m.addBlock(b, host, waiting)
+		}
+	}
+	m.sel = m.find(keep)
+}
+
+// addBlock adds one workspace's rows: under its heading, unless it's the one
+// workspace shown.
+func (m *Model) addBlock(b core.WorkspaceBlock, host string, waiting map[[2]string]*core.InboxItem) {
+	ws := ""
+	if b.Workspace != nil {
+		ws = b.Workspace.ID
+		if m.view.Workspace == nil {
+			title := b.Workspace.Title()
+			if !b.Workspace.ArchivedAt.IsZero() {
+				title += " (archived)"
+			}
+			m.rows = append(m.rows, row{space: title, workspace: ws, host: host})
+		}
+	}
+	{
+		for _, r := range b.Rows {
 			if r.IsHeader() {
 				if r.Count == 0 {
 					continue
@@ -353,21 +396,62 @@ func (m *Model) build() {
 				if r.Group != nil { // ▤ a folder, ● a group; No group has neither
 					title = strings.Repeat("  ", r.Depth) + r.Group.KindMark() + " " + title
 				}
-				gr := row{group: fmt.Sprintf("%s (%d)", title, r.Count), host: host, collapsed: r.Collapsed}
+				gr := row{group: fmt.Sprintf("%s (%d)", title, r.Count), host: host, collapsed: r.Collapsed, workspace: ws}
 				if r.Group != nil {
 					gr.color, gr.groupID = r.Group.Color, r.Group.ID
 				}
 				m.rows = append(m.rows, gr)
 				continue
 			}
-			sr := row{host: host, s: r.Session, waiting: waiting[[2]string{host, r.Session.ID}]}
+			sr := row{host: host, s: r.Session, waiting: waiting[[2]string{host, r.Session.ID}], workspace: ws}
 			if r.Group != nil {
 				sr.groupID = r.Group.ID
 			}
 			m.rows = append(m.rows, sr)
 		}
 	}
-	m.sel = m.find(keep)
+}
+
+// workspace is host's workspace id in the snapshot, or nil.
+func (m Model) workspace(host, id string) *ipc.Workspace {
+	for _, w := range m.snap.Workspaces {
+		if w.Host == host && w.ID == id {
+			return w
+		}
+	}
+	return nil
+}
+
+// pickable are the workspaces w goes through, after All: each host's live
+// ones, this machine's first, in their order.
+func (m Model) pickable() []WorkspaceRef {
+	var out []WorkspaceRef
+	for _, b := range core.LayoutByWorkspace(nil, nil, m.snap.CoreWorkspaces(), core.ViewState{}, true) {
+		if b.Workspace != nil {
+			out = append(out, WorkspaceRef{Host: b.Host, ID: b.Workspace.ID})
+		}
+	}
+	return out
+}
+
+// nextWorkspace is the workspace shown after this one, by dir (+1 or -1):
+// All, then each one, then All again.
+func (m Model) nextWorkspace(dir int) *WorkspaceRef {
+	all := m.pickable()
+	at := -1 // All
+	if w := m.view.Workspace; w != nil {
+		for i, x := range all {
+			if x == *w {
+				at = i
+			}
+		}
+	}
+	n := len(all) + 1
+	next := ((at+1+dir)%n+n)%n - 1
+	if next < 0 {
+		return nil
+	}
+	return &all[next]
 }
 
 // hostState is " (unreachable)" and the like for a host that isn't connected.
@@ -443,14 +527,17 @@ func (m Model) key(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.typed(k, func(m Model) (Model, tea.Cmd) {
 			m.mode = modeList
 			dir := strings.TrimSpace(m.input)
+			ws := m.newWorkspace()
 			if m.newOn != "" {
-				return m, m.call(ipc.OpRemoteNew, ipc.RemoteNewRequest{Host: m.newOn, Dir: cmp.Or(dir, "~")}, "Started a session on "+m.newOn)
+				return m, m.call(ipc.OpRemoteNew, ipc.RemoteNewRequest{Host: m.newOn, Dir: cmp.Or(dir, "~"), WorkspaceID: ws}, "Started a session on "+m.newOn)
 			}
 			if dir == "" {
-				m.status = "✗ a session here needs a folder"
-				return m, nil
+				if w := m.workspace("", ws); w == nil || w.Path == "" {
+					m.status = "✗ a session here needs a folder"
+					return m, nil
+				}
 			}
-			return m, m.call(ipc.OpNew, ipc.NewRequest{Cwd: dir}, "Started a session in "+dir)
+			return m, m.call(ipc.OpNew, ipc.NewRequest{Cwd: dir, WorkspaceID: ws}, "Started a session in "+cmp.Or(dir, "its workspace's folder"))
 		}, nil)
 	case modeAnswer:
 		if key == "esc" {
@@ -505,6 +592,10 @@ func (m Model) key(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.changeView(func(v *View) { v.Desc = !v.Desc })
 	case "A":
 		return m.changeView(func(v *View) { v.Archived = !v.Archived })
+	case "w", "W":
+		dir := map[string]int{"w": 1, "W": -1}[key]
+		next := m.nextWorkspace(dir)
+		return m.changeView(func(v *View) { v.Workspace = next })
 	case "a":
 		return m.answer()
 	case "n":
@@ -607,11 +698,26 @@ func (m Model) sessionsHere() bool {
 	return m.snap.Features == nil || m.snap.Features.Host.Sessions
 }
 
+// newWorkspace is the workspace n starts a session in, on m.newOn: the
+// selected row's, else the one shown, else ("") the host's default.
+func (m Model) newWorkspace() string {
+	if m.sel < len(m.rows) && m.rows[m.sel].host == m.newOn && m.rows[m.sel].workspace != "" {
+		return m.rows[m.sel].workspace
+	}
+	if w := m.view.Workspace; w != nil && w.Host == m.newOn {
+		return w.ID
+	}
+	return ""
+}
+
 // newHost is where n starts a session: the selected session's host, else
 // here, else (on a machine that runs none) the first connected host.
 func (m Model) newHost() string {
 	if m.sel < len(m.rows) && m.rows[m.sel].host != "" {
 		return m.rows[m.sel].host
+	}
+	if w := m.view.Workspace; w != nil && w.Host != "" {
+		return w.Host
 	}
 	if m.sessionsHere() {
 		return ""

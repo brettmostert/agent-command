@@ -5,13 +5,28 @@ The [README](../README.md#features) lists what Agent Command does. This page say
 ## Sessions
 
 - **Sessions that last:** closing a pane only detaches. Only archiving ends a session, and agents can be unarchived and resumed.
-- **Clearing the archive:** acmd deletes what's been archived longer than `archive.clear_after`: archived sessions, and archived groups with nothing left in them. It's 14 days unless you change it in Settings → General ("Clear the archive after") or with `acmd config set archive.clear_after 720h`, and "Never" (`0`) keeps everything. To clear it yourself, an archived session's menu has **Delete…**, and the Archived header's menu has **Clear Archive…**. From a terminal, `acmd purge` (with `--older-than 30d` to keep newer ones). Deleting a group's last archived session deletes the group too, if it's archived. An agent's conversation is kept, so you can still resume it from Resume session. Each host clears its own archive.
+- **Clearing the archive:** acmd deletes what's been archived longer than `archive.clear_after`: archived sessions, and archived groups and workspaces with nothing left in them. It's 14 days unless you change it in Settings → General ("Clear the archive after") or with `acmd config set archive.clear_after 720h`, and "Never" (`0`) keeps everything. To clear it yourself, an archived session's menu has **Delete…**, and the Archived header's menu has **Clear Archive…**. From a terminal, `acmd purge` (with `--older-than 30d` to keep newer ones). Deleting a group's last archived session deletes the group too, if it's archived. An agent's conversation is kept, so you can still resume it from Resume session. Each host clears its own archive.
 - **Runs in the background:** closing the main window keeps the app running, so the popup and Dock badge still work. Click the Dock icon to bring the window back, and press ⌘Q to quit.
 - **Live status** in the sidebar: busy, waiting on you, done, paused or error. That includes an agent you start by typing `claude` in a terminal.
 - **Panes:** split sessions horizontally and vertically to any depth. Sessions created with splits stay together as a set.
 - **Harness names:** each session's harness ("Claude", "Work", "Terminal") shows under its status in the sidebar, and after its status over its pane. A host's session shows the host's name for its harness.
 - **Resume** a session from the palette's Resume session: the stopped and archived sessions here and on your Remote hosts, and Claude and Antigravity sessions acmd never ran (one from a plain terminal, or a purged one). **Where** at the top (All, Local, Remote or a host, as the sidebar has it; Tab moves through it) picks which machines to list. A search matches the name first, then the id, then the folder. A session resumes on the machine it's on. Paste an agent's session id to look it up.
 - **Agent Remote Control:** when it's on, every Claude and Antigravity session starts with `--remote-control`, so you can use it from claude.ai, the Claude app or Antigravity. Turn it on in Settings or with `acmd agent-remote-control on`.
+
+## Workspaces
+
+- **A workspace** is your top level, above groups and folders, such as work or personal. It has a name, a description, links (a URL and, if you like, a name) to its docs or repos, and optionally a folder. Without a folder it's virtual.
+- **The default workspace:** every machine has one, named after it. This Mac shows it as "MacBookPro (local)", and a host's shows as "studio (remote)". You can rename it, but not archive it. Everything you had before workspaces is in it.
+- **Everything is in one workspace:** every group, folder and session, archived ones too. A session in a group is in its group's workspace, and each workspace has its own "No group" line.
+- **The picker** at the top of the sidebar shows **All workspaces**, each under its own header with its groups and No group line, or one workspace, which looks as the sidebar did before. ⌃⌘↓ and ⌃⌘↑, or the palette, go through them. A workspace's header collapses, and its menu has its **Links ▸**, **Edit Workspace…** and **Archive Workspace…**. Which one shows, and what's collapsed, is this app's own.
+- **New Workspace…** is in the picker, the groups ▾ menu and the palette. Its form takes the name, the description, the folder and the links.
+- **Its folder cascades:** a new session with no closer folder (a folder's path, or a group's latest session) starts in its workspace's folder, made if it's missing. **New Folder…** starts there too.
+- **Moving:** **Move to Workspace ▸** in a group's or a session's menu, or the palette, or dropping on a workspace's header or its No group line. A group takes the groups and sessions in it. Things move only within their own machine. Group names are unique within a workspace.
+- **Archiving** a workspace archives its groups and sessions, after a confirmation, and running sessions stop. In the Archived section, what's archived stays under its workspace. **Unarchive Workspace** brings it back with the groups archived with it, and **Unarchive Workspace and Sessions** with its sessions too. A workspace has no Delete: an archived one goes when nothing is left in it.
+- **Unarchiving** a group or session puts it back in its own workspace, which comes back too if it's archived. **Unarchive Into ▸** puts it in another workspace, or a new one.
+- **Scheduled jobs:** a job's form has a **Workspace**, once there's more than the default: its schedule group is there.
+- **From a terminal:** `acmd workspace list|find|create|edit|archive|unarchive|move`, `acmd group workspace <group id> <workspace id>`, and `--workspace <id>` on `acmd new`, `move`, `unarchive`, `list`, `group create`, `group unarchive` and `schedule add|edit`. The terminal UI's `w` goes through the workspaces.
+- **On a host:** a client sees every workspace on the host, whatever its pairing's scope.
 
 ## Groups and folders
 
@@ -24,7 +39,7 @@ The [README](../README.md#features) lists what Agent Command does. This page say
 - **Schedule groups** hold a scheduled job's runs, one group for each job, with a clock for its icon. Its name is the job's. Move it, recolour it or archive it like any group, but nothing moves into it or out of it: a run leaves it only by being archived. Rename the job to rename it, and delete the job to delete it.
 - **Colours:** the theme's 12, 12 fixed colours, or **Custom…**. New groups take the theme's colours in turn, and a new child starts in its parent's colour.
 - **Archive** a group to archive it and all its sessions at once, after a confirmation. **Delete** a group to archive its sessions. To keep a session, move it out first.
-- **⌘N** starts a session where you are, without asking: in the selected session's folder, or the selected group's path, on its host. It asks for a folder only when it can't tell one. ⌘T does the same for a terminal. **⇧⌘N** picks the harness, where it runs, its group and its folder.
+- **⌘N** starts a session where you are, without asking: in the selected session's folder, or the selected group's path, or the workspace's folder, on its host. It asks for a folder only when it can't tell one. ⌘T does the same for a terminal. **⇧⌘N** picks the harness, where it runs, its group and its folder.
 
 ## Attention
 

@@ -86,9 +86,34 @@ final class ScheduledModel {
     }
 
     /// The groups and folders a job's schedule group can be in: this Mac's, as
-    /// it runs here, at the top (groups nest two levels), and not a schedule group.
+    /// it runs here, at the top (groups nest two levels), not a schedule
+    /// group, and in the job's workspace.
     var groupChoices: [SessionGroup] {
-        SidebarLayout.nestedGroups(store.groups).map(\.group).filter { $0.host.isEmpty && $0.parent.isEmpty && !$0.isSchedule }
+        let space = Workspace.key("", draft?.workspaceID.nilIfEmpty ?? Workspace.defaultID)
+        return SidebarLayout.nestedGroups(store.groups).map(\.group)
+            .filter { $0.host.isEmpty && $0.parent.isEmpty && !$0.isSchedule && $0.workspaceKey == space }
+    }
+
+    /// The workspaces a job can be in: this Mac's live ones, as it runs here.
+    var workspaceChoices: [Workspace] { SidebarLayout.orderedWorkspaces(store.workspaces).filter { $0.host.isEmpty } }
+
+    /// A workspace's name, for the job's page.
+    func workspaceName(_ id: String) -> String {
+        let id = id.nilIfEmpty ?? Workspace.defaultID
+        return store.workspaces.first { $0.host.isEmpty && $0.id == id }?.title ?? id
+    }
+
+    /// Puts the job in a workspace ("" the default): a group in another one is
+    /// left, so it's at the workspace's top.
+    func setWorkspace(_ id: String) {
+        guard var draft else { return }
+        draft.workspaceID = id
+        newGroup = nil
+        let space = Workspace.key("", id.nilIfEmpty ?? Workspace.defaultID)
+        if let group = store.groups.first(where: { $0.host.isEmpty && $0.id == draft.groupID }), group.workspaceKey != space {
+            draft.groupID = ""
+        }
+        self.draft = draft
     }
 
     /// Puts the job in a group, a folder or ("") no group. A folder fills in
@@ -104,6 +129,7 @@ final class ScheduledModel {
         if let group, group.isFolder {
             draft.cwd = group.path
         }
+        if let group, !group.workspaceID.isEmpty { draft.workspaceID = group.workspaceID == Workspace.defaultID ? "" : group.workspaceID }
         self.draft = draft
     }
 
@@ -124,7 +150,7 @@ final class ScheduledModel {
     var newGroup: NewGroup?
     /// Makes a group (with a path, a folder) on this host; tests replace it.
     @ObservationIgnored lazy var makeGroup: (String, String?, @escaping (SessionGroup) -> Void) -> Void = { [unowned self] name, path, made in
-        self.store.createGroup(name, path: path, made: made)
+        self.store.createGroup(name, path: path, workspace: self.draft?.workspaceID.nilIfEmpty ?? Workspace.defaultID, made: made)
     }
 
     /// Starts making a group, or a folder at the job's folder.
@@ -224,9 +250,12 @@ final class ScheduledModel {
 
     // MARK: The form
 
+    /// A new job, in the workspace you're in on this Mac.
     func newJob() {
         let folder = selected.map(\.cwd) ?? ""
-        open(JobDraft(folder: folder))
+        var draft = JobDraft(folder: folder)
+        if let space = store.contextWorkspace, space.host.isEmpty, !space.isDefault { draft.workspaceID = space.id }
+        open(draft)
     }
 
     func edit() {

@@ -13,6 +13,7 @@ final class SessionStore {
             guard selectedID != oldValue, !reflecting else { return }
             // Selecting a session makes its group what ⌘N starts in.
             selectedGroupKey = nil
+            selectedWorkspaceKey = nil
             onSelect?(selected)
         }
     }
@@ -42,6 +43,13 @@ final class SessionStore {
     var groups: [SessionGroup] = []
     /// Every group, archived ones too, for the Archived section.
     private(set) var allGroups: [SessionGroup] = []
+    /// The live workspaces: this Mac's and each host's.
+    var workspaces: [Workspace] = []
+    /// Every workspace, archived ones too, for the Archived section.
+    private(set) var allWorkspaces: [Workspace] = []
+    /// The workspace whose header you clicked in All workspaces, by key: ⌘N
+    /// starts in it, with nothing else selected.
+    private(set) var selectedWorkspaceKey: String?
     /// Hosting, for Remote sessions; nil when the daemon has none.
     private(set) var remote: RemoteStatus?
     /// Called with Hosting's status, from each snapshot.
@@ -143,11 +151,166 @@ final class SessionStore {
         if closed != closedIDs { closedIDs = closed }
     }
 
-    /// The sidebar's rows: group headers and the sessions the filter lists.
+    /// The sidebar's rows: group headers and the sessions the filter lists,
+    /// in the one workspace shown, or under each workspace's header.
     var sidebarRows: [SidebarRow] {
         let filter = shownFilter
-        return SidebarLayout.rows(sessions: sessions.filter(filter.includes), groups: groups, sets: setMembers,
-                                  options: options, filtering: filter != .all)
+        let listed = sessions.filter(filter.includes)
+        if let shown = shownWorkspace {
+            return SidebarLayout.rows(sessions: listed.filter { $0.workspaceKey == shown.key },
+                                      groups: groups.filter { $0.workspaceKey == shown.key }, sets: setMembers,
+                                      options: options, filtering: filter != .all, workspace: shown.id)
+        }
+        return SidebarLayout.workspaceRows(sessions: listed, groups: groups, workspaces: workspaces, sets: setMembers,
+                                           options: options, filtering: filter != .all)
+    }
+
+    // MARK: Workspaces
+
+    /// The one workspace the sidebar shows, while it's live; nil is all of them.
+    var shownWorkspace: Workspace? {
+        options.workspace.flatMap { key in workspaces.first { $0.key == key } }
+    }
+
+    /// Shows one workspace, or (nil) all of them.
+    func showWorkspace(_ key: String?) {
+        options.workspace = key
+        selectedWorkspaceKey = nil
+    }
+
+    /// Shows the next workspace (or the one before), going through All first.
+    func showNextWorkspace(_ step: Int) {
+        let keys: [String?] = [nil] + SidebarLayout.orderedWorkspaces(workspaces).map(\.key)
+        let at = keys.firstIndex(of: shownWorkspace?.key) ?? 0
+        showWorkspace(keys[((at + step) % keys.count + keys.count) % keys.count])
+    }
+
+    /// The workspace a new session, group or folder goes in, with nothing
+    /// closer: the header you clicked, else the one shown.
+    var contextWorkspace: Workspace? {
+        selectedWorkspaceKey.flatMap { key in workspaces.first { $0.key == key } } ?? shownWorkspace
+    }
+
+    /// A click on a workspace's header: ⌘N starts in it.
+    func selectWorkspace(_ key: String) {
+        selectedWorkspaceKey = key
+        selectedGroupKey = nil
+    }
+
+    /// The workspace with key, live or archived.
+    func workspace(key: String) -> Workspace? {
+        SidebarLayout.workspace(key, in: allWorkspaces) ?? SidebarLayout.workspace(key, in: workspaces)
+    }
+
+    /// Collapses a workspace's header in All workspaces, or opens it again.
+    func toggleCollapsed(workspace key: String) { options.toggleCollapsed(workspace: key) }
+
+    /// A change to workspaces, or to what's in one: all on one host.
+    nonisolated struct WorkspaceMutation: Encodable, Equatable {
+        let kind: String
+        var host: String?
+        var workspace_id: String?
+        var group_id: String?
+        var text: String?
+        var description: String?
+        var path: String?
+        var links: [WorkspaceLink]?
+        var flag: Bool?
+        var after: String?
+        var before: String?
+        var targets: [Target]?
+    }
+
+    /// Sends a change to workspaces: done gets the daemon's answer, or a
+    /// failure is the app's problem.
+    private func sendWorkspace(_ m: WorkspaceMutation, failure: String, done: @escaping (Data) -> Void = { _ in },
+                               failed: ((Error) -> Bool)? = nil) {
+        let data = (try? JSONEncoder().encode(m)) ?? Data()
+        mutations.call("mutate", data) { [weak self] result in
+            switch result {
+            case .success(let reply): done(reply)
+            case .failure(let error):
+                if failed?(error) == true { return }
+                self?.problem = "\(failure): \(errorText(error))"
+            }
+        }
+    }
+
+    /// Makes a workspace on this Mac, or on a host. made gets it once it's made.
+    func createWorkspace(_ name: String, description: String = "", path: String = "", links: [WorkspaceLink] = [], on host: String = "",
+                         made: @escaping (Workspace) -> Void = { _ in }) {
+        let m = WorkspaceMutation(kind: "workspace.create", host: host.nilIfEmpty, text: name, description: description,
+                                  path: path, links: links)
+        sendWorkspace(m, failure: "Couldn't make the workspace") { reply in
+            guard var made_ = try? JSONDecoder().decode(Workspace.self, from: reply) else { return }
+            made_.host = host
+            made(made_)
+        }
+    }
+
+    /// Sets a workspace's name, description, path and links.
+    func editWorkspace(_ key: String, name: String, description: String, path: String, links: [WorkspaceLink]) {
+        guard let w = workspace(key: key) else { return }
+        sendWorkspace(WorkspaceMutation(kind: "workspace.edit", host: w.host.nilIfEmpty, workspace_id: w.id, text: name,
+                                        description: description, path: path, links: links),
+                      failure: "Couldn't change the workspace")
+    }
+
+    /// What a workspace's archive takes: its live groups and sessions.
+    func members(ofWorkspace key: String) -> (groups: [SessionGroup], sessions: [Session]) {
+        (groups.filter { $0.workspaceKey == key }, sessions.filter { $0.workspaceKey == key })
+    }
+
+    /// Archives a workspace, its groups and its sessions; running ones stop.
+    /// The default can't be.
+    func archiveWorkspace(_ key: String) {
+        guard let w = workspace(key: key), !w.isDefault else { return }
+        if options.workspace == key { showWorkspace(nil) }
+        if selectedWorkspaceKey == key { selectedWorkspaceKey = nil }
+        sendWorkspace(WorkspaceMutation(kind: "workspace.archive", host: w.host.nilIfEmpty, workspace_id: w.id),
+                      failure: "Couldn't archive the workspace")
+    }
+
+    /// Asks for a new name for an archived workspace whose own is taken: it,
+    /// whether its sessions come back too, and a name that's free.
+    var onUnarchiveWorkspaceClash: ((Workspace, Bool, String) -> Void)?
+
+    /// Brings an archived workspace back, with the groups archived with it, and
+    /// with sessions its sessions too, paused; under name, if it's given.
+    func unarchiveWorkspace(_ key: String, sessions: Bool, as name: String? = nil) {
+        guard let w = workspace(key: key), w.isArchived else { return }
+        let m = WorkspaceMutation(kind: "workspace.unarchive", host: w.host.nilIfEmpty, workspace_id: w.id, text: name,
+                                  flag: sessions ? true : nil)
+        sendWorkspace(m, failure: "Couldn't unarchive the workspace", failed: { [weak self] error in
+            guard (error as? DaemonError)?.code == "conflict", let self, let ask = self.onUnarchiveWorkspaceClash else { return false }
+            let taken = self.workspaces.filter { $0.host == w.host }.map(\.name)
+            ask(w, sessions, SessionGroup.freeName(name ?? w.name, taken: taken))
+            return true
+        })
+    }
+
+    /// Moves a workspace one place up or down among its host's.
+    func moveWorkspace(_ key: String, by step: Int) {
+        guard let w = workspace(key: key) else { return }
+        let ordered = SidebarLayout.orderedWorkspaces(workspaces).filter { $0.host == w.host }
+        guard let at = ordered.firstIndex(where: { $0.key == key }), ordered.indices.contains(at + step) else { return }
+        let next = ordered[at + step]
+        sendWorkspace(WorkspaceMutation(kind: "workspace.move", host: w.host.nilIfEmpty, workspace_id: w.id,
+                                        after: step > 0 ? next.id : nil, before: step < 0 ? next.id : nil),
+                      failure: "Couldn't move the workspace")
+    }
+
+    /// Moves a group, with what's in it, to the top of a workspace on its host.
+    func moveGroup(_ key: String, toWorkspace workspaceKey: String) {
+        guard let group = group(key: key), let w = workspace(key: workspaceKey), w.host == group.host else { return }
+        sendWorkspace(WorkspaceMutation(kind: "group.workspace", host: group.host.nilIfEmpty, workspace_id: w.id, group_id: group.id),
+                      failure: "Couldn't move the group")
+    }
+
+    /// Moves sessions to a workspace's No group: only those on its host.
+    func moveSessions(_ ids: [String], toWorkspace workspaceKey: String) {
+        guard let w = workspace(key: workspaceKey) else { return }
+        moveSessions(ids, to: SidebarLayout.noGroupKey(w.host, workspace: w.id))
     }
 
     /// The sessions you can see in the sidebar, top to bottom: what the numbers and
@@ -185,11 +348,26 @@ final class SessionStore {
     /// Where ⌘N starts a session: its host, folder and group (SidebarLayout.newSessionPlace).
     var newSessionPlace: NewSessionPlace {
         SidebarLayout.newSessionPlace(selectedGroup: selectedGroupKey, selected: selected, focused: options.focused,
-                                      groups: groups, sessions: sessions)
+                                      groups: groups, sessions: sessions, workspaces: workspaces, workspace: contextWorkspace)
     }
 
-    /// The Archived section, by group.
-    var archivedSections: [ArchivedSection] { SidebarLayout.archivedSections(sessions: archived, groups: allGroups) }
+    /// The Archived section, by group: the one workspace shown's.
+    var archivedSections: [ArchivedSection] {
+        guard let shown = shownWorkspace else { return SidebarLayout.archivedSections(sessions: archived, groups: allGroups) }
+        return SidebarLayout.archivedSections(sessions: archived.filter { $0.workspaceKey == shown.key },
+                                              groups: allGroups.filter { $0.workspaceKey == shown.key })
+    }
+
+    /// The Archived section for All workspaces: each workspace's part, under its name.
+    var archivedBlocks: [ArchivedBlock] {
+        SidebarLayout.archivedBlocks(sessions: archived, groups: allGroups, workspaces: allWorkspaces)
+    }
+
+    /// How many sessions the Archived section holds, in the workspace shown.
+    var archivedCount: Int {
+        guard let shown = shownWorkspace else { return archived.count }
+        return archived.filter { $0.workspaceKey == shown.key }.count
+    }
 
     /// The hosts the sidebar's filter offers.
     var filterHosts: [String] { SidebarFilter.hostNames(known: remoteHosts, sessions: sessions) }
@@ -580,6 +758,13 @@ final class SessionStore {
             if snapshot.wake != self.wake { self.wake = snapshot.wake }
             let all = snapshot.groups ?? []
             if all != self.allGroups { self.allGroups = all }
+            let spaces = snapshot.workspaces ?? []
+            if spaces != self.allWorkspaces { self.allWorkspaces = spaces }
+            let live = spaces.filter { !$0.isArchived }
+            if live != self.workspaces {
+                self.workspaces = live
+                if let key = self.selectedWorkspaceKey, !live.contains(where: { $0.key == key }) { self.selectedWorkspaceKey = nil }
+            }
             let groups = all.filter { !$0.isArchived }
             if groups != self.groups {
                 self.groups = groups
@@ -679,16 +864,18 @@ final class SessionStore {
         var flag: Bool?
         var path: String?
         var parent_id: String?
+        var workspace_id: String?
 
         init(kind: String, on host: String = "", group_id: String? = nil, text: String? = nil, color: String? = nil,
              targets: [Target]? = nil, after: String? = nil, before: String? = nil, flag: Bool? = nil, path: String? = nil,
-             parent_id: String? = nil) {
+             parent_id: String? = nil, workspace_id: String? = nil) {
             self.kind = kind
             self.host = host.isEmpty ? nil : host
             (self.group_id, self.text, self.color, self.targets, self.after, self.before) = (group_id, text, color, targets, after, before)
             self.flag = flag
             self.path = path
             self.parent_id = parent_id
+            self.workspace_id = workspace_id?.nilIfEmpty
         }
     }
 
@@ -702,12 +889,17 @@ final class SessionStore {
     /// on the sessions' host, which keeps its own groups; with none, on host.
     /// made gets the group once it's made.
     /// With a path, it's a folder there, made if it's missing.
-    func createGroup(_ name: String, path: String? = nil, moving ids: [String] = [], on host: String = "",
+    /// It goes in workspace (an id on its host): with none, the moved
+    /// sessions' workspace, else the one you're in, else the host's default.
+    func createGroup(_ name: String, path: String? = nil, moving ids: [String] = [], on host: String = "", workspace: String? = nil,
                      made: @escaping (SessionGroup) -> Void = { _ in }) {
         let moving = targets(ids)
         let host = moving.first?.host ?? host
+        let space = workspace ?? ids.first.flatMap { session(id: $0)?.workspaceID }
+            ?? contextWorkspace.flatMap { $0.host == host ? $0.id : nil }
         run(failure: path == nil ? "Couldn't make the group" : "Couldn't make the folder") { conn in
-            let group: SessionGroup = try conn.call("mutate", GroupMutation(kind: "group.create", on: host, text: name, path: path))
+            let group: SessionGroup = try conn.call("mutate", GroupMutation(kind: "group.create", on: host, text: name, path: path,
+                                                                            workspace_id: space))
             if !moving.isEmpty {
                 try conn.send("mutate", GroupMutation(kind: "session.move", on: host, group_id: group.id, targets: moving))
             }
@@ -725,13 +917,17 @@ final class SessionStore {
     /// Brings an archived group back, and with sessions its sessions too, paused.
     /// Brings an archived group back, under name if it's given. When another
     /// group has taken its name, onUnarchiveClash asks for a new one.
-    func unarchiveGroup(_ key: String, sessions: Bool, as name: String? = nil) {
+    /// With into (a workspace's key), it comes back at that workspace's top.
+    func unarchiveGroup(_ key: String, sessions: Bool, as name: String? = nil, into workspaceKey: String? = nil) {
         guard let group = allGroups.first(where: { $0.key == key }), group.isArchived else { return }
-        let m = GroupMutation(kind: "group.unarchive", on: group.host, group_id: group.id, text: name, flag: sessions ? true : nil)
+        let into = workspaceKey.flatMap { workspace(key: $0) }.flatMap { $0.host == group.host ? $0.id : nil }
+        let m = GroupMutation(kind: "group.unarchive", on: group.host, group_id: group.id, text: name, flag: sessions ? true : nil,
+                              workspace_id: into)
         queued("") { conn in try conn.send("mutate", m) } done: { result in
             guard case .failure(let error) = result else { return }
             if (error as? DaemonError)?.code == "conflict", let ask = self.onUnarchiveClash {
-                let taken = self.groups.filter { $0.host == group.host }.map(\.name)
+                let space = into.map { Workspace.key(group.host, $0) } ?? group.workspaceKey
+                let taken = self.groups.filter { $0.host == group.host && $0.workspaceKey == space }.map(\.name)
                 ask(group, sessions, SessionGroup.freeName(name ?? group.name, taken: taken))
             } else {
                 self.problem = "Couldn't unarchive the group: \(error.localizedDescription)"
@@ -832,8 +1028,9 @@ final class SessionStore {
     func moveSessions(_ ids: [String], to key: String) {
         let host: String
         let groupID: String?
+        var space: String?
         if let noGroupHost = SidebarLayout.noGroupHost(key) {
-            (host, groupID) = (noGroupHost, nil)
+            (host, groupID, space) = (noGroupHost, nil, SidebarLayout.noGroupWorkspace(key).nilIfEmpty)
         } else if let group = group(key: key) {
             (host, groupID) = (group.host, group.id)
         } else {
@@ -841,7 +1038,8 @@ final class SessionStore {
         }
         let moving = targets(ids).filter { ($0.host ?? "") == host }
         guard !moving.isEmpty else { return }
-        mutateGroup(GroupMutation(kind: "session.move", on: host, group_id: groupID, targets: moving), failure: "Couldn't move the sessions")
+        mutateGroup(GroupMutation(kind: "session.move", on: host, group_id: groupID, targets: moving, workspace_id: space),
+                    failure: "Couldn't move the sessions")
     }
 
     /// Takes sessions out of their group: each to its own host's no group.
@@ -879,6 +1077,8 @@ final class SessionStore {
             clearMarks()
         case .moveGroup(let id, let before, let after):
             moveGroup(id, before: before, after: after)
+        case .moveGroupToWorkspace(let id, let workspace):
+            moveGroup(id, toWorkspace: workspace)
         }
     }
 
@@ -901,8 +1101,9 @@ final class SessionStore {
     /// `new_sessions_remote`.
     /// setWith puts it in a set with that session, for a split.
     /// group is the id of the group it goes in; nil is no group.
+    /// workspace is the id of the workspace it goes in when it's in no group.
     func newSession(harness: Harness, in folder: String, remote: Bool? = nil, setWith: String? = nil, group: String? = nil,
-                    mute: Bool = false, placed: ((Session) -> Void)? = nil) {
+                    workspace: String? = nil, mute: Bool = false, placed: ((Session) -> Void)? = nil) {
         nonisolated struct New: Encodable {
             let cwd: String
             let harness_id: String
@@ -910,11 +1111,13 @@ final class SessionStore {
             let remote: Bool?
             let set_with: String?
             let group_id: String?
+            let workspace_id: String?
         }
         let (id, kind) = harness.request
+        let space = workspace?.nilIfEmpty
         run(failure: "Couldn't start the session") { conn in
             let session: Session = try conn.call("new", New(cwd: folder, harness_id: id, harness_kind: kind, remote: remote, set_with: setWith,
-                                                            group_id: group))
+                                                            group_id: group, workspace_id: space))
             return session
         } done: { session in
             self.adopt(session)
@@ -952,8 +1155,10 @@ final class SessionStore {
     /// setWith puts it in a set with that session from the same host, and placed
     /// then puts it in the panes instead of selecting it: a split.
     func newRemoteSession(host: String, dir: String, harness: Harness?, setWith: String? = nil, group: String? = nil,
-                          mute: Bool = false, placed: ((Session) -> Void)? = nil, done: ((String?) -> Void)? = nil) {
-        remoteClient.newSession(host: host, dir: dir, harness: harness?.request, setWith: setWith, group: group) { [weak self] result in
+                          workspace: String? = nil, mute: Bool = false, placed: ((Session) -> Void)? = nil,
+                          done: ((String?) -> Void)? = nil) {
+        remoteClient.newSession(host: host, dir: dir, harness: harness?.request, setWith: setWith, group: group,
+                                workspace: workspace) { [weak self] result in
             switch result {
             case .success(let session):
                 if mute { self?.setMuted([session.id], true) }
@@ -1090,8 +1295,16 @@ final class SessionStore {
     /// Ends a session. An agent can be unarchived later; a terminal can't.
     func archive(_ id: String) { mutate("session.archive", id, failure: "Couldn't archive the session") }
 
-    /// Lists an archived agent again. It starts when it's activated.
-    func unarchive(_ id: String) { mutate("session.unarchive", id, failure: "Couldn't unarchive the session") }
+    /// Lists an archived agent again, in its group and workspace, brought back
+    /// if they're archived. With into (a workspace's key), it comes back in
+    /// that workspace's No group instead. It starts when it's activated.
+    func unarchive(_ id: String, into workspaceKey: String? = nil) {
+        guard let workspaceKey, let w = workspace(key: workspaceKey), let session = session(id: id), session.hostName == w.host else {
+            return mutate("session.unarchive", id, failure: "Couldn't unarchive the session")
+        }
+        sendWorkspace(WorkspaceMutation(kind: "session.unarchive", host: w.host.nilIfEmpty, workspace_id: w.id, targets: targets([id])),
+                      failure: "Couldn't unarchive the session")
+    }
 
     /// Deletes an archived session for good, and its group if that's archived
     /// and left empty. An agent's conversation is kept.
@@ -1102,12 +1315,21 @@ final class SessionStore {
         SidebarLayout.clearable(sessions: sessions + archived, groups: allGroups)
     }
 
-    /// Deletes this Mac's archived sessions and empty archived groups for good.
+    /// The archived workspaces Clear Archive deletes too.
+    var clearableWorkspaces: [Workspace] { SidebarLayout.clearableWorkspaces(allWorkspaces) }
+
+    /// Deletes this Mac's archived sessions, empty archived groups and archived
+    /// workspaces for good. A workspace with something in it goes with the
+    /// last of it, by the daemon; an empty one is purged here.
     func clearArchive() {
         let clear = clearable
         mutateMany("session.purge", clear.sessions.map(\.id), failure: "Couldn't delete")
         for group in clear.groups {
             mutateGroup(GroupMutation(kind: "group.delete", on: group.host, group_id: group.id), failure: "Couldn't delete the group")
+        }
+        let used = Set((sessions + archived).map(\.workspaceKey) + allGroups.map(\.workspaceKey))
+        for w in clearableWorkspaces where !used.contains(w.key) {
+            sendWorkspace(WorkspaceMutation(kind: "workspace.purge", workspace_id: w.id), failure: "Couldn't delete the workspace")
         }
     }
 

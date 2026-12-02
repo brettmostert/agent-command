@@ -214,7 +214,7 @@ func TestScheduledRuns(t *testing.T) {
 	d, fh, clk, _ := jobDaemon(t)
 	ctx := context.Background()
 	dir := t.TempDir()
-	g, err := d.store.CreateGroup(ctx, "Scheduled", "")
+	g, err := d.store.CreateGroup(ctx, "", "Scheduled", "")
 	must(t, err)
 	j := folderJob(dir)
 	j.GroupID, j.Description = g.ID, "every morning"

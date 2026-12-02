@@ -40,6 +40,7 @@ func newListCmd() *cobra.Command {
 			"             acmd doesn't have (no acmd id: acmd resume <agent id> resumes one)\n" +
 			"  harness    a harness's name, e.g. Work or Terminal\n" +
 			"  group      a group's id\n" +
+			"  workspace  a workspace's id\n" +
 			"  status     a status, e.g. busy or waiting\n" +
 			"  archived   true: include archived sessions\n" +
 			"  text       text in the name, description, folder or group (g:<text> for the group only)",
@@ -98,6 +99,7 @@ func newListCmd() *cobra.Command {
 	fl.BoolVar(&lf.resumable, "resumable", false, "what can be resumed, with the agents' own sessions acmd doesn't have")
 	fl.StringArrayVar(&lf.harness, "harness", nil, "only sessions in this harness, by name")
 	fl.StringArrayVar(&lf.group, "group", nil, "only sessions in this group, by id")
+	fl.StringArrayVar(&lf.workspace, "workspace", nil, "only sessions in this workspace, by id")
 	fl.StringArrayVar(&lf.status, "status", nil, "only these statuses (comma-separated, e.g. busy,waiting)")
 	fl.BoolVar(&lf.archived, "archived", false, "include archived sessions and groups")
 	return cmd
@@ -106,14 +108,14 @@ func newListCmd() *cobra.Command {
 // listFilters are acmd list's filters as given: each flag, and --filter's
 // key=value form of the same.
 type listFilters struct {
-	filter, on, harness, group, status []string
-	resumable, archived                bool
+	filter, on, harness, group, workspace, status []string
+	resumable, archived                           bool
 }
 
 // parse is the filters as session.list takes them, and the text to search
 // for. A --filter whose key isn't one of the filters is text.
 func (lf listFilters) parse() (ipc.SessionFilter, string, error) {
-	f := ipc.SessionFilter{On: lf.on, Resumable: lf.resumable, Harness: lf.harness, Group: lf.group, Archived: lf.archived}
+	f := ipc.SessionFilter{On: lf.on, Resumable: lf.resumable, Harness: lf.harness, Group: lf.group, Workspace: lf.workspace, Archived: lf.archived}
 	add := func(list *[]string, v string) {
 		for _, x := range strings.Split(v, ",") {
 			if x = strings.TrimSpace(x); x != "" {
@@ -134,6 +136,8 @@ func (lf listFilters) parse() (ipc.SessionFilter, string, error) {
 			f.Harness = append(f.Harness, value)
 		case "group":
 			f.Group = append(f.Group, value)
+		case "workspace":
+			f.Workspace = append(f.Workspace, value)
 		case "status":
 			add(&f.Status, value)
 		case "text":
@@ -230,16 +234,30 @@ func resumableSessions(c *client, f ipc.SessionFilter) ([]*ipc.Session, []string
 }
 
 type listRow struct {
-	Session *core.Session
-	Group   *core.Group
+	Session   *core.Session
+	Group     *core.Group
+	Workspace *core.Workspace
 }
 
-// listRows lays the sessions out in vs, as the sidebar does, every group open.
+// listRows lays the sessions out in vs, as the sidebar does with all
+// workspaces shown, every group open; in list mode, as one list.
 func listRows(snap snapshot, vs core.ViewState) []listRow {
 	var out []listRow
-	for _, r := range core.Layout(snap.Sessions, snap.Groups, vs) {
-		if r.Session != nil {
-			out = append(out, listRow{Session: r.Session, Group: r.Group})
+	if vs.Mode == "list" { // one list, sorted across workspaces
+		spaces := map[[2]string]*core.Workspace{}
+		for _, w := range snap.Workspaces {
+			spaces[[2]string{w.Host, w.ID}] = w
+		}
+		for _, r := range core.Layout(snap.Sessions, snap.Groups, vs) {
+			out = append(out, listRow{Session: r.Session, Group: r.Group, Workspace: spaces[[2]string{r.Session.Host, r.Session.WorkspaceID}]})
+		}
+		return out
+	}
+	for _, b := range core.LayoutByWorkspace(snap.Sessions, snap.Groups, snap.Workspaces, vs, false) {
+		for _, r := range b.Rows {
+			if r.Session != nil {
+				out = append(out, listRow{Session: r.Session, Group: r.Group, Workspace: b.Workspace})
+			}
 		}
 	}
 	return out
@@ -261,7 +279,7 @@ func writeListTable(w io.Writer, rows []listRow) error {
 		return err
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tSTATUS\tGROUP\tNAME\tHARNESS\tDIR\tWHERE\tLAST")
+	fmt.Fprintln(tw, "ID\tSTATUS\tWORKSPACE\tGROUP\tNAME\tHARNESS\tDIR\tWHERE\tLAST")
 	for _, r := range rows {
 		status := string(r.Session.Status)
 		if r.Session.Unseen {
@@ -271,7 +289,11 @@ func writeListTable(w io.Writer, rows []listRow) error {
 		if r.Group != nil {
 			group = r.Group.Name
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.Session.ID, status, group, display(r.Session.Name, 40),
+		workspace := "-"
+		if r.Workspace != nil {
+			workspace = display(r.Workspace.Name, 24)
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.Session.ID, status, workspace, group, display(r.Session.Name, 40),
 			harnessOf(r.Session), filepath.Base(r.Session.Cwd), where(r.Session), age(r.Session))
 	}
 	return tw.Flush()
@@ -491,9 +513,10 @@ func newFinishCmd() *cobra.Command {
 }
 
 func newUnarchiveCmd() *cobra.Command {
-	return &cobra.Command{
+	var workspace string
+	cmd := &cobra.Command{
 		Use:   "unarchive <id>",
-		Short: "Bring an archived session back (as paused)",
+		Short: "Bring an archived session back (as paused), in its group and workspace or another workspace's No group",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return withClient(cmd.Context(), func(c *client, snap snapshot) error {
@@ -501,22 +524,39 @@ func newUnarchiveCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				return c.mutate(ipc.Mutation{Kind: ipc.MutUnarchive, Targets: []ipc.Target{targetOf(s)}}, nil)
+				m := ipc.Mutation{Kind: ipc.MutUnarchive, Targets: []ipc.Target{targetOf(s)}}
+				if workspace != "" {
+					if s.Host != "" {
+						return errors.New("--workspace is for this machine's sessions: use --host for a host's")
+					}
+					if m.WorkspaceID, err = workspaceFlag(snap, workspace); err != nil {
+						return err
+					}
+				}
+				return c.mutate(m, nil)
 			})
 		},
 	}
+	cmd.Flags().StringVar(&workspace, "workspace", "", "bring it back in this workspace's No group instead, by id")
+	return cmd
 }
 
 func newMoveCmd() *cobra.Command {
 	var noGroup bool
-	var newGroup string
+	var newGroup, workspace string
 	cmd := &cobra.Command{
-		Use:   "move <id>... <group id> | move <id>... --new-group <name> | move <id>... --no-group",
-		Short: "Move sessions to a group, or out of their group",
-		Args:  cobra.MinimumNArgs(1),
+		Use:   "move <id>... <group id> | move <id>... --new-group <name> | move <id>... --no-group [--workspace <id>]",
+		Short: "Move sessions to a group, or out of their group, in their workspace or another",
+		Long: "Moves sessions into a group, which puts them in its workspace. --no-group takes them out of\n" +
+			"their group, into their workspace's No group, or with --workspace another workspace's.\n" +
+			"--new-group makes the group in --workspace, or in the default workspace.",
+		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if noGroup && newGroup != "" {
 				return usageError{errors.New("give --new-group or --no-group, not both")}
+			}
+			if workspace != "" && !noGroup && newGroup == "" {
+				return usageError{errors.New("--workspace goes with --no-group or --new-group: a group's sessions are in its workspace")}
 			}
 			ownGroup := !noGroup && newGroup == "" // the last argument is the group's id
 			if ownGroup && len(args) < 2 {
@@ -538,10 +578,19 @@ func newMoveCmd() *cobra.Command {
 						return usageError{fmt.Errorf("those sessions are on different hosts: move the sessions of one host at a time")}
 					}
 				}
-				if noGroup {
-					return c.mutate(ipc.Mutation{Kind: ipc.MutMove, Targets: ids, Host: host}, nil)
+				ws := ""
+				if workspace != "" {
+					if host != "" {
+						return errors.New("--workspace is for this machine's sessions: use --host for a host's")
+					}
+					if ws, err = workspaceFlag(snap, workspace); err != nil {
+						return err
+					}
 				}
-				g, err := groupFor(c, snap, groupID, newGroup, host)
+				if noGroup {
+					return c.mutate(ipc.Mutation{Kind: ipc.MutMove, Targets: ids, WorkspaceID: ws, Host: host}, nil)
+				}
+				g, err := groupIn(c, snap, groupID, newGroup, ws, host)
 				if err != nil {
 					return err
 				}
@@ -551,13 +600,15 @@ func newMoveCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&newGroup, "new-group", "", "make a group with this name, and move them into it")
 	cmd.Flags().BoolVar(&noGroup, "no-group", false, "take the sessions out of their group")
+	cmd.Flags().StringVar(&workspace, "workspace", "", "with --no-group or --new-group: the workspace, by id")
 	return cmd
 }
 
-// createGroupOn makes a group on host ("" for this machine).
-func createGroupOn(c *client, name, color, host string) (*core.Group, error) {
+// createGroupOn makes a group on host ("" for this machine), in workspace ws
+// ("" the default).
+func createGroupOn(c *client, name, color, ws, host string) (*core.Group, error) {
 	var g ipc.Group
-	if err := c.mutate(ipc.Mutation{Kind: ipc.MutGroupCreate, Text: name, Color: color, Host: host}, &g); err != nil {
+	if err := c.mutate(ipc.Mutation{Kind: ipc.MutGroupCreate, Text: name, Color: color, WorkspaceID: ws, Host: host}, &g); err != nil {
 		return nil, err
 	}
 	g.Host = host
@@ -567,8 +618,13 @@ func createGroupOn(c *client, name, color, host string) (*core.Group, error) {
 // groupFor is the group sessions go into on host: the live one with id, or
 // with newName a new one of that name. A name never picks a group.
 func groupFor(c *client, snap snapshot, id, newName, host string) (*core.Group, error) {
+	return groupIn(c, snap, id, newName, "", host)
+}
+
+// groupIn is groupFor, with a new group made in workspace ws.
+func groupIn(c *client, snap snapshot, id, newName, ws, host string) (*core.Group, error) {
 	if newName != "" {
-		return createGroupOn(c, newName, "", host)
+		return createGroupOn(c, newName, "", ws, host)
 	}
 	return liveGroupOn(snap, id, host)
 }

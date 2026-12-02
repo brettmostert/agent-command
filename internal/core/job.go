@@ -22,8 +22,12 @@ type JobSpec struct {
 	// GroupID is where the job's schedule group is: a top-level group or
 	// folder, or "" at the top. It's the schedule group's parent, so it isn't
 	// stored with the spec.
-	GroupID   string `json:"group_id,omitempty"`
-	HarnessID string `json:"harness_id,omitempty"` // the harness it runs in; "" is the default harness
+	GroupID string `json:"group_id,omitempty"`
+	// WorkspaceID is the workspace its schedule group is in: GroupID's, when
+	// that's set; "" is the default workspace. Like GroupID, it's the schedule
+	// group's, so it isn't stored with the spec.
+	WorkspaceID string `json:"workspace_id,omitempty"`
+	HarnessID   string `json:"harness_id,omitempty"` // the harness it runs in; "" is the default harness
 	// Schedule is as it was typed: cron, or words. The daemon keeps it in its
 	// canonical form (the words when there are any, else the cron).
 	Schedule string `json:"schedule"`

@@ -31,6 +31,10 @@ func (d *Daemon) snapshot(ctx context.Context, clientID string) (ipc.Snapshot, e
 	if err != nil {
 		return ipc.Snapshot{}, err
 	}
+	workspaces, err := d.store.Workspaces(ctx, true)
+	if err != nil {
+		return ipc.Snapshot{}, err
+	}
 	sets, err := d.store.Sets(ctx)
 	if err != nil {
 		return ipc.Snapshot{}, err
@@ -56,7 +60,8 @@ func (d *Daemon) snapshot(ctx context.Context, clientID string) (ipc.Snapshot, e
 	// The known hosts' trees, as they have them.
 	tree := d.client.Tree()
 	return ipc.Snapshot{Sessions: append(ipc.SessionsOf(sessions), tree.Sessions...), Groups: append(ipc.GroupsOf(groups), tree.Groups...),
-		Sets: append(wireSets(sets), tree.Sets...), Notices: d.notices(), Inbox: d.withHostInbox(queue),
+		Workspaces: append(ipc.WorkspacesOf(workspaces), tree.Workspaces...),
+		Sets:       append(wireSets(sets), tree.Sets...), Notices: d.notices(), Inbox: d.withHostInbox(queue),
 		Jobs: jobs, Wake: wake, Remote: remote, RemoteHosts: d.remoteHosts(), Harnesses: d.harnesses(ctx).Harnesses,
 		Settings: config.Values(d.config()), Health: d.health(sessions, jobs, wake, remote), Dismissed: dismissed,
 		Features: d.features(), Update: d.update(), Speech: d.speechStatus()}, nil
@@ -108,14 +113,28 @@ func (d *Daemon) mutate(ctx context.Context, m ipc.Mutation) (any, error) {
 	case ipc.MutFinish:
 		return nil, d.finish(ctx, m.LocalID)
 	case ipc.MutUnarchive:
-		return nil, d.unarchive(ctx, m.LocalID)
+		return nil, d.unarchive(ctx, m.LocalID, m.WorkspaceID)
 	case ipc.MutMove:
-		if err := checkSessionsMove(ctx, st, m.GroupID, m.LocalIDs); err != nil {
+		if err := checkSessionsMove(ctx, st, m.WorkspaceID, m.GroupID, m.LocalIDs); err != nil {
 			return nil, err
 		}
-		return nil, st.MoveSessions(ctx, m.GroupID, m.LocalIDs...)
+		return nil, st.MoveSessions(ctx, m.WorkspaceID, m.GroupID, m.LocalIDs...)
 	case ipc.MutGroupCreate:
-		return d.createGroup(ctx, m.Text, m.Color, m.Path, m.ParentID)
+		return d.createGroup(ctx, m.WorkspaceID, m.Text, m.Color, m.Path, m.ParentID)
+	case ipc.MutGroupWorkspace:
+		return nil, d.moveGroupToWorkspace(ctx, m.GroupID, m.WorkspaceID)
+	case ipc.MutWorkspaceCreate:
+		return d.createWorkspace(ctx, m)
+	case ipc.MutWorkspaceEdit:
+		return nil, d.editWorkspace(ctx, m)
+	case ipc.MutWorkspaceArchive:
+		return nil, d.archiveWorkspace(ctx, m.WorkspaceID)
+	case ipc.MutWorkspaceUnarchive:
+		return nil, d.unarchiveWorkspace(ctx, m.WorkspaceID, m.Flag, m.Text)
+	case ipc.MutWorkspaceMove:
+		return nil, d.moveWorkspace(ctx, m.WorkspaceID, m.After, m.Before)
+	case ipc.MutWorkspacePurge:
+		return nil, d.purgeWorkspace(ctx, m.WorkspaceID)
 	case ipc.MutGroupNest:
 		return nil, d.nestGroup(ctx, m.GroupID, m.ParentID)
 	case ipc.MutGroupPath:
@@ -141,11 +160,16 @@ func (d *Daemon) mutate(ctx context.Context, m ipc.Mutation) (any, error) {
 		if err := refuseSchedule(ctx, st, m.GroupID, "delete its job instead, which archives it and its runs"); err != nil {
 			return nil, err
 		}
-		return nil, d.deleteGroup(ctx, m.GroupID)
+		ws := d.workspaceOfGroup(ctx, m.GroupID, "")
+		if err := d.deleteGroup(ctx, m.GroupID); err != nil {
+			return nil, err
+		}
+		_, err := d.dropWorkspaceIfEmpty(ctx, st, ws) // an archived workspace goes with its last group
+		return nil, err
 	case ipc.MutGroupArchive:
 		return nil, d.archiveGroup(ctx, m.GroupID)
 	case ipc.MutGroupUnarchive:
-		return nil, d.unarchiveGroup(ctx, m.GroupID, m.Flag, m.Text)
+		return nil, d.unarchiveGroup(ctx, m.GroupID, m.Flag, m.Text, m.WorkspaceID)
 	case ipc.MutPurge:
 		if m.LocalID == "" {
 			return nil, invalid("purge takes ids")
@@ -232,9 +256,10 @@ func (d *Daemon) recordArchived(ctx context.Context, st *store.Store, s *core.Se
 		Kind: string(core.EventArchived), Detail: string(s.Status)})
 }
 
-// unarchive brings a session back, and its group with it if the group is
-// archived, so it never lands in a group no one sees.
-func (d *Daemon) unarchive(ctx context.Context, id string) error {
+// unarchive brings a session back, and its group and workspace with it if
+// they're archived, so it never lands where no one sees it. With a workspace,
+// it comes back in that workspace's No group instead.
+func (d *Daemon) unarchive(ctx context.Context, id, ws string) error {
 	return d.store.WithTx(ctx, func(st *store.Store) error {
 		s, err := st.Session(ctx, id)
 		if err != nil {
@@ -243,38 +268,41 @@ func (d *Daemon) unarchive(ctx context.Context, id string) error {
 		if s.IsTerminal() {
 			return invalid("an archived terminal's shell has ended: start a new one")
 		}
+		if ws != "" {
+			if _, err := st.Workspace(ctx, ws); err != nil {
+				return &codedError{code: ipc.CodeNotFound, err: fmt.Errorf("there's no workspace %s", ws)}
+			}
+			s.GroupID, s.WorkspaceID = "", ws
+		}
 		core.Apply(s, core.Event{Kind: core.EventUnarchived, Time: d.eventTime(s)})
 		if err := st.UpdateSession(ctx, s); err != nil {
 			return err
 		}
-		if s.GroupID == "" {
-			return nil // in no group
+		if s.GroupID == "" { // in no group
+			return bringBackWorkspace(ctx, st, s.WorkspaceID)
 		}
 		return bringBack(ctx, st, s.GroupID)
 	})
 }
 
-// bringBack unarchives group id if it's archived, and its parent if that is:
-// what's unarchived inside them never lands where no one sees it.
+// bringBack unarchives group id if it's archived, its parent if that is,
+// and their workspace if that is: what's unarchived inside them never lands
+// where no one sees it.
 func bringBack(ctx context.Context, st *store.Store, id string) error {
+	ws := ""
 	for id != "" {
 		g, err := st.Group(ctx, id)
 		if err != nil {
 			return err
 		}
 		if !g.ArchivedAt.IsZero() {
-			err = st.SetGroupArchived(ctx, g.ID, false)
-			if errors.Is(err, store.ErrDuplicateName) {
-				return &codedError{code: ipc.CodeConflict, err: fmt.Errorf("the group %q can't come back: another group has that name. "+
-					"Unarchive it under a new name, or rename the other one first", g.Name)}
-			}
-			if err != nil {
+			if err := reviveGroup(ctx, st, g); err != nil {
 				return err
 			}
 		}
-		id = g.ParentID
+		id, ws = g.ParentID, g.WorkspaceID
 	}
-	return nil
+	return bringBackWorkspace(ctx, st, ws)
 }
 
 // family is group id and the groups inside it.
@@ -293,22 +321,31 @@ func family(ctx context.Context, st *store.Store, id string) ([]string, error) {
 }
 
 // unarchiveGroup brings back a group and the groups inside it, and its
-// parent if that's archived; with sessions, the sessions in all of them too,
-// as paused. All or nothing.
+// parent and workspace if they're archived; with sessions, the sessions in
+// all of them too, as paused. All or nothing.
 //
 // With a name, it comes back under that name: for when another group has
-// taken its own.
-func (d *Daemon) unarchiveGroup(ctx context.Context, id string, sessions bool, name string) error {
+// taken its own. With a workspace, it comes back at the top of that one.
+func (d *Daemon) unarchiveGroup(ctx context.Context, id string, sessions bool, name, ws string) error {
 	return d.store.WithTx(ctx, func(st *store.Store) error {
 		ids, err := family(ctx, st, id)
 		if err != nil {
 			return err
 		}
-		if _, err := st.Group(ctx, id); err != nil {
+		g, err := st.Group(ctx, id)
+		if err != nil {
 			return err
 		}
 		if strings.TrimSpace(name) != "" {
 			if err := st.RenameGroup(ctx, id, name); err != nil {
+				return err
+			}
+		}
+		if ws != "" && (ws != g.WorkspaceID || g.ParentID != "") {
+			if _, err := st.Workspace(ctx, ws); err != nil {
+				return &codedError{code: ipc.CodeNotFound, err: fmt.Errorf("there's no workspace %s", ws)}
+			}
+			if err := placeInWorkspace(ctx, st, g, ws); err != nil {
 				return err
 			}
 		}
@@ -352,6 +389,9 @@ func (d *Daemon) nestGroup(ctx context.Context, id, parent string) error {
 			if parent == id {
 				return invalid("a group can't go inside itself")
 			}
+			if p, _ := st.Group(ctx, parent); p != nil && p.WorkspaceID != g.WorkspaceID {
+				return invalid("%q is in another workspace: move %q to that workspace first", p.Name, g.Name)
+			}
 			ids, err := family(ctx, st, id)
 			if err != nil {
 				return err
@@ -363,7 +403,7 @@ func (d *Daemon) nestGroup(ctx context.Context, id, parent string) error {
 		if g.ParentID == parent {
 			return nil
 		}
-		return st.SetGroupParent(ctx, id, parent, lastKey(ctx, st, parent)+10)
+		return st.SetGroupParent(ctx, id, parent, lastKey(ctx, st, g.WorkspaceID, parent)+10)
 	})
 }
 
@@ -386,22 +426,24 @@ func checkParent(ctx context.Context, st *store.Store, id string) error {
 	return nil
 }
 
-// lastKey is the largest sort key among parent's children ("" the top).
-func lastKey(ctx context.Context, st *store.Store, parent string) int {
+// lastKey is the largest sort key among parent's children ("" the top of
+// workspace ws).
+func lastKey(ctx context.Context, st *store.Store, ws, parent string) int {
 	groups, _ := st.Groups(ctx, true)
 	last := 0
 	for _, g := range groups {
-		if g.ParentID == parent && g.SortKey > last {
+		if g.ParentID == parent && (parent != "" || g.WorkspaceID == ws) && g.SortKey > last {
 			last = g.SortKey
 		}
 	}
 	return last
 }
 
-// createGroup makes a group, or with a path a folder: the path is made if
-// it's missing, before anything is saved.
-// Inside a parent, it starts in the parent's color unless one is given.
-func (d *Daemon) createGroup(ctx context.Context, name, color, path, parent string) (*core.Group, error) {
+// createGroup makes a group in workspace ws ("" the default), or with a path
+// a folder: the path is made if it's missing, before anything is saved.
+// Inside a parent, it's in the parent's workspace, and starts in the
+// parent's color unless one is given.
+func (d *Daemon) createGroup(ctx context.Context, ws, name, color, path, parent string) (*core.Group, error) {
 	color, err := groupColor(color)
 	if err != nil {
 		return nil, err
@@ -410,9 +452,18 @@ func (d *Daemon) createGroup(ctx context.Context, name, color, path, parent stri
 		if err := checkParent(ctx, d.store, parent); err != nil {
 			return nil, err
 		}
-		if p, err := d.store.Group(ctx, parent); err == nil && color == "" {
-			color = p.Color
+		if p, err := d.store.Group(ctx, parent); err == nil {
+			ws = p.WorkspaceID
+			if color == "" {
+				color = p.Color
+			}
 		}
+	}
+	if ws == "" {
+		ws = core.DefaultWorkspace
+	}
+	if _, err := liveWorkspace(ctx, d.store, ws); err != nil {
+		return nil, err
 	}
 	if path != "" {
 		if path, err = makeFolder(path); err != nil {
@@ -422,11 +473,11 @@ func (d *Daemon) createGroup(ctx context.Context, name, color, path, parent stri
 	var g *core.Group
 	err = d.store.WithTx(ctx, func(st *store.Store) error {
 		var err error
-		if g, err = st.CreateGroup(ctx, name, color); err != nil {
+		if g, err = st.CreateGroup(ctx, ws, name, color); err != nil {
 			return err
 		}
 		if parent != "" {
-			g.ParentID, g.SortKey = parent, lastKey(ctx, st, parent)+10
+			g.ParentID, g.SortKey = parent, lastKey(ctx, st, ws, parent)+10
 			if err := st.SetGroupParent(ctx, g.ID, parent, g.SortKey); err != nil {
 				return err
 			}
@@ -566,14 +617,15 @@ func (d *Daemon) moveGroup(ctx context.Context, id, after, before string) error 
 	if err != nil {
 		return err
 	}
-	// Groups move among their siblings: the same parent, or the top.
-	parent := ""
+	// Groups move among their siblings: the same parent, or the top of the
+	// same workspace.
+	parent, ws := "", ""
 	for _, g := range groups {
 		if g.ID == id {
-			parent = g.ParentID
+			parent, ws = g.ParentID, g.WorkspaceID
 		}
 	}
-	order := slices.DeleteFunc(slices.Clone(groups), func(g *core.Group) bool { return g.ParentID != parent })
+	order := slices.DeleteFunc(slices.Clone(groups), func(g *core.Group) bool { return g.ParentID != parent || g.WorkspaceID != ws })
 	sort.SliceStable(order, func(i, j int) bool { return order[i].SortKey < order[j].SortKey })
 	at := -1
 	for i, g := range order {

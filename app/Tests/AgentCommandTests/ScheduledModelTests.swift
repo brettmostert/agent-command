@@ -505,3 +505,36 @@ extension UsesSharedSpeech {
     #expect(model.newGroup == nil)
     #expect(made.count == 2)
 }
+
+// A job's workspace: its schedule group is there. The Group picker lists that
+// workspace's groups, and a new job starts in the workspace you're in.
+@MainActor @Test func theFormPutsAJobInAWorkspace() throws {
+    let board = try Board(jobs: [])
+    let model = board.model
+    let store = board.store
+    store.workspaces = [Workspace(id: "local", name: "mac"), Workspace(id: "w2", name: "Work", order: 20)]
+    store.groups = [SessionGroup(id: "api", name: "api", workspaceID: "local"), SessionGroup(id: "client", name: "client", workspaceID: "w2")]
+    store.showWorkspace(Workspace.key("", "w2"))
+    model.newJob()
+    #expect(model.draft?.workspaceID == "w2" && model.groupChoices.map(\.id) == ["client"])
+    #expect(model.workspaceChoices.map(\.id) == ["local", "w2"] && model.workspaceName("") == "mac (local)")
+    model.setGroup("client")
+    #expect(model.draft?.groupID == "client")
+    // Another workspace leaves a group that isn't in it.
+    model.setWorkspace("")
+    #expect(model.draft?.workspaceID == "" && model.draft?.groupID == "" && model.groupChoices.map(\.id) == ["api"])
+    model.setGroup("api")
+    model.setWorkspace("")
+    #expect(model.draft?.groupID == "api", "the same workspace keeps its group")
+    // A new group from the form is made in the job's workspace.
+    var asked: String?
+    model.makeGroup = { name, _, done in
+        asked = name
+        done(SessionGroup(id: "g-new", name: name, workspaceID: "w2"))
+    }
+    model.setWorkspace("w2")
+    model.startNewGroup(folder: false)
+    model.newGroup?.name = "Nightly"
+    model.createNewGroup()
+    #expect(asked == "Nightly" && model.draft?.groupID == "g-new" && model.draft?.workspaceID == "w2")
+}

@@ -453,6 +453,7 @@ func TestTheHostsTree(t *testing.T) {
 	r.b.add(remoteSession("r2", "web"))
 	r.b.change(func() {
 		r.b.groups = []*core.Group{{ID: "g1", Name: "Backend", SortKey: 1}, {ID: "g2", Name: "Docs", SortKey: 2}}
+		r.b.spaces = []*core.Workspace{{ID: core.DefaultWorkspace, Name: "studio"}, {ID: "w2", Name: "Work"}}
 		r.b.sets = []ipc.Set{{Type: ipc.EntitySet, ID: "set1", Parent: "g1"}, {Type: ipc.EntitySet, ID: "theirs", Parent: "g1", Host: "far"}}
 		r.b.inbox = []core.InboxItem{{ID: 7, SessionID: "r1", Kind: core.InboxQuestion, Text: "Which?", Options: []string{"a", "b"}, State: core.InboxOpen, At: t0}}
 		// One the host uses from yet another host: that host's to offer.
@@ -466,6 +467,9 @@ func TestTheHostsTree(t *testing.T) {
 	}
 	if len(tree.Groups) != 2 || tree.Groups[0].Host != "studio" || tree.Groups[0].Name != "Backend" || len(tree.Sets) != 1 || tree.Sets[0].Host != "studio" {
 		t.Errorf("groups %+v, sets %+v", tree.Groups, tree.Sets)
+	}
+	if len(tree.Workspaces) != 2 || tree.Workspaces[0].Host != "studio" || !tree.Workspaces[0].Default || tree.Workspaces[1].Name != "Work" {
+		t.Errorf("workspaces %+v", tree.Workspaces)
 	}
 	for id, want := range map[string]bool{"r1": true, "g1": true, "set1": true, "x1": false, "theirs": false, "nope": false, "": false} {
 		if _, ok := l.c.HostOf(id); ok != want {

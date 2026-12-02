@@ -19,7 +19,7 @@ const (
 )
 
 // keysHelp is the bottom line in the list.
-const keysHelp = "↑↓/jk move · enter attach (ctrl+] comes back) or fold · ←→ fold · a answer · n new · / filter · v view · s sort · S reverse · A archived · q quit"
+const keysHelp = "↑↓/jk move · enter attach (ctrl+] comes back) or fold · ←→ fold · a answer · n new · / filter · w workspace · v view · s sort · S reverse · A archived · q quit"
 
 // View draws the list in the whole terminal.
 func (m Model) View() tea.View {
@@ -62,6 +62,13 @@ func (m Model) title() string {
 	if m.needYou > 0 {
 		t += fmt.Sprintf(" · %d need you", m.needYou)
 	}
+	if w := m.view.Workspace; w != nil {
+		if ws := m.workspace(w.Host, w.ID); ws != nil {
+			t += " · " + ws.Core().Title()
+		}
+	} else if len(m.snap.Workspaces) > 1 {
+		t += " · all workspaces"
+	}
 	if m.view.mode() == "list" {
 		t += " · list"
 	}
@@ -88,6 +95,8 @@ func (m Model) lines(width int) []string {
 		switch {
 		case r.section != "":
 			line = bold + r.section + reset
+		case r.space != "":
+			line = "  " + bold + "▣ " + r.space + reset
 		case r.group != "":
 			fold := "  "
 			if r.isGroup() {

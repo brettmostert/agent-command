@@ -83,10 +83,12 @@ const (
 // Session is an acmd session. Its ID is stable while Claude's
 // session id changes on /clear, forks and moves into the background.
 type Session struct {
-	ID              string
-	Name            string
-	Description     string
-	GroupID         string
+	ID          string
+	Name        string
+	Description string
+	GroupID     string
+	// WorkspaceID is the workspace it's in: its group's, when it's in one.
+	WorkspaceID     string
 	NameSource      NameSource
 	Cwd             string
 	ClaudeSessionID string
@@ -193,6 +195,9 @@ type Group struct {
 	Host  string
 	Name  string
 	Color string
+	// WorkspaceID is the workspace it's in. A group inside another is in
+	// its parent's.
+	WorkspaceID string
 	// Path makes it a folder: new sessions and schedules in it start there.
 	// "" is a group, which has no path.
 	Path string
@@ -206,6 +211,35 @@ type Group struct {
 	CreatedAt  time.Time
 	ArchivedAt time.Time
 }
+
+// DefaultWorkspace is the default workspace's id. Every host has one: it
+// holds what has no other workspace, and it can't be archived.
+const DefaultWorkspace = "local"
+
+// Workspace is the top level: it holds groups, folders and the sessions in
+// no group. With a Path, new groups and sessions in it start there.
+type Workspace struct {
+	ID string
+	// Host is the Remote host it's on, for a host's tree; "" for this
+	// machine's. Ids are unique only within their host.
+	Host        string
+	Name        string
+	Description string
+	Path        string
+	Links       []Link
+	SortKey     int
+	CreatedAt   time.Time
+	ArchivedAt  time.Time
+}
+
+// Link is a workspace's link, to its docs or repos. Name is optional.
+type Link struct {
+	Name string `json:"name,omitempty"`
+	URL  string `json:"url"`
+}
+
+// IsDefault says whether w is its host's default workspace.
+func (w *Workspace) IsDefault() bool { return w.ID == DefaultWorkspace }
 
 // IsFolder says whether g is a folder: a group with a path.
 func (g *Group) IsFolder() bool { return g.Path != "" }
@@ -318,3 +352,36 @@ func (s *Session) Stopped() bool { return s.Status == StatusPaused || s.Status =
 
 // Ref names s on a command line: its id.
 func (s *Session) Ref() string { return s.ID }
+
+// Title is how clients name w: this machine's default as "studio (local)", a
+// host's as "studio (remote)", and a host's other workspaces with their host,
+// "Work · studio".
+func (w *Workspace) Title() string {
+	switch {
+	case w.IsDefault() && w.Host == "":
+		return w.Name + " (local)"
+	case w.IsDefault():
+		return w.Name + " (remote)"
+	case w.Host != "":
+		return w.Name + " · " + w.Host
+	}
+	return w.Name
+}
+
+// InWorkspace is what's in workspace id on host: its sessions and groups,
+// in their order.
+func InWorkspace(sessions []*Session, groups []*Group, host, id string) ([]*Session, []*Group) {
+	var ss []*Session
+	for _, s := range sessions {
+		if s.Host == host && s.WorkspaceID == id {
+			ss = append(ss, s)
+		}
+	}
+	var gs []*Group
+	for _, g := range groups {
+		if g.Host == host && g.WorkspaceID == id {
+			gs = append(gs, g)
+		}
+	}
+	return ss, gs
+}

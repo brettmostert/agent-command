@@ -22,7 +22,7 @@ const jobCols = `id, spec, cron, once_at, paused, created_at, updated_at, last_d
 // before it was set.
 func (s *Store) SaveJob(ctx context.Context, j *core.Job) error {
 	stored := j.JobSpec
-	stored.GroupID = "" // the schedule group's parent says it
+	stored.GroupID, stored.WorkspaceID = "", "" // the schedule group's parent and workspace say them
 	spec, err := json.Marshal(stored)
 	if err != nil {
 		return err
@@ -60,7 +60,8 @@ func (s *Store) Job(ctx context.Context, id string) (*core.Job, error) {
 	if err != nil {
 		return nil, err
 	}
-	j.GroupID, j.Version = parents[j.ID], JobVersion(j)
+	j.GroupID, j.WorkspaceID = parents[j.ID].group, parents[j.ID].workspace
+	j.Version = JobVersion(j)
 	runs, err := s.JobRuns(ctx, id, 1)
 	if err != nil {
 		return nil, err
@@ -96,7 +97,8 @@ func (s *Store) Jobs(ctx context.Context) ([]*core.Job, error) {
 		return nil, err
 	}
 	for _, j := range jobs {
-		j.GroupID, j.Version = parents[j.ID], JobVersion(j)
+		j.GroupID, j.WorkspaceID = parents[j.ID].group, parents[j.ID].workspace
+		j.Version = JobVersion(j)
 	}
 	last, err := s.q.QueryContext(ctx, `SELECT `+runCols+` FROM job_runs
 		WHERE id IN (SELECT max(id) FROM job_runs GROUP BY job_id)`)
@@ -119,23 +121,27 @@ func (s *Store) Jobs(ctx context.Context) ([]*core.Job, error) {
 
 // jobParents is where each job's schedule group is, by job: its parent
 // group ("" the top). A live schedule group wins over an archived one.
-func (s *Store) jobParents(ctx context.Context) (map[string]string, error) {
-	rows, err := s.q.QueryContext(ctx, `SELECT job_id, parent_id FROM groups WHERE job_id != ''
+func (s *Store) jobParents(ctx context.Context) (map[string]jobPlace, error) {
+	rows, err := s.q.QueryContext(ctx, `SELECT job_id, parent_id, workspace_id FROM groups WHERE job_id != ''
 		ORDER BY archived_at = 0, created_at`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := map[string]string{}
+	out := map[string]jobPlace{}
 	for rows.Next() {
-		var job, parent string
-		if err := rows.Scan(&job, &parent); err != nil {
+		var job string
+		var p jobPlace
+		if err := rows.Scan(&job, &p.group, &p.workspace); err != nil {
 			return nil, err
 		}
-		out[job] = parent
+		out[job] = p
 	}
 	return out, rows.Err()
 }
+
+// jobPlace is where a job's schedule group is: its parent and workspace.
+type jobPlace struct{ group, workspace string }
 
 // NoteRunArchived says, on the latest run that started session id, that
 // auto-archive archived it.

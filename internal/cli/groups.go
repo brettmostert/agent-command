@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -16,21 +17,30 @@ import (
 func newGroupCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "group", Short: "Manage session groups"}
 	cmd.AddCommand(newGroupListCmd(), newGroupCreateCmd(), newGroupRenameCmd(), newGroupColorCmd(), newGroupPathCmd(), newGroupNestCmd(),
-		newGroupDeleteCmd(), newGroupArchiveCmd(), newGroupUnarchiveCmd(), newGroupFindCmd())
+		newGroupDeleteCmd(), newGroupArchiveCmd(), newGroupUnarchiveCmd(), newGroupFindCmd(), newGroupWorkspaceCmd())
 	return cmd
 }
 
 func newGroupListCmd() *cobra.Command {
 	var archived bool
+	var workspace string
 	cmd := &cobra.Command{
 		Use:   "list",
-		Short: "List groups",
+		Short: "List groups, by workspace",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return withClient(cmd.Context(), func(_ *client, snap snapshot) error {
+				if workspace != "" {
+					if _, err := resolveWorkspace(snap, workspace); err != nil {
+						return err
+					}
+				}
+				shows := func(g *core.Group) bool {
+					return (g.ArchivedAt.IsZero() || archived) && (workspace == "" || g.Host == "" && g.WorkspaceID == workspace)
+				}
 				groups := []*ipc.Group{} // the daemon's, in order
 				for _, g := range snap.Groups {
-					if g.ArchivedAt.IsZero() || archived {
+					if shows(g) {
 						for _, w := range snap.Snapshot.Groups {
 							if w.ID == g.ID {
 								groups = append(groups, w)
@@ -48,9 +58,13 @@ func newGroupListCmd() *cobra.Command {
 					}
 				}
 				tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
-				fmt.Fprintln(tw, "ID\tKIND\tGROUP\tCOLOR\tSESSIONS\tPATH\tSTATE")
+				fmt.Fprintln(tw, "ID\tKIND\tGROUP\tWORKSPACE\tCOLOR\tSESSIONS\tPATH\tSTATE")
+				spaces := map[[2]string]string{}
+				for _, w := range snap.Workspaces {
+					spaces[[2]string{w.Host, w.ID}] = w.Title()
+				}
 				for _, g := range nestedOrder(snap.Groups) {
-					if !g.ArchivedAt.IsZero() && !archived {
+					if !shows(g) {
 						continue
 					}
 					name := g.Name
@@ -61,13 +75,15 @@ func newGroupListCmd() *cobra.Command {
 					if !g.ArchivedAt.IsZero() {
 						state = "archived"
 					}
-					fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%s\t%s\n", g.ID, g.KindMark(), name, g.Color, counts[g.ID], tildeHome(g.Path), state)
+					fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s\n", g.ID, g.KindMark(), name, spaces[[2]string{g.Host, g.WorkspaceID}], g.Color,
+						counts[g.ID], tildeHome(g.Path), state)
 				}
 				return tw.Flush()
 			})
 		},
 	}
 	cmd.Flags().BoolVar(&archived, "archived", false, "include archived groups")
+	cmd.Flags().StringVar(&workspace, "workspace", "", "only this workspace's groups, by id")
 	return cmd
 }
 
@@ -124,10 +140,10 @@ func newGroupNestCmd() *cobra.Command {
 }
 
 func newGroupCreateCmd() *cobra.Command {
-	var color, folder, parentID string
+	var color, folder, parentID, workspace string
 	cmd := &cobra.Command{
 		Use:   "create <name>",
-		Short: "Create a group, or with --folder a folder",
+		Short: "Create a group, or with --folder a folder, in a workspace",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			path, err := folderPath(folder)
@@ -143,8 +159,12 @@ func newGroupCreateCmd() *cobra.Command {
 					}
 					parent = p.ID
 				}
+				ws, err := workspaceFlag(snap, workspace)
+				if err != nil {
+					return err
+				}
 				var g ipc.Group
-				if err := c.mutate(ipc.Mutation{Kind: ipc.MutGroupCreate, Text: args[0], Color: color, Path: path, ParentID: parent}, &g); err != nil {
+				if err := c.mutate(ipc.Mutation{Kind: ipc.MutGroupCreate, Text: args[0], Color: color, Path: path, ParentID: parent, WorkspaceID: ws}, &g); err != nil {
 					return err
 				}
 				if g.Path != "" {
@@ -158,7 +178,8 @@ func newGroupCreateCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&color, "color", "", "a theme color (blue, magenta, cyan, yellow, green, red, bright-<one>), a fixed one (orange, teal, pink…), or #RRGGBB (default: the next theme color)")
 	cmd.Flags().StringVar(&folder, "folder", "", "make it a folder at this path, made if it's missing: new sessions in it start there")
-	cmd.Flags().StringVar(&parentID, "parent", "", "make it inside this group, by id (two levels deep); it starts in the parent's color")
+	cmd.Flags().StringVar(&parentID, "parent", "", "make it inside this group, by id (two levels deep); it starts in the parent's color and is in its workspace")
+	cmd.Flags().StringVar(&workspace, "workspace", "", "the workspace it's in, by id (default: the default workspace)")
 	return cmd
 }
 
@@ -296,10 +317,10 @@ func groupSessions(snap snapshot, g *core.Group) (n, running int) {
 
 func newGroupUnarchiveCmd() *cobra.Command {
 	var sessions bool
-	var as string
+	var as, workspace string
 	cmd := &cobra.Command{
 		Use:   "unarchive <group id>",
-		Short: "Bring an archived group back",
+		Short: "Bring an archived group back, in its workspace or another",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return withClient(cmd.Context(), func(c *client, snap snapshot) error {
@@ -310,10 +331,19 @@ func newGroupUnarchiveCmd() *cobra.Command {
 				if g.ArchivedAt.IsZero() {
 					return fmt.Errorf("%s isn't archived", g.Name)
 				}
-				err = c.mutate(ipc.Mutation{Kind: ipc.MutGroupUnarchive, GroupID: g.ID, Flag: sessions, Host: g.Host, Text: as}, nil)
+				m := ipc.Mutation{Kind: ipc.MutGroupUnarchive, GroupID: g.ID, Flag: sessions, Host: g.Host, Text: as}
+				if workspace != "" {
+					if g.Host != "" {
+						return errors.New("--workspace is for this machine's groups: use --host for a host's")
+					}
+					if m.WorkspaceID, err = workspaceFlag(snap, workspace); err != nil {
+						return err
+					}
+				}
+				err = c.mutate(m, nil)
 				if as == "" && hasCode(err, ipc.CodeConflict) {
 					for _, x := range snap.Groups {
-						if x.Host == g.Host && x.ArchivedAt.IsZero() && strings.EqualFold(x.Name, g.Name) {
+						if x.Host == g.Host && x.WorkspaceID == cmp.Or(m.WorkspaceID, g.WorkspaceID) && x.ArchivedAt.IsZero() && strings.EqualFold(x.Name, g.Name) {
 							return fmt.Errorf("can't unarchive %s: the group %s (%s) has that name. Unarchive it under a new one: acmd group unarchive %s --as %s",
 								g.Name, x.Name, x.ID, shellQuote(g.ID), shellQuote(g.Name+" 2"))
 						}
@@ -325,5 +355,6 @@ func newGroupUnarchiveCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&sessions, "sessions", false, "also unarchive the group's sessions (as paused)")
 	cmd.Flags().StringVar(&as, "as", "", "bring it back under this name (when another group has taken its own)")
+	cmd.Flags().StringVar(&workspace, "workspace", "", "bring it back at the top of this workspace instead, by id")
 	return cmd
 }

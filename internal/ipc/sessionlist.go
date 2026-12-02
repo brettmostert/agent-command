@@ -35,6 +35,8 @@ type SessionFilter struct {
 	Harness []string `json:"harness,omitempty"`
 	// Group is group ids.
 	Group []string `json:"group,omitempty"`
+	// Workspace is workspace ids.
+	Workspace []string `json:"workspace,omitempty"`
 	// Status is statuses ("busy", "waiting").
 	Status []string `json:"status,omitempty"`
 	// Archived includes archived sessions.
@@ -64,6 +66,9 @@ func (f SessionFilter) Match(s *core.Session) bool {
 		return false
 	}
 	if len(f.Group) > 0 && !slices.Contains(f.Group, s.GroupID) {
+		return false
+	}
+	if len(f.Workspace) > 0 && !slices.Contains(f.Workspace, s.WorkspaceID) {
 		return false
 	}
 	return len(f.Status) == 0 || slices.Contains(f.Status, string(s.Status))

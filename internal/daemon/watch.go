@@ -69,8 +69,23 @@ func (d *Daemon) newSession(ctx context.Context, req ipc.NewRequest) (*core.Sess
 		s   *core.Session
 		err error
 	)
+	if req.GroupID == "" && req.WorkspaceID != "" {
+		d.mu.Lock()
+		_, err := liveWorkspace(ctx, d.store, req.WorkspaceID)
+		d.mu.Unlock()
+		if err != nil {
+			return nil, err
+		}
+	}
 	if req.Cwd == "" && req.Resume == "" {
 		req.Cwd = d.folderPath(ctx, req.GroupID) // a folder's: it starts there
+		if req.Cwd == "" {                       // else its workspace's, made if it's gone
+			if path := d.workspacePath(ctx, d.workspaceOfGroup(ctx, req.GroupID, req.WorkspaceID)); path != "" {
+				if req.Cwd, err = makeFolder(path); err != nil {
+					return nil, err
+				}
+			}
+		}
 	}
 	switch {
 	case req.Resume != "":

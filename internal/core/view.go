@@ -363,3 +363,72 @@ func NextAttention(sessions []*Session, shown string) *Session {
 	}
 	return best
 }
+
+// WorkspaceBlock is one workspace's part of the list, laid out on its own.
+// Workspace is nil for what a host sends with no workspace it knows.
+type WorkspaceBlock struct {
+	Workspace *Workspace
+	Host      string
+	Rows      []Row
+}
+
+// LayoutByWorkspace lays each workspace out as Layout does, in order: each
+// host's (this machine's first), by their order. An archived workspace shows
+// only with the archive. One with nothing to show is left out, unless
+// keepEmpty, as a picker that names every workspace wants.
+func LayoutByWorkspace(sessions []*Session, groups []*Group, workspaces []*Workspace, vs ViewState, keepEmpty bool) []WorkspaceBlock {
+	var hosts []string
+	addHost := func(h string) {
+		for _, x := range hosts {
+			if x == h {
+				return
+			}
+		}
+		hosts = append(hosts, h)
+	}
+	addHost("")
+	for _, w := range workspaces {
+		addHost(w.Host)
+	}
+	for _, s := range sessions {
+		addHost(s.Host)
+	}
+	known := map[[2]string]bool{}
+	for _, w := range workspaces {
+		known[[2]string{w.Host, w.ID}] = true
+	}
+	var out []WorkspaceBlock
+	for _, host := range hosts {
+		var mine []*Workspace
+		for _, w := range workspaces {
+			if w.Host == host && (w.ArchivedAt.IsZero() || vs.ShowArchived) {
+				mine = append(mine, w)
+			}
+		}
+		sort.SliceStable(mine, func(i, j int) bool { return mine[i].SortKey < mine[j].SortKey })
+		for _, w := range mine {
+			ss, gs := InWorkspace(sessions, groups, host, w.ID)
+			rows := Layout(ss, gs, vs)
+			if len(rows) > 0 || keepEmpty {
+				out = append(out, WorkspaceBlock{Workspace: w, Host: host, Rows: rows})
+			}
+		}
+		// What names no workspace the host sent: a host from before them.
+		var ss []*Session
+		for _, s := range sessions {
+			if s.Host == host && !known[[2]string{host, s.WorkspaceID}] {
+				ss = append(ss, s)
+			}
+		}
+		var gs []*Group
+		for _, g := range groups {
+			if g.Host == host && !known[[2]string{host, g.WorkspaceID}] {
+				gs = append(gs, g)
+			}
+		}
+		if rows := Layout(ss, gs, vs); len(rows) > 0 {
+			out = append(out, WorkspaceBlock{Host: host, Rows: rows})
+		}
+	}
+	return out
+}

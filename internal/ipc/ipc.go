@@ -230,6 +230,9 @@ type JobCheck struct {
 type Snapshot struct {
 	Sessions []*Session `json:"sessions"`
 	Groups   []*Group   `json:"groups"`
+	// Workspaces are each host's workspaces, archived ones too, in order:
+	// this machine's, then each known host's.
+	Workspaces []*Workspace `json:"workspaces,omitempty"`
 	// Sets are the sets, oldest first. Their sessions are in Sessions.
 	Sets []Set `json:"sets,omitempty"`
 	// Others are entities of types with no list of their own (design 7.2):
@@ -294,21 +297,29 @@ const (
 	MutDescribe       = "session.describe"  // ID, Text
 	MutArchive        = "session.archive"   // ID
 	MutFinish         = "session.finish"    // ID: stop it (claude stop) and mark it finished
-	MutUnarchive      = "session.unarchive" // ID
-	MutMove           = "session.move"      // IDs, GroupID
-	MutGroupCreate    = "group.create"      // Text (name), Color -> returns the group
+	MutUnarchive      = "session.unarchive" // ID; WorkspaceID: come back in that workspace's No group instead
+	MutMove           = "session.move"      // IDs, GroupID; with no group, WorkspaceID ("" their own): its No group
+	MutGroupCreate    = "group.create"      // Text (name), Color, WorkspaceID ("" the default) -> returns the group
 	MutGroupRename    = "group.rename"      // GroupID, Text
 	MutGroupColor     = "group.color"       // GroupID, Color: a theme color, bright-<one>, fixed-<name> or #RRGGBB (core.NormalizeColor)
 	MutGroupPath      = "group.path"        // GroupID, Path: make it a folder, or ("") a group
 	MutGroupNest      = "group.nest"        // GroupID, ParentID: put it inside a group, or ("") at the top
 	MutGroupDelete    = "group.delete"      // GroupID
 	MutGroupArchive   = "group.archive"     // GroupID (archives its sessions too)
-	MutGroupUnarchive = "group.unarchive"   // GroupID, Flag = also unarchive sessions, Text = come back under this name
+	MutGroupUnarchive = "group.unarchive"   // GroupID, Flag = also unarchive sessions, Text = come back under this name, WorkspaceID = in that workspace instead
 	MutGroupMove      = "group.move"        // GroupID, After or Before: the group it goes next to
-	MutInboxRead      = "inbox.read"        // ItemIDs, Flag = read (else unread)
-	MutInboxDismiss   = "inbox.dismiss"     // ItemIDs: take them out of the queue
-	MutPurge          = "session.purge"     // IDs: archived sessions to delete for good, with an archived group each leaves empty; the agent's conversation is kept
-	MutRemote         = "session.remote"    // ID, Flag = Remote: clients of Hosting may see and use it
+	MutGroupWorkspace = "group.workspace"   // GroupID, WorkspaceID: move it, at the top, with what's in it
+	// Workspaces: the top level. Every host has a default one.
+	MutWorkspaceCreate    = "workspace.create"    // Text (name), Description, Path, Links -> returns the workspace
+	MutWorkspaceEdit      = "workspace.edit"      // WorkspaceID, Text (name), Description, Path, Links: all of them
+	MutWorkspaceArchive   = "workspace.archive"   // WorkspaceID (archives its groups and sessions too)
+	MutWorkspaceUnarchive = "workspace.unarchive" // WorkspaceID, Flag = also unarchive sessions, Text = come back under this name
+	MutWorkspaceMove      = "workspace.move"      // WorkspaceID, After or Before: the workspace it goes next to
+	MutWorkspacePurge     = "workspace.purge"     // WorkspaceID: an archived workspace with nothing left in it, for good
+	MutInboxRead          = "inbox.read"          // ItemIDs, Flag = read (else unread)
+	MutInboxDismiss       = "inbox.dismiss"       // ItemIDs: take them out of the queue
+	MutPurge              = "session.purge"       // IDs: archived sessions to delete for good, with an archived group each leaves empty; the agent's conversation is kept
+	MutRemote             = "session.remote"      // ID, Flag = Remote: clients of Hosting may see and use it
 	// Sets: sessions made together by splitting panes (section 7 of the
 	// design). A session is in one set at most; a set has at least two
 	// sessions, all in one group and on one host, and ends when one is left.
@@ -357,10 +368,16 @@ type Mutation struct {
 	// ParentID is the group a group goes inside, for group.create and
 	// group.nest; "" is the top.
 	ParentID string `json:"parent_id,omitempty"`
-	Flag     bool   `json:"flag,omitempty"`
-	SetID    string `json:"set_id,omitempty"`
-	After    string `json:"after,omitempty"`
-	Before   string `json:"before,omitempty"`
+	// WorkspaceID is the workspace it acts on, or where things go.
+	WorkspaceID string `json:"workspace_id,omitempty"`
+	// Description and Links are a workspace's, for workspace.create and
+	// workspace.edit.
+	Description string      `json:"description,omitempty"`
+	Links       []core.Link `json:"links,omitempty"`
+	Flag        bool        `json:"flag,omitempty"`
+	SetID       string      `json:"set_id,omitempty"`
+	After       string      `json:"after,omitempty"`
+	Before      string      `json:"before,omitempty"`
 	// Host is the machine its group, set and neighbor are on, and the one
 	// a mutation with no targets is for (the group kinds, a new group): a
 	// known Remote host's name, or "" for this machine. A host is always
@@ -433,7 +450,10 @@ type WatchResponse struct {
 // the group and folder; ShowIn is the view that switches to it ("" = none).
 type NewRequest struct {
 	GroupID string `json:"group_id,omitempty"`
-	Cwd     string `json:"cwd"`
+	// WorkspaceID is the workspace it goes in when it's in no group; "" is
+	// the default. In a group, it's the group's.
+	WorkspaceID string `json:"workspace_id,omitempty"`
+	Cwd         string `json:"cwd"`
 	// HarnessID is the harness it runs in; with none, HarnessKind
 	// "terminal" is a terminal, and another kind (or none) its default
 	// harness (Harnesses.Default for none).

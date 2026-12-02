@@ -37,6 +37,20 @@ nonisolated enum PaletteAction: Equatable {
     case clearGroupPath(String)
     /// Puts a group inside another, by keys; nil is the top.
     case nestGroup(String, into: String?)
+    /// Shows one workspace in the sidebar, by key; nil shows them all.
+    case showWorkspace(String?)
+    /// Asks for a new workspace's name, description, folder and links.
+    case newWorkspace
+    /// Edits a workspace, by key.
+    case editWorkspace(String)
+    /// Asks, then archives a workspace and what's in it, by key.
+    case archiveWorkspace(String)
+    /// Moves sessions to a workspace's No group, by its key.
+    case moveToWorkspace([Session], workspace: String)
+    /// Moves a group, with what's in it, to a workspace's top, by keys.
+    case moveGroupToWorkspace(String, workspace: String)
+    /// Opens a workspace's link.
+    case openLink(WorkspaceLink)
     case closePane
     case focus(FocusDirection)
     case equalizePanes
@@ -100,6 +114,9 @@ struct PaletteState {
     var group: SessionGroup?
     /// The group you focused.
     var focusedGroup: SessionGroup?
+    /// The live workspaces, and the one the sidebar shows (nil: all of them).
+    var workspaces: [Workspace] = []
+    var shownWorkspace: Workspace?
     /// What this app has muted.
     var muted = MuteList()
     var paneCount = 0
@@ -177,6 +194,7 @@ enum Palette {
             list += remoteEntries(targets, section: section, keys: keys)
             list += muteEntries(targets, section: section, state: state)
             list += groupEntries(targets, section: section, groups: state.groups)
+            list += workspaceEntries(targets, section: section, state: state)
         }
         if let session = current {
             let section = "\(session.harnessTitle) session"
@@ -185,6 +203,7 @@ enum Palette {
             list += remoteEntries([session], section: section, keys: keys)
             list += muteEntries([session], section: section, state: state)
             list += groupEntries([session], section: section, groups: state.groups)
+            list += workspaceEntries([session], section: section, state: state)
             if state.setMembers.contains(where: { $0.contains(session.id) }) {
                 list.append(PaletteEntry(section: section, title: "Move out of set", action: .moveOut(sessionID: session.id)))
             }
@@ -201,6 +220,7 @@ enum Palette {
             }
         }
         list += groupCommands(state)
+        list += workspaceCommands(state)
         if state.needsYou {
             list.append(PaletteEntry(section: "Go to", title: "Next needing attention", shortcut: keys.label(.nextAttention), action: .nextAttention))
         }
@@ -319,7 +339,51 @@ enum Palette {
         case .group:
             break // its parent mutes it
         }
+        for space in SidebarLayout.workspaces(for: group, in: state.workspaces) {
+            list.append(PaletteEntry(section: "Groups", title: "Move \(group.title) to workspace \(space.title)", key: group.key + "\u{1F}" + space.key,
+                                     action: .moveGroupToWorkspace(group.key, workspace: space.key)))
+        }
         list.append(PaletteEntry(section: "Groups", title: "Archive group \(group.title)…", key: group.key, action: .archiveGroup(group.key)))
+        return list
+    }
+
+    /// Moving sessions to each workspace's No group on their host, but the one
+    /// they're all in already. None when one is a scheduled job's run.
+    static func workspaceEntries(_ sessions: [Session], section: String, state: PaletteState) -> [PaletteEntry] {
+        guard let first = sessions.first, Set(sessions.map(\.hostName)).count == 1,
+              !sessions.contains(where: { SidebarLayout.inScheduleGroup($0, groups: state.groups) }) else { return [] }
+        let here = SidebarLayout.orderedWorkspaces(state.workspaces).filter { $0.host == first.hostName }
+        guard here.count > 1 else { return [] }
+        return here.filter { space in !sessions.allSatisfy { $0.workspaceKey == space.key && $0.groupKey == nil } }.map { space in
+            PaletteEntry(section: section, title: "Move to workspace \(space.title)", key: space.key,
+                         action: .moveToWorkspace(sessions, workspace: space.key))
+        }
+    }
+
+    /// Showing one workspace or all of them, a new one, and for the one shown,
+    /// its links, Edit and Archive.
+    static func workspaceCommands(_ state: PaletteState) -> [PaletteEntry] {
+        var list: [PaletteEntry] = []
+        let live = SidebarLayout.orderedWorkspaces(state.workspaces)
+        if state.shownWorkspace != nil {
+            list.append(PaletteEntry(section: "Workspaces", title: "Show all workspaces", action: .showWorkspace(nil)))
+        }
+        for space in live where space.key != state.shownWorkspace?.key {
+            list.append(PaletteEntry(section: "Workspaces", title: "Show \(space.title)", key: space.key, action: .showWorkspace(space.key)))
+        }
+        list.append(PaletteEntry(section: "Workspaces", title: "New workspace…", action: .newWorkspace))
+        if let shown = state.shownWorkspace {
+            for link in shown.links {
+                list.append(PaletteEntry(section: "Workspaces", title: "Open \(link.title)", key: link.url, action: .openLink(link)))
+            }
+            if shown.host.isEmpty {
+                list.append(PaletteEntry(section: "Workspaces", title: "Edit \(shown.title)…", key: shown.key, action: .editWorkspace(shown.key)))
+            }
+            if !shown.isDefault {
+                list.append(PaletteEntry(section: "Workspaces", title: "Archive workspace \(shown.title)…", key: shown.key,
+                                         action: .archiveWorkspace(shown.key)))
+            }
+        }
         return list
     }
 
@@ -350,6 +414,23 @@ enum Palette {
                 "To keep a session, move it out first. " + archive.note)
     }
 
+    /// The question and note of the alert that confirms archiving a workspace:
+    /// its groups and sessions go too.
+    static func workspaceArchivePrompt(_ workspace: Workspace, groups: Int, sessions: [Session]) -> (title: String, note: String) {
+        func count(_ n: Int, _ one: String) -> String { n == 1 ? "its 1 \(one)" : "its \(n) \(one)s" }
+        let what = [groups > 0 ? count(groups, "group") : nil, sessions.isEmpty ? nil : count(sessions.count, "session")].compactMap { $0 }
+        let title = what.isEmpty ? "Archive \(workspace.title)?" : "Archive \(workspace.title) and \(what.joined(separator: " and "))?"
+        var notes: [String] = []
+        let running = sessions.filter { !["paused", "finished"].contains($0.status) }.count
+        if running > 0 { notes.append(running == 1 ? "1 running session will be stopped." : "\(running) running sessions will be stopped.") }
+        if sessions.contains(where: \.isTerminal) {
+            notes.append("Terminals end, along with everything running in them, and can't be brought back.")
+        }
+        notes.append("You can unarchive the workspace, with its groups and sessions, from the Archived section.")
+        if !workspace.host.isEmpty { notes.append("It's archived on \(workspace.host), its host.") }
+        return (title, notes.joined(separator: " "))
+    }
+
     /// The question and note of the alert that confirms deleting an archived
     /// session for good.
     static func purgePrompt(_ session: Session) -> (title: String, note: String) {
@@ -359,10 +440,11 @@ enum Palette {
     }
 
     /// The question and note of the alert that confirms Clear Archive.
-    static func clearArchivePrompt(sessions: Int, groups: Int) -> (title: String, note: String) {
+    static func clearArchivePrompt(sessions: Int, groups: Int, workspaces: Int = 0) -> (title: String, note: String) {
         func count(_ n: Int, _ one: String) -> String { n == 1 ? "1 \(one)" : "\(n) \(one)s" }
-        let what = [sessions > 0 ? count(sessions, "archived session") : nil, groups > 0 ? count(groups, "empty archived group") : nil]
-            .compactMap { $0 }.joined(separator: " and ")
+        let parts = [sessions > 0 ? count(sessions, "archived session") : nil, groups > 0 ? count(groups, "empty archived group") : nil,
+                     workspaces > 0 ? count(workspaces, "archived workspace") : nil].compactMap { $0 }
+        let what = parts.count > 2 ? parts.dropLast().joined(separator: ", ") + " and " + parts.last! : parts.joined(separator: " and ")
         return ("Delete \(what) for good?",
                 "This can't be undone. Agents' conversations are kept, so you can still resume them from Resume session. " +
                 "acmd also clears what's been archived longer than archive.clear_after, 14 days unless you change it.")

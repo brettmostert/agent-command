@@ -29,6 +29,7 @@ import (
 type newOptions struct {
 	group       string // a group's id
 	newGroup    string // a group to make, by name
+	workspace   string // a workspace's id, for one in no group or a new group
 	cwd         string
 	name        string
 	description string
@@ -83,7 +84,7 @@ func newNewCmd() *cobra.Command {
 			if o.group != "" && o.newGroup != "" {
 				return usageError{errors.New("give --group (a group's id) or --new-group (a name), not both")}
 			}
-			if o.cwd == "" && o.group == "" && o.newGroup == "" {
+			if o.cwd == "" && o.group == "" && o.newGroup == "" && o.workspace == "" {
 				o.cwd = defaultCwd()
 			}
 			s, err := startSession(cmd.Context(), o)
@@ -97,6 +98,7 @@ func newNewCmd() *cobra.Command {
 	f := cmd.Flags()
 	f.StringVar(&o.group, "group", "", "the group to put it in, by id (acmd group find <name> finds it)")
 	f.StringVar(&o.newGroup, "new-group", "", "make a group with this name, and put it in")
+	f.StringVar(&o.workspace, "workspace", "", "the workspace to put it in, by id, when it's in no group or a new group (default: the default workspace)")
 	f.StringVar(&o.cwd, "cwd", "", "folder to start in (default: the current folder)")
 	f.StringVar(&o.name, "name", "", "session name (default: the agent's)")
 	f.StringVar(&o.description, "description", "", "session description")
@@ -200,6 +202,19 @@ func defaultCwd() string {
 	return wd
 }
 
+// workspacePath is workspace id's path in snap ("" the default's), or "".
+func workspacePath(snap snapshot, id string) string {
+	if id == "" {
+		id = core.DefaultWorkspace
+	}
+	for _, w := range snap.Workspaces {
+		if w.Host == "" && w.ID == id {
+			return w.Path
+		}
+	}
+	return ""
+}
+
 // startOnHost asks the daemon (this machine's, or with --host the host's) to
 // start the session in dir.
 func startOnHost(ctx context.Context, o newOptions, dir string) (*core.Session, error) {
@@ -210,15 +225,22 @@ func startOnHost(ctx context.Context, o newOptions, dir string) (*core.Session, 
 		if req.HarnessID, req.HarnessKind, err = pickHarness(harnessChoices(snap.Harnesses), o.harness); err != nil {
 			return err
 		}
+		ws, err := workspaceFlag(snap, o.workspace)
+		if err != nil {
+			return err
+		}
+		req.WorkspaceID = ws
 		if o.group != "" || o.newGroup != "" {
-			g, err := groupFor(c, snap, o.group, o.newGroup, "")
+			g, err := groupIn(c, snap, o.group, o.newGroup, ws, "")
 			if err != nil {
 				return err
 			}
-			req.GroupID = g.ID
-			if req.Cwd == "" && !g.IsFolder() {
+			req.GroupID, req.WorkspaceID = g.ID, g.WorkspaceID
+			if req.Cwd == "" && !g.IsFolder() && workspacePath(snap, g.WorkspaceID) == "" {
 				req.Cwd = defaultCwd()
 			}
+		} else if req.Cwd == "" && workspacePath(snap, ws) == "" {
+			req.Cwd = defaultCwd()
 		}
 		// An empty Cwd here is a folder's: the daemon starts it at the folder's path.
 		return c.call(ipc.OpNew, req, &s)

@@ -24,6 +24,7 @@ private let groups = [
 private func render(_ rows: [SidebarRow]) -> String {
     rows.map { row in
         switch row {
+        case .workspace(let h): "<\(h.workspace.name)\(h.collapsed ? "+" : "")>"
         case .header(let h): "[\(h.group.name)\(h.collapsed ? "+" : "")]"
         case .noGroup(let h): "[\(h.title)]"
         case .session(let s, _, _): s.id
@@ -283,6 +284,7 @@ extension UsesSharedSpeech {
                                   sets: [], options: SidebarOptions())
     let titles = rows.compactMap { row -> String? in
         switch row {
+        case .workspace(let h): h.workspace.title
         case .header(let h): h.group.title
         case .noGroup(let h): h.title
         case .session: nil
@@ -335,6 +337,7 @@ extension UsesSharedSpeech.GroupCallsTests {
         var current = ""
         for row in rows {
             switch row {
+            case .workspace(let h): current = h.dropKey
             case .header(let h): current = h.group.key
             case .noGroup(let h): current = h.dropKey
             case .session(let s, _, _): under[current, default: []].append(s.id)

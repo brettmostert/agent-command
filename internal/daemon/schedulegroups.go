@@ -20,21 +20,26 @@ func errScheduleGroup(g *core.Group) error {
 }
 
 // scheduleGroup is job j's schedule group, made if it's gone, brought back if
-// it's archived, and named after the job, inside parent. A parent that can't
-// hold it (gone, archived, or not at the top) puts it at the top. d.mu is held.
-func (d *Daemon) scheduleGroup(ctx context.Context, st *store.Store, j *core.Job, parent string) (*core.Group, error) {
+// it's archived, and named after the job, inside parent, or at the top of
+// workspace ws. A parent that can't hold it (gone, archived, or not at the
+// top) puts it at the top; a workspace that's gone or archived puts it in
+// the default one. d.mu is held.
+func (d *Daemon) scheduleGroup(ctx context.Context, st *store.Store, j *core.Job, ws, parent string) (*core.Group, error) {
 	var color string
 	if parent != "" {
 		p, err := st.Group(ctx, parent)
 		if err != nil || !p.ArchivedAt.IsZero() || p.ParentID != "" || p.IsSchedule() {
 			parent = ""
 		} else {
-			color = p.Color
+			color, ws = p.Color, p.WorkspaceID
 		}
+	}
+	if w, err := st.Workspace(ctx, ws); err != nil || !w.ArchivedAt.IsZero() {
+		ws = core.DefaultWorkspace
 	}
 	g, err := st.JobGroup(ctx, j.ID)
 	if errors.Is(err, store.ErrNotFound) {
-		return st.CreateScheduleGroup(ctx, j.ID, j.Name, color, parent)
+		return st.CreateScheduleGroup(ctx, j.ID, j.Name, color, ws, parent)
 	}
 	if err != nil {
 		return nil, err
@@ -51,12 +56,15 @@ func (d *Daemon) scheduleGroup(ctx context.Context, st *store.Store, j *core.Job
 		}
 		g.Name = j.Name
 	}
-	if g.ParentID != parent {
-		key := lastKey(ctx, st, parent) + 10
+	if g.ParentID != parent || g.WorkspaceID != ws {
+		key := lastKey(ctx, st, ws, parent) + 10
 		if err := st.SetGroupParent(ctx, g.ID, parent, key); err != nil {
 			return nil, err
 		}
-		g.ParentID, g.SortKey = parent, key
+		if err := st.SetGroupWorkspace(ctx, ws, g.ID); err != nil {
+			return nil, err
+		}
+		g.ParentID, g.SortKey, g.WorkspaceID = parent, key, ws
 	}
 	return g, nil
 }
@@ -116,10 +124,16 @@ func checkMove(ctx context.Context, st *store.Store, from, to string) error {
 	return nil
 }
 
-// checkSessionsMove checks moving sessions ids to group to.
-func checkSessionsMove(ctx context.Context, st *store.Store, to string, ids []string) error {
+// checkSessionsMove checks moving sessions ids to group to, or with none,
+// to workspace ws's No group.
+func checkSessionsMove(ctx context.Context, st *store.Store, ws, to string, ids []string) error {
 	if g := scheduleOf(ctx, st, to); g != nil {
 		return errScheduleGroup(g)
+	}
+	if to == "" && ws != "" {
+		if _, err := liveWorkspace(ctx, st, ws); err != nil {
+			return err
+		}
 	}
 	for _, id := range ids {
 		s, err := st.Session(ctx, id)

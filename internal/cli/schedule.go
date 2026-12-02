@@ -99,7 +99,7 @@ func newScheduleShowCmd() *cobra.Command {
 // jobFlags are the flags add and edit share.
 type jobFlags struct {
 	cron, once, prompt, promptFile, description string
-	folder, worktree, harness, group            string
+	folder, worktree, harness, group, workspace string
 	set, unset                                  []string
 	runMissed, wake, autoArchive                bool
 }
@@ -115,6 +115,7 @@ func (f *jobFlags) bind(cmd *cobra.Command) {
 	fl.StringVar(&f.worktree, "worktree", "", "run in a new git worktree of this folder's repo")
 	fl.StringVar(&f.harness, "harness", "", "the harness that runs it, by name, or a kind for its default (default: the default harness)")
 	fl.StringVar(&f.group, "group", "", `the id of the top-level group or folder its schedule group goes in ("" at the top)`)
+	fl.StringVar(&f.workspace, "workspace", "", "the workspace its schedule group is in, at the top, by id (default: the default workspace; a --group's own)")
 	fl.StringArrayVar(&f.set, "set", nil, "an agent setting, key=value (repeat for lists); see `acmd schedule settings`")
 	fl.StringArrayVar(&f.unset, "unset", nil, "clear an agent setting, by key")
 	fl.BoolVar(&f.autoArchive, "auto-archive", false, "archive a run that finishes without needing you (never waiting or in error)")
@@ -177,6 +178,13 @@ func (f *jobFlags) apply(cmd *cobra.Command, snap snapshot, j *core.Job) error {
 	}
 	if changed("group") {
 		j.GroupID = strings.TrimSpace(f.group)
+	}
+	if changed("workspace") {
+		ws, err := workspaceFlag(snap, strings.TrimSpace(f.workspace))
+		if err != nil {
+			return err
+		}
+		j.WorkspaceID = ws
 	}
 	if changed("folder") || changed("worktree") {
 		j.Where = core.WhereFolder

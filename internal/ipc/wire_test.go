@@ -24,21 +24,31 @@ var at = time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
 // sampleSnapshot has a bit of everything clients show, as the daemon sends it.
 func sampleSnapshot() Snapshot {
 	sessions := []*core.Session{
-		{ID: "s1", Name: "api", Description: "fix the login bug", GroupID: "g1", NameSource: core.NameAuto, Cwd: "/w/api",
+		{ID: "s1", Name: "api", Description: "fix the login bug", GroupID: "g1", WorkspaceID: core.DefaultWorkspace, NameSource: core.NameAuto, Cwd: "/w/api",
 			ClaudeSessionID: "c-1", Status: core.StatusWaiting, StatusDetail: "Allow Bash?", Unseen: true, Kind: core.KindHosted,
 			HarnessKind: core.HarnessClaude, HarnessID: "h-work", HarnessName: "Work", Pid: 4242, Remote: true, CreatedAt: at, LastEventAt: at.Add(time.Minute), StatusSince: at.Add(time.Minute)},
-		{ID: "s2", Name: "docs", GroupID: "g1", Cwd: "/w/docs", Status: core.StatusBusy, Kind: core.KindHosted, HarnessKind: core.HarnessClaude, HarnessID: "h-gone",
+		{ID: "s2", Name: "docs", GroupID: "g1", WorkspaceID: core.DefaultWorkspace, Cwd: "/w/docs", Status: core.StatusBusy, Kind: core.KindHosted, HarnessKind: core.HarnessClaude, HarnessID: "h-gone",
 			SetID: "set1", SetOrder: 2, CreatedAt: at},
-		{ID: "s3", Name: "shell", Cwd: "/w", Status: core.StatusDone, Kind: core.KindHosted, HarnessKind: core.HarnessTerminal,
+		// In no group, in the Clients workspace.
+		{ID: "s3", Name: "shell", WorkspaceID: "w2", Cwd: "/w", Status: core.StatusDone, Kind: core.KindHosted, HarnessKind: core.HarnessTerminal,
 			CreatedAt: at, ArchivedAt: at.Add(time.Hour)},
-		{ID: "s4", Name: "build", Cwd: "/r/build", Status: core.StatusDone, Kind: core.KindHosted, HarnessKind: core.HarnessClaude,
+		{ID: "s4", Name: "build", WorkspaceID: core.DefaultWorkspace, Cwd: "/r/build", Status: core.StatusDone, Kind: core.KindHosted, HarnessKind: core.HarnessClaude,
 			Host: "studio", RemoteID: "r9", JobID: "j1", CreatedAt: at},
 	}
 	groups := []*core.Group{
-		{ID: "g1", Name: "Backend", Color: "blue", SortKey: 10, CreatedAt: at},
-		{ID: "g2", Name: "Docs", SortKey: 20, CreatedAt: at},
+		{ID: "g1", Name: "Backend", Color: "blue", SortKey: 10, WorkspaceID: core.DefaultWorkspace, CreatedAt: at},
+		{ID: "g2", Name: "Docs", SortKey: 20, WorkspaceID: "w2", CreatedAt: at},
 		// A schedule group: job j1's runs, inside g1.
-		{ID: "sg1", Name: "nightly", Color: "blue", SortKey: 10, ParentID: "g1", JobID: "j1", CreatedAt: at},
+		{ID: "sg1", Name: "nightly", Color: "blue", SortKey: 10, ParentID: "g1", WorkspaceID: core.DefaultWorkspace, JobID: "j1", CreatedAt: at},
+	}
+	workspaces := []*core.Workspace{
+		// This machine's default, named after it, and a workspace with a path
+		// and links; then an archived one, and a host's default.
+		{ID: core.DefaultWorkspace, Name: "mac", SortKey: 10, CreatedAt: at},
+		{ID: "w2", Name: "Clients", Description: "Client work", Path: "/w/clients", SortKey: 20, CreatedAt: at,
+			Links: []core.Link{{Name: "Docs", URL: "https://example.com/docs"}, {URL: "https://github.com/example/repo"}}},
+		{ID: "w3", Name: "Old", SortKey: 30, CreatedAt: at, ArchivedAt: at.Add(time.Hour)},
+		{ID: core.DefaultWorkspace, Host: "studio", Name: "studio", SortKey: 10, CreatedAt: at},
 	}
 	job := &core.Job{ID: "j1", JobSpec: core.JobSpec{Name: "nightly", GroupID: "g1", Schedule: "0 2 * * *", Prompt: "Run the tests",
 		Where: core.WhereFolder, Cwd: "/w/api", AutoArchive: true}, Cron: "0 2 * * *", Summary: "Every day at 2:00", CreatedAt: at, UpdatedAt: at,
@@ -50,10 +60,11 @@ func sampleSnapshot() Snapshot {
 	inFolder := &Session{Type: EntitySession, ID: "s5", Name: "lint", Parent: "f1", Cwd: "/w/api", Status: core.StatusDone,
 		Kind: core.KindHosted, HarnessKind: core.HarnessTerminal, HarnessName: "Terminal", CreatedAt: at}
 	return Snapshot{
-		Sessions: append(SessionsOf(sessions), inFolder),
-		Groups:   GroupsOf(groups),
-		Sets:     []Set{{Type: EntitySet, ID: "set1", Parent: "g1"}},
-		Others:   []json.RawMessage{folder},
+		Sessions:   append(SessionsOf(sessions), inFolder),
+		Groups:     GroupsOf(groups),
+		Workspaces: WorkspacesOf(workspaces),
+		Sets:       []Set{{Type: EntitySet, ID: "set1", Parent: "g1"}},
+		Others:     []json.RawMessage{folder},
 		Inbox: []core.InboxItem{{ID: 1, SessionID: "s1", Kind: "permission", Text: "Allow Bash: make test?", Options: []string{"Yes", "No"},
 			At: at.Add(time.Minute), State: "open"}},
 		Jobs: []*core.Job{job},
@@ -199,6 +210,15 @@ func TestTheSnapshotBackAsCore(t *testing.T) {
 	}
 	if back.Groups[0].Type != "group" || back.Groups[1].Order != 20 || back.Sessions[2].GroupID != "" || back.Sessions[2].Parent != "" {
 		t.Errorf("group wire: %+v", back.Groups)
+	}
+	ws := back.CoreWorkspaces()
+	if len(ws) != 4 || !ws[0].IsDefault() || ws[1].Path != "/w/clients" || len(ws[1].Links) != 2 || ws[1].Links[0].Name != "Docs" ||
+		ws[2].ArchivedAt.IsZero() || ws[3].Host != "studio" {
+		t.Errorf("workspaces: %+v", ws)
+	}
+	if !back.Workspaces[0].Default || back.Workspaces[1].Default || back.Workspaces[1].Type != EntityWorkspace ||
+		back.Groups[1].WorkspaceID != "w2" || back.Sessions[2].WorkspaceID != "w2" || gs[1].WorkspaceID != "w2" || ss[2].WorkspaceID != "w2" {
+		t.Errorf("workspace wire: %+v", back.Workspaces[0])
 	}
 	if strings.Contains(string(b), "view_state") || strings.Contains(string(b), "collapsed") {
 		t.Error("the snapshot carries a view: each client keeps its own")

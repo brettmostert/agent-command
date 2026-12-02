@@ -6,6 +6,7 @@
       "name": "api",
       "description": "fix the login bug",
       "group_id": "g1",
+      "workspace_id": "local",
       "parent": "g1",
       "name_source": "auto",
       "cwd": "/w/api",
@@ -41,6 +42,7 @@
       "id": "s2",
       "name": "docs",
       "group_id": "g1",
+      "workspace_id": "local",
       "parent": "set1",
       "order": 2,
       "cwd": "/w/docs",
@@ -63,6 +65,7 @@
       "type": "session",
       "id": "s3",
       "name": "shell",
+      "workspace_id": "w2",
       "cwd": "/w",
       "status": "done",
       "kind": "hosted",
@@ -83,6 +86,7 @@
       "type": "session",
       "id": "s4",
       "name": "build",
+      "workspace_id": "local",
       "cwd": "/r/build",
       "status": "done",
       "kind": "hosted",
@@ -119,6 +123,7 @@
       "name": "Backend",
       "color": "blue",
       "order": 10,
+      "workspace_id": "local",
       "created_at": "2026-11-20T09:00:00Z"
     },
     {
@@ -126,6 +131,7 @@
       "type": "group",
       "name": "Docs",
       "order": 20,
+      "workspace_id": "w2",
       "created_at": "2026-11-20T09:00:00Z"
     },
     {
@@ -135,8 +141,54 @@
       "color": "blue",
       "order": 10,
       "parent": "g1",
+      "workspace_id": "local",
       "job_id": "j1",
       "created_at": "2026-11-20T09:00:00Z"
+    }
+  ],
+  "workspaces": [
+    {
+      "id": "local",
+      "type": "workspace",
+      "name": "mac",
+      "default": true,
+      "order": 10,
+      "created_at": "2026-11-20T09:00:00Z"
+    },
+    {
+      "id": "w2",
+      "type": "workspace",
+      "name": "Clients",
+      "description": "Client work",
+      "path": "/w/clients",
+      "links": [
+        {
+          "name": "Docs",
+          "url": "https://example.com/docs"
+        },
+        {
+          "url": "https://github.com/example/repo"
+        }
+      ],
+      "order": 20,
+      "created_at": "2026-11-20T09:00:00Z"
+    },
+    {
+      "id": "w3",
+      "type": "workspace",
+      "name": "Old",
+      "order": 30,
+      "created_at": "2026-11-20T09:00:00Z",
+      "archived_at": "2026-11-20T10:00:00Z"
+    },
+    {
+      "id": "local",
+      "type": "workspace",
+      "name": "studio",
+      "default": true,
+      "order": 10,
+      "created_at": "2026-11-20T09:00:00Z",
+      "host": "studio"
     }
   ],
   "sets": [

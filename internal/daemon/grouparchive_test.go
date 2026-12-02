@@ -160,7 +160,7 @@ func TestUnarchivingASessionWhoseGroupsNameIsTaken(t *testing.T) {
 	mutate(t, c, ipc.Mutation{Kind: ipc.MutGroupCreate, Text: "g"}) // the name, live again
 
 	err := c.Call(ipc.OpMutate, ipc.Mutation{Kind: ipc.MutUnarchive, Targets: ipc.Here(ids[0])}, nil)
-	if !hasCode(err, ipc.CodeConflict) || !strings.Contains(err.Error(), "another group has that name") {
+	if !hasCode(err, ipc.CodeConflict) || !strings.Contains(err.Error(), "another group in its workspace has that name") {
 		t.Fatalf("want a conflict naming the clash, got %v", err)
 	}
 	if archivedCount(t, c, "a") != 1 || !groupArchived(t, c, g.ID) {

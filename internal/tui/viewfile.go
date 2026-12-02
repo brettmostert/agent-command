@@ -21,6 +21,20 @@ type View struct {
 	// Collapsed are the collapsed groups' ids, by host ("" for this
 	// machine): a group's id is unique only on its own host.
 	Collapsed map[string][]string `json:"collapsed,omitempty"`
+	// Workspace is the one workspace shown; none is all of them.
+	Workspace *WorkspaceRef `json:"workspace,omitempty"`
+}
+
+// WorkspaceRef names a workspace on its host ("" for this machine): ids are
+// unique only on their own host.
+type WorkspaceRef struct {
+	Host string `json:"host,omitempty"`
+	ID   string `json:"id"`
+}
+
+// shows says whether the view shows host's workspace id.
+func (v View) shows(host, id string) bool {
+	return v.Workspace == nil || v.Workspace.Host == host && v.Workspace.ID == id
 }
 
 // sorts are the sort keys, in the order s goes through them.

@@ -10,8 +10,8 @@ import (
 )
 
 // Clearing the archive (archive.clear_after): sessions archived that long
-// ago are purged, as a purge does, and archived groups that old with
-// nothing left in them are deleted. An agent's conversation is kept. Each host clears only its
+// ago are purged, as a purge does, and archived groups and workspaces that
+// old with nothing left in them are deleted. An agent's conversation is kept. Each host clears only its
 // own archive.
 
 // clearEvery is how often the archive is cleared.
@@ -96,13 +96,33 @@ func (d *Daemon) clearBefore(ctx context.Context, cutoff time.Time) (sessions, g
 			}
 		}
 	}
+	// Then the workspaces archived that long ago with nothing left in them.
+	ws, err := d.store.Workspaces(ctx, true)
+	if err != nil {
+		return sessions, groups, err
+	}
+	for _, w := range ws {
+		if w.ArchivedAt.IsZero() || w.ArchivedAt.After(cutoff) {
+			continue
+		}
+		if _, err := d.dropWorkspaceIfEmpty(ctx, d.store, w.ID); err != nil {
+			return sessions, groups, err
+		}
+	}
 	return sessions, groups, nil
 }
 
 // dropIfEmpty deletes group id if it's archived and nothing is in it, then
-// its parent the same way. It says how many it deleted (d.mu is held).
+// its parent the same way, then their workspace the same way. It says how
+// many groups it deleted (d.mu is held).
 func (d *Daemon) dropIfEmpty(ctx context.Context, id string) (int, error) {
 	n := 0
+	ws := ""
+	defer func() {
+		if ws != "" {
+			_, _ = d.dropWorkspaceIfEmpty(ctx, d.store, ws)
+		}
+	}()
 	for id != "" {
 		g, err := d.store.Group(ctx, id)
 		if errors.Is(err, store.ErrNotFound) {
@@ -122,7 +142,7 @@ func (d *Daemon) dropIfEmpty(ctx context.Context, id string) (int, error) {
 			return n, err
 		}
 		n++
-		id = g.ParentID
+		id, ws = g.ParentID, g.WorkspaceID
 	}
 	return n, nil
 }

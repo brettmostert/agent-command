@@ -50,10 +50,10 @@ func setExists(t *testing.T, s *Store, id string) bool {
 
 func TestCreateSet(t *testing.T) {
 	s, _ := open(t)
-	g, err := s.CreateGroup(ctx, "api", "")
+	g, err := s.CreateGroup(ctx, "", "api", "")
 	must(t, err)
 	ids := newSessions(t, s, "a", "b")
-	must(t, s.MoveSessions(ctx, g.ID, ids[0]))
+	must(t, s.MoveSessions(ctx, "", g.ID, ids[0]))
 
 	set, err := s.CreateSet(ctx, "", ids...)
 	must(t, err)
@@ -233,13 +233,13 @@ func TestDeletingAMemberSettlesTheSet(t *testing.T) {
 
 func TestMovingOneMemberMovesTheSet(t *testing.T) {
 	s, _ := open(t)
-	g, err := s.CreateGroup(ctx, "api", "")
+	g, err := s.CreateGroup(ctx, "", "api", "")
 	must(t, err)
 	ids := newSessions(t, s, "a", "b", "loose")
 	set, err := s.CreateSet(ctx, "", ids[0], ids[1])
 	must(t, err)
 
-	must(t, s.MoveSessions(ctx, g.ID, ids[1], ids[2]))
+	must(t, s.MoveSessions(ctx, "", g.ID, ids[1], ids[2]))
 	for _, id := range ids {
 		sess, err := s.Session(ctx, id)
 		must(t, err)

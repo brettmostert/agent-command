@@ -178,7 +178,7 @@ func (d *Daemon) runJob(ctx context.Context, j *core.Job, due time.Time) core.Jo
 		args = append(args, "--worktree", worktreeName(j, due.In(d.cfg.Location)))
 	}
 	d.mu.Lock()
-	g, err := d.scheduleGroup(ctx, d.store, j, j.GroupID)
+	g, err := d.scheduleGroup(ctx, d.store, j, j.WorkspaceID, j.GroupID)
 	d.mu.Unlock()
 	if err != nil {
 		return fail("Couldn't make its schedule group: %s", sentence(err))
@@ -384,6 +384,14 @@ func (d *Daemon) checkJob(ctx context.Context, j *core.Job) ipc.JobCheck {
 			errs["group"] = fmt.Sprintf("%q is inside another group, so it can't hold the job's schedule group: groups nest two levels.", g.Name)
 		}
 	}
+	if j.WorkspaceID != "" && j.GroupID == "" {
+		d.mu.Lock()
+		w, err := d.store.Workspace(ctx, j.WorkspaceID)
+		d.mu.Unlock()
+		if err != nil || !w.ArchivedAt.IsZero() {
+			errs["workspace"] = "That workspace is gone."
+		}
+	}
 	if len(errs) > 0 {
 		check.Errors = errs
 	}
@@ -496,7 +504,7 @@ func (d *Daemon) saveJob(ctx context.Context, j core.Job) (*core.Job, error) {
 		if err := st.SaveJob(ctx, saved); err != nil {
 			return err
 		}
-		_, err := d.scheduleGroup(ctx, st, saved, j.GroupID)
+		_, err := d.scheduleGroup(ctx, st, saved, j.WorkspaceID, j.GroupID)
 		return err
 	})
 	if err != nil {
@@ -513,7 +521,7 @@ func (d *Daemon) saveJob(ctx context.Context, j core.Job) (*core.Job, error) {
 
 // firstError is the errors in a fixed order, as one message.
 func firstError(errs map[string]string) string {
-	order := []string{"name", "harness", "schedule", "prompt", "where", "cwd", "settings", "wake", "group"}
+	order := []string{"name", "harness", "schedule", "prompt", "where", "cwd", "settings", "wake", "workspace", "group"}
 	keys := make([]string, 0, len(errs))
 	for k := range errs {
 		keys = append(keys, k)

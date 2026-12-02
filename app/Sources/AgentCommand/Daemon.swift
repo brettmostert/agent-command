@@ -7,6 +7,8 @@ nonisolated struct Snapshot: Decodable {
     let inbox: [InboxItem]?
     let jobs: [Job]?
     let groups: [SessionGroup]?
+    /// Each host's workspaces, archived ones too: this Mac's, then each host's.
+    var workspaces: [Workspace]? = nil
     let wake: WakeState?
     /// Hosting, for Remote sessions; nil from a daemon without it.
     var remote: RemoteStatus? = nil
@@ -32,7 +34,7 @@ nonisolated struct Snapshot: Decodable {
     var harnesses: [Harness]? = nil
 
     enum CodingKeys: String, CodingKey {
-        case sessions, notices, inbox, jobs, groups, wake, remote, sets, settings, health, dismissed, features, update, speech, others, harnesses
+        case sessions, notices, inbox, jobs, groups, workspaces, wake, remote, sets, settings, health, dismissed, features, update, speech, others, harnesses
         case remoteHosts = "remote_hosts"
     }
 
@@ -161,17 +163,24 @@ nonisolated struct SessionGroup: Decodable, Identifiable, Equatable {
     /// A schedule group's job: it holds only that job's runs, its name is the
     /// job's, and nothing moves into or out of it. "" for any other group.
     var jobID = ""
+    /// The workspace it's in, by id on its host. A group inside another is in
+    /// its parent's. "" from a host that has none: its default.
+    var workspaceID = ""
 
     enum CodingKeys: String, CodingKey {
         case id, name, color, order, host, path, parent
-        case archivedAt = "archived_at", jobID = "job_id"
+        case archivedAt = "archived_at", jobID = "job_id", workspaceID = "workspace_id"
     }
 
     init(id: String, name: String, archivedAt: String = "", color: String = "", order: Int = 0, host: String = "", path: String = "",
-         parent: String = "", jobID: String = "") {
+         parent: String = "", jobID: String = "", workspaceID: String = "") {
         (self.id, self.name, self.archivedAt) = (id, name, archivedAt)
         (self.color, self.order, self.host, self.path, self.parent, self.jobID) = (color, order, host, path, parent, jobID)
+        self.workspaceID = workspaceID
     }
+
+    /// Its workspace's key (Workspace.key).
+    var workspaceKey: String { Workspace.key(host, workspaceID.isEmpty ? Workspace.defaultID : workspaceID) }
 
     /// Its parent's key, if it's inside a group.
     var parentKey: String? { parent.isEmpty ? nil : Self.key(host, parent) }
@@ -220,6 +229,7 @@ nonisolated struct SessionGroup: Decodable, Identifiable, Equatable {
         path = try c.decodeIfPresent(String.self, forKey: .path) ?? ""
         parent = try c.decodeIfPresent(String.self, forKey: .parent) ?? ""
         jobID = try c.decodeIfPresent(String.self, forKey: .jobID) ?? ""
+        workspaceID = try c.decodeIfPresent(String.self, forKey: .workspaceID) ?? ""
     }
 
     /// name, or name and the first number after it that no group in taken
@@ -443,6 +453,8 @@ nonisolated struct Session: Decodable, Identifiable, Equatable {
     var order: Int?
     /// Its group, the time of its last activity, and why it needs you, if it does.
     var groupID: String?
+    /// The workspace it's in, by id on its host: its group's, when it's in one.
+    var workspaceID: String?
     var lastEventAt: String?
     var attention: SessionAttention?
     /// What runs in it now, as the daemon says: claude, antigravity, other, none, or
@@ -468,7 +480,7 @@ nonisolated struct Session: Decodable, Identifiable, Equatable {
         case id, name, cwd, status, kind, unseen, description, remote, host, parent, order, attention
         case harnessKind = "harness_kind", harnessID = "harness_id"
         case claudeSessionID = "claude_session_id", statusDetail = "status_detail", remoteID = "remote_id"
-        case hostGone = "host_gone", jobID = "job_id", groupID = "group_id", lastEventAt = "last_event_at"
+        case hostGone = "host_gone", jobID = "job_id", groupID = "group_id", lastEventAt = "last_event_at", workspaceID = "workspace_id"
     }
 
     /// The daemon leaves out what isn't set (internal/ipc.Session).
@@ -493,6 +505,7 @@ nonisolated struct Session: Decodable, Identifiable, Equatable {
         parent = try c.decodeIfPresent(String.self, forKey: .parent)
         order = try c.decodeIfPresent(Int.self, forKey: .order)
         groupID = try c.decodeIfPresent(String.self, forKey: .groupID)
+        workspaceID = try c.decodeIfPresent(String.self, forKey: .workspaceID)
         lastEventAt = try c.decodeIfPresent(String.self, forKey: .lastEventAt)
         attention = try c.decodeIfPresent(SessionAttention.self, forKey: .attention)
         agent = try c.decodeIfPresent(String.self, forKey: .agent)
@@ -509,6 +522,9 @@ nonisolated struct Session: Decodable, Identifiable, Equatable {
     /// Its group's key (SessionGroup.key): the group on its own host. nil
     /// when it's in no group.
     var groupKey: String? { groupID.flatMap { $0.isEmpty ? nil : SessionGroup.key(hostName, $0) } }
+    /// Its workspace's key (Workspace.key): on its own host. A host from before
+    /// workspaces sends none: its default.
+    var workspaceKey: String { Workspace.key(hostName, workspaceID.flatMap { $0.isEmpty ? nil : $0 } ?? Workspace.defaultID) }
     /// It as an op names it: on its host.
     var target: Target { Target(host: hostName, id: id) }
     /// It runs on a Remote host, added here from it.
@@ -1108,4 +1124,96 @@ nonisolated struct DoctorReport: Decodable, Equatable {
         }
         return lines.joined(separator: "\n")
     }
+}
+
+/// A workspace's link, to its docs or a repo: a URL and, maybe, a name.
+nonisolated struct WorkspaceLink: Codable, Equatable, Hashable {
+    var name = ""
+    var url = ""
+
+    enum CodingKeys: String, CodingKey { case name, url }
+
+    init(name: String = "", url: String = "") { (self.name, self.url) = (name, url) }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        url = try c.decodeIfPresent(String.self, forKey: .url) ?? ""
+    }
+
+    /// What a menu shows: its name, else its URL.
+    var title: String { name.isEmpty ? url : name }
+}
+
+/// A workspace: the top level, above groups and folders, on its host. Every
+/// host has a default one, named after it, that can't be archived. With a
+/// path, new groups and sessions in it start there when nothing closer says.
+nonisolated struct Workspace: Decodable, Identifiable, Equatable {
+    /// The default workspace's id, on every host.
+    static let defaultID = "local"
+
+    let id: String
+    var name = ""
+    var description = ""
+    var path = ""
+    var links: [WorkspaceLink] = []
+    var isDefault = false
+    var order = 0
+    var archivedAt = ""
+    /// The Remote host it's on, for a host's tree; "" for this Mac's.
+    var host = ""
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, description, path, links, order, host
+        case isDefault = "default", archivedAt = "archived_at"
+    }
+
+    init(id: String, name: String, description: String = "", path: String = "", links: [WorkspaceLink] = [], isDefault: Bool? = nil,
+         order: Int = 0, archivedAt: String = "", host: String = "") {
+        (self.id, self.name, self.description, self.path, self.links) = (id, name, description, path, links)
+        self.isDefault = isDefault ?? (id == Self.defaultID)
+        (self.order, self.archivedAt, self.host) = (order, archivedAt, host)
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
+        path = try c.decodeIfPresent(String.self, forKey: .path) ?? ""
+        links = try c.decodeIfPresent([WorkspaceLink].self, forKey: .links) ?? []
+        isDefault = try c.decodeIfPresent(Bool.self, forKey: .isDefault) ?? false
+        order = try c.decodeIfPresent(Int.self, forKey: .order) ?? 0
+        archivedAt = try c.decodeIfPresent(String.self, forKey: .archivedAt) ?? ""
+        host = try c.decodeIfPresent(String.self, forKey: .host) ?? ""
+    }
+
+    /// It told apart from other hosts' workspaces of the same id.
+    var key: String { Self.key(host, id) }
+
+    /// The key of workspace id on host.
+    static func key(_ host: String, _ id: String) -> String { SessionGroup.key(host, id) }
+
+    var isArchived: Bool { !archivedAt.isEmpty }
+
+    /// Its name in the sidebar and menus: this Mac's default as "studio
+    /// (local)", a host's as "studio (remote)", and a host's others with their
+    /// host, "Work · studio".
+    var title: String {
+        switch (isDefault, host.isEmpty) {
+        case (true, true): "\(name) (local)"
+        case (true, false): "\(name) (remote)"
+        case (false, false): "\(name) · \(host)"
+        case (false, true): name
+        }
+    }
+
+    /// Its path as the app shows it: this Mac's home as ~. nil for a virtual one.
+    var shownPath: String? {
+        guard !path.isEmpty else { return nil }
+        return host.isEmpty ? (path as NSString).abbreviatingWithTildeInPath : path
+    }
+
+    /// The SF Symbol for it: a host's workspaces carry the remote mark.
+    var symbol: String { host.isEmpty ? "square.stack.3d.up" : "network" }
 }

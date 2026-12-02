@@ -105,7 +105,7 @@ func localOps() []Op {
 		act(ipc.OpEvent, "Delivers an agent's hook event from `acmd hook`.", host, ipc.HookEvent{}, nil).hostOnly(),
 
 		// State.
-		read(ipc.OpSnapshot, "Returns the sessions, groups, view state, notices, Inbox, jobs, wake state, Remote state, settings, health, features and updates. A client id says which warnings it dismissed.",
+		read(ipc.OpSnapshot, "Returns the sessions, groups, workspaces, view state, notices, Inbox, jobs, wake state, Remote state, settings, health, features and updates. A client id says which warnings it dismissed.",
 			entities, ipc.SnapshotRequest{}, ipc.Snapshot{}),
 		read(ipc.OpSubscribe, "Streams the daemon's state: a snapshot, then each entity added, updated (whole) or removed, with a revision. Resumes from a revision, or sends a new snapshot when too far behind.", entities, ipc.SubscribeRequest{}, ipc.Event{}).stream(),
 		read(ipc.OpWatch, "Waits until something changes, or a timeout passes. A view's heartbeat while it's open.", entities, ipc.WatchRequest{}, ipc.WatchResponse{}),
@@ -115,7 +115,7 @@ func localOps() []Op {
 		// Sessions.
 		act(ipc.OpNew, "Starts a session in the background, in a folder, with a harness.", entities, ipc.NewRequest{}, ipc.Session{}).runsCode().retryable(),
 		act(ipc.OpResume, "Resumes a paused session.", entities, ipc.Mutation{}, ipc.Session{}).runsCode(),
-		read(ipc.OpSessionList, "Lists sessions, here and on the known hosts, the most recently active first, narrowed by a filter: where, resumable, harness, group, status, archived. Resumable adds the agents' own sessions acmd doesn't have, with no acmd id. A host that doesn't answer is named as unreached.", entities, ipc.SessionListRequest{}, ipc.SessionPage{}),
+		read(ipc.OpSessionList, "Lists sessions, here and on the known hosts, the most recently active first, narrowed by a filter: where, resumable, harness, group, workspace, status, archived. Resumable adds the agents' own sessions acmd doesn't have, with no acmd id. A host that doesn't answer is named as unreached.", entities, ipc.SessionListRequest{}, ipc.SessionPage{}),
 		// rename, archive, unarchive, move, purge, remote and remove_added take
 		// many ids (IDs), and return a result for each.
 		mut(act(ipc.MutRename, "Renames sessions: the name for one, numbered (\"api - 1\", \"api - 2\") for several.", entities, nil, ipc.Results{})),
@@ -123,22 +123,32 @@ func localOps() []Op {
 		mut(act(ipc.MutDescribe, "Sets a session's description.", entities, nil, nil)),
 		mut(act(ipc.MutArchive, "Archives sessions, stopping their agents.", entities, nil, ipc.Results{})),
 		mut(act(ipc.MutFinish, "Stops a session's agent and marks it finished.", entities, nil, nil)),
-		mut(act(ipc.MutUnarchive, "Unarchives sessions.", entities, nil, ipc.Results{})),
-		mut(act(ipc.MutMove, "Moves sessions to a group, or (with no group) out of theirs.", entities, nil, ipc.Results{})),
+		mut(act(ipc.MutUnarchive, "Unarchives sessions, bringing back their group and workspace if they're archived; with a workspace, into its No group instead.", entities, nil, ipc.Results{})),
+		mut(act(ipc.MutMove, "Moves sessions to a group, or (with no group) out of theirs, into a workspace's No group if one is given. A session in a group is in its group's workspace.", entities, nil, ipc.Results{})),
 		mut(Op{Name: ipc.MutPurge, Description: "Deletes archived sessions for good, and an archived group each leaves empty. The agent's conversation is kept, so the session can still be resumed.",
 			Scope: ScopeAdmin, Kind: KindDestructive, Grant: entities, Output: ipc.Results{}}),
 		mut(admin(ipc.MutRemote, "Turns sessions' Remote switch on or off: whether clients of Hosting may see and use them.", entities, nil, ipc.Results{})),
 
 		// Groups.
-		mut(act(ipc.MutGroupCreate, "Creates a group, with a name and a color; with a path, a folder (the path is made if it's missing).", entities, nil, ipc.Group{})).retryable(),
+		mut(act(ipc.MutGroupCreate, "Creates a group in a workspace, with a name and a color; with a path, a folder (the path is made if it's missing).", entities, nil, ipc.Group{})).retryable(),
 		mut(act(ipc.MutGroupRename, "Renames a group.", entities, nil, nil)),
 		mut(act(ipc.MutGroupColor, "Sets a group's color: a theme color, its bright version, a fixed color, or #RRGGBB.", entities, nil, nil)),
 		mut(act(ipc.MutGroupNest, "Puts a group inside another, two levels deep, or (with no parent) at the top.", entities, nil, nil)),
 		mut(act(ipc.MutGroupPath, "Makes a group a folder with a path, made if it's missing, or (with no path) a group again.", entities, nil, nil)),
 		mut(act(ipc.MutGroupDelete, "Deletes a group, and archives its sessions.", entities, nil, nil).destructive()),
 		mut(act(ipc.MutGroupArchive, "Archives a group and its sessions.", entities, nil, nil)),
-		mut(act(ipc.MutGroupUnarchive, "Unarchives a group, and optionally its sessions, under a new name if one is given.", entities, nil, nil)),
+		mut(act(ipc.MutGroupUnarchive, "Unarchives a group, and optionally its sessions, under a new name if one is given, in another workspace if one is given.", entities, nil, nil)),
 		mut(act(ipc.MutGroupMove, "Moves a group to just after or just before another one.", entities, nil, nil)),
+		mut(act(ipc.MutGroupWorkspace, "Moves a group, with the groups and sessions in it, to the top of another workspace on its host.", entities, nil, nil)),
+
+		// Workspaces: the top level. Every host has a default one, which can't be archived.
+		mut(act(ipc.MutWorkspaceCreate, "Creates a workspace, with a name, a description, links and a path (made if it's missing).", entities, nil, ipc.Workspace{})).retryable(),
+		mut(act(ipc.MutWorkspaceEdit, "Sets a workspace's name, description, path and links, all of them.", entities, nil, nil)),
+		mut(act(ipc.MutWorkspaceArchive, "Archives a workspace, its groups and its sessions.", entities, nil, nil)),
+		mut(act(ipc.MutWorkspaceUnarchive, "Unarchives a workspace and the groups archived with it, and optionally its sessions, under a new name if one is given.", entities, nil, nil)),
+		mut(act(ipc.MutWorkspaceMove, "Moves a workspace to just after or just before another one.", entities, nil, nil)),
+		mut(Op{Name: ipc.MutWorkspacePurge, Description: "Deletes an archived workspace with nothing left in it, for good.",
+			Scope: ScopeAdmin, Kind: KindDestructive, Grant: entities}),
 
 		// Sets: sessions made together by splitting panes.
 		mut(act(ipc.MutSetCreate, "Makes a set of sessions, in order. They move to the first one's group.", entities, nil, ipc.Set{})),
