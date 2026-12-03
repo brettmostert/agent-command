@@ -63,3 +63,22 @@ private func session(_ id: String, _ name: String = "", status: String = "busy")
     do { let ok = state.apply(try conn.nextEvent()); #expect(ok) }
     #expect(try state.snapshot().sessions?.map(\.id) == ["a", "b"] && !conn.hasLineWaiting)
 }
+
+/// A workspace renamed, added or archived shows at once: its event changes the
+/// snapshot's workspaces, as a group's changes its groups (PAN-217).
+@Test func workspaceEventsChangeTheWorkspaces() throws {
+    var state = SnapshotAssembler()
+    let local: [String: Any] = ["id": "local", "type": "workspace", "name": "mac", "default": true]
+    let theirs: [String: Any] = ["id": "local", "type": "workspace", "name": "studio", "default": true, "host": "studio"]
+    _ = state.apply(["rev": 1, "type": "snapshot", "snapshot": ["workspaces": [local, theirs]]])
+    var renamed = local
+    renamed["name"] = "Home"
+    do { let ok = state.apply(["rev": 2, "type": "updated", "entity": "workspace", "id": "local", "data": renamed]); #expect(ok) }
+    let work: [String: Any] = ["id": "w2", "type": "workspace", "name": "Work"]
+    do { let ok = state.apply(["rev": 3, "type": "added", "entity": "workspace", "id": "w2", "data": work]); #expect(ok) }
+    let snap = try state.snapshot()
+    #expect(snap.workspaces?.map(\.title) == ["Home (local)", "studio (remote)", "Work"], "the host's of the same id is left alone")
+    #expect(snap.others?.isEmpty ?? true, "a workspace isn't an entity the app doesn't know")
+    do { let ok = state.apply(["rev": 4, "type": "removed", "entity": "workspace", "id": "w2"]); #expect(ok) }
+    #expect(try state.snapshot().workspaces?.map(\.id) == ["local", "local"])
+}
