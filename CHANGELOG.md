@@ -10,6 +10,10 @@
 ## [0.106.0](https://github.com/brettmostert/agent-command/compare/v0.105.0...v0.106.0) (2026-12-02)
 
 
+### ⚠ BREAKING CHANGES
+
+* Remote sessions need acmd 0.106.0 or later on both machines. A client on 0.106 can't use a host on 0.105 or earlier, and keeps connecting and dropping until the host is updated.
+
 ### Features
 
 * workspaces, a top level above groups and folders, each with its own folder and links ([#255](https://github.com/brettmostert/agent-command/issues/255)) ([d2cf947](https://github.com/brettmostert/agent-command/commit/d2cf94778bd7e3d7e20eeb11eae549e47eb5438d))

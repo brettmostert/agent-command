@@ -21,6 +21,7 @@ Once the gates pass, ship without asking, with the `gh` CLI over HTTPS:
 
 1. Make a branch, and a PR whose title is a Conventional Commit (`feat:`, `fix:`, `docs:` and so on). The title becomes the commit message. The subject after the colon must start with a lowercase letter, even when it starts with a name such as README or Windows (`docs: the README's install section`, not `docs: README install section`); the `pr-title` check fails otherwise. `CONTRIBUTING.md` has the full rules.
    - The title is the change's release note, which users read in the app after an update, so write it for them.
+   - A change an older host or client can't work with is breaking, such as a new event type or op argument that an older acmd refuses. Make it `feat!:`, and say in the note which versions must match.
    - A breaking PR (`feat!:`) ends its description with a paragraph that starts `BREAKING CHANGE: ` and says what users should expect. Put it after the "Generated with" lines, as the very last paragraph: anything after it becomes part of the note.
 2. Wait for every check to pass (`gh pr checks <n> --watch`), then squash-merge.
 3. Merge release-please's release PR (`chore(main): release X.Y.Z`, labelled `autorelease: pending`).
