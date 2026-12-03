@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.106.1](https://github.com/brettmostert/agent-command/compare/v0.106.0...v0.106.1) (2026-12-03)
+
+
+### Bug Fixes
+
+* a renamed, new or archived workspace shows in the app at once ([#257](https://github.com/brettmostert/agent-command/issues/257)) ([b1b2056](https://github.com/brettmostert/agent-command/commit/b1b20565b85e610f89ecd12da6a0e2f7a1b484c3))
+
 ## [0.106.0](https://github.com/brettmostert/agent-command/compare/v0.105.0...v0.106.0) (2026-12-02)
 
 
