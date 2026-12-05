@@ -135,6 +135,36 @@ struct TranscriptModelTests {
         #expect(fake.asked.map(\.agent) == ["a1", "a1"])
     }
 
+    @Test func itGroupsEachTurnsToolsUnderItsPrompt() async {
+        let fake = FakeTranscript { _ in
+            TranscriptPage(conversation: "c1", entries: [
+                entry(0, "tool", tool: "Read", toolID: "t0"), // the top of a turn whose prompt is further up
+                entry(1, "reply", "and so"),
+                entry(2, "prompt", "fix it"),
+                entry(3, "reply", "Looking."),
+                entry(4, "tool", tool: "Bash", toolID: "t1"),
+                entry(5, "result", "boom", toolID: "t1", error: true),
+                entry(6, "tool", tool: "Read", toolID: "t2"),
+                entry(7, "reply", "Fixed."),
+                entry(8, "note", "Interrupted"),
+                entry(9, "prompt", "thanks"),
+            ], end: 10)
+        }
+        let m = model(fake)
+        await m.loadNewest()
+        #expect(m.turns.map(\.id) == [0, 2, 9])
+        #expect(m.turns[0].prompt == nil && m.turns[0].tools.map(\.id) == [0] && m.turns[0].said.map(\.id) == [1])
+        let fix = m.turns[1]
+        #expect(fix.prompt?.text == "fix it" && fix.tools.map(\.id) == [4, 6] && fix.said.map(\.id) == [3, 7, 8])
+        #expect(fix.failed == 1 && fix.running == 1)
+        #expect(m.turns[2].tools.isEmpty && m.turns[2].said.isEmpty)
+
+        m.toggle(fix)
+        #expect(m.openTurns == [2])
+        m.toggle(fix)
+        #expect(m.openTurns.isEmpty)
+    }
+
     @Test func aFailedReadSaysWhyUntilOneWorks() async {
         let fake = FakeTranscript { _ in throw Gone() }
         let m = model(fake)
