@@ -211,6 +211,9 @@ var summaryOf = map[string]string{
 	"Bash": "command", "Read": "file_path", "Edit": "file_path", "MultiEdit": "file_path", "Write": "file_path",
 	"NotebookEdit": "notebook_path", "Grep": "pattern", "Glob": "pattern", "Agent": "description",
 	"Task": "description", "WebFetch": "url", "WebSearch": "query", "Skill": "skill",
+	// Antigravity's
+	"run_command": "CommandLine", "read_file": "Path", "write_file": "Path", "view_file": "Path",
+	"search_web": "query", "schedule": "Prompt",
 }
 
 // maxSummary is the most of a summary kept, in characters.

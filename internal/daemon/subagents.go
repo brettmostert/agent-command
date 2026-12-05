@@ -18,7 +18,7 @@ func refreshSubagents(s *core.Session, e core.Event) bool {
 		return false
 	}
 	var subs []core.Subagent
-	if s.TranscriptPath != "" && !s.IsAntigravity() {
+	if s.TranscriptPath != "" && !transcript.IsAntigravity(s.TranscriptPath) {
 		var err error
 		if subs, err = transcript.ClaudeSubagents(s.TranscriptPath); err != nil {
 			return false // the folder can't be read now: keep what it had

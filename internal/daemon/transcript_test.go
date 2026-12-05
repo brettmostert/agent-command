@@ -15,6 +15,7 @@ import (
 	"github.com/brettmostert/agent-command/internal/config"
 	"github.com/brettmostert/agent-command/internal/core"
 	"github.com/brettmostert/agent-command/internal/ipc"
+	"github.com/brettmostert/agent-command/internal/reconcile"
 	"github.com/brettmostert/agent-command/internal/transcript"
 )
 
@@ -109,10 +110,13 @@ func TestTranscriptIsForSessionsWithAnAgent(t *testing.T) {
 	if len(got.Entries) != 0 || got.Entries == nil || got.Conversation != "" {
 		t.Errorf("a session with no conversation yet: %+v", got)
 	}
-	for _, id := range []string{agy, shell} {
-		if err := c.Call(ipc.OpSessionTranscript, ipc.TranscriptRequest{ID: id}, nil); codeOf(err) != ipc.CodeNotSupported {
-			t.Errorf("%s: %v", id, err)
-		}
+	// agy before its hooks gave a transcript: none yet, like a fresh Claude.
+	must(t, c.Call(ipc.OpSessionTranscript, ipc.TranscriptRequest{ID: agy}, &got))
+	if len(got.Entries) != 0 || got.Conversation != "" {
+		t.Errorf("agy with no conversation yet: %+v", got)
+	}
+	if err := c.Call(ipc.OpSessionTranscript, ipc.TranscriptRequest{ID: shell}, nil); codeOf(err) != ipc.CodeNotSupported {
+		t.Errorf("a terminal: %v", err)
 	}
 	if err := c.Call(ipc.OpSessionTranscript, ipc.TranscriptRequest{ID: "nope"}, nil); codeOf(err) != ipc.CodeNotFound {
 		t.Errorf("an unknown session: %v", err)
@@ -204,4 +208,53 @@ func TestHooksKeepASessionsSubAgentsAndTheirTranscriptsReadable(t *testing.T) {
 func jsonString(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
+}
+
+func TestAnAntigravitySessionsTranscriptComesFromItsHooks(t *testing.T) {
+	d, clock, _ := notifyDaemon(t, config.Default().Notify)
+	ctx := context.Background()
+	logs := filepath.Join(t.TempDir(), "brain", "conv-9", ".system_generated", "logs")
+	must(t, os.MkdirAll(logs, 0o700))
+	path := filepath.Join(logs, "transcript.jsonl")
+	must(t, os.WriteFile(path, []byte(`{"step_index":1,"type":"USER_INPUT","content":"<USER_REQUEST>fix it</USER_REQUEST>"}`+"\n"), 0o600))
+	s := &core.Session{Kind: core.KindHosted, HarnessKind: core.HarnessAntigravity, Status: core.StatusStarting}
+	must(t, d.store.CreateSession(ctx, s))
+	hook := func(event string) {
+		t.Helper()
+		*clock = clock.Add(time.Second)
+		payload := `{"conversationId":"conv-9","cwd":"/w","transcriptPath":` + jsonString(path) + `,"lastUserInput":"fix it"}`
+		must(t, d.ApplyHook(ctx, hookEvent(core.AntigravityHookPrefix+event, payload, *clock, ipc.HookContext{HostSession: s.ID})))
+	}
+	hook("SessionStart")
+	hook("PreInvocation") // busy
+
+	snap, err := d.snapshot(ctx, "")
+	must(t, err)
+	if row := snap.Sessions[0]; !slices.Contains(row.Capabilities, core.CanTranscript) || len(row.Subagents) != 0 {
+		t.Fatalf("the session: %+v", row)
+	}
+	got, err := d.transcript(ctx, ipc.TranscriptRequest{ID: s.ID})
+	must(t, err)
+	if texts(got) != "fix it" || got.Conversation != "conv-9" {
+		t.Fatalf("its transcript: %+v", got)
+	}
+	var coded *codedError
+	if _, err := d.transcript(ctx, ipc.TranscriptRequest{ID: s.ID, Agent: "a1"}); !errors.As(err, &coded) || coded.code != ipc.CodeNotFound {
+		t.Errorf("a sub-agent of agy's: %v", err)
+	}
+
+	// Claude's interrupt marker in agy's transcript is only text: it stays busy.
+	tail := reconcile.NewTailer()
+	_, err = d.tailOnce(ctx, tail)
+	must(t, err)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	must(t, err)
+	_, err = f.WriteString(`{"step_index":2,"type":"PLANNER_RESPONSE","content":"[Request interrupted by user]"}` + "\n")
+	must(t, err)
+	must(t, f.Close())
+	changed, err := d.tailOnce(ctx, tail)
+	must(t, err)
+	if after, _ := d.store.Session(ctx, s.ID); changed || after.Status != core.StatusBusy {
+		t.Errorf("after the marker: changed %v, %s", changed, after.Status)
+	}
 }

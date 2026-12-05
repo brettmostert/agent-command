@@ -229,17 +229,19 @@ func TestTranscriptLinksSubAgentsAndReadsOne(t *testing.T) {
 				{Seq: 1, Kind: transcript.KindReply, Text: "Found it."},
 			}}, nil
 		}
-		return ipc.Transcript{ID: r.ID, Conversation: "c", End: 3, Subagents: subs, Entries: []transcript.Entry{
+		return ipc.Transcript{ID: r.ID, Conversation: "c", End: 4, Subagents: subs, Entries: []transcript.Entry{
 			{Seq: 0, Kind: transcript.KindTool, Tool: "Agent", ToolID: "t1", Summary: "Look at the auth code"},
 			{Seq: 1, Kind: transcript.KindTool, Tool: "Agent", ToolID: "t2", Summary: "Fix the flaky test"},
 			{Seq: 2, Kind: transcript.KindTool, Tool: "Bash", ToolID: "t3", Summary: "ls"},
+			{Seq: 3, Kind: transcript.KindTool, Tool: "ask_question", ToolID: "t4"},
 		}}, nil
 	})
 
 	out := mustRun(t, "transcript", "s1")
 	want := "  › Agent: Look at the auth code  [sub-agent a1, done]\n" +
 		"  › Agent: Fix the flaky test  [sub-agent b2, running]\n" +
-		"  › Bash: ls\n"
+		"  › Bash: ls\n" +
+		"  › ask_question\n" // nothing to say what it was asked
 	if out != want {
 		t.Errorf("the session's:\n%s\nwant:\n%s", out, want)
 	}

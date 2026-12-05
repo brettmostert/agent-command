@@ -26,6 +26,7 @@ const antigravityAgent = "Antigravity"
 // protojson).
 type agyPayload struct {
 	ConversationID string `json:"conversationId"`
+	TranscriptPath string `json:"transcriptPath"`
 	HookEventName  string `json:"hookEventName"`
 	Cwd            string `json:"cwd"`
 	LastUserInput  string `json:"lastUserInput"`
@@ -48,9 +49,9 @@ var agyLimits = map[string]string{
 // the state machine, the inbox and notifications treat both alike. agy has no
 // event for a permission prompt, so its sessions are never "waiting".
 //
-// transcriptPath is left out on purpose: the transcript tail looks for Claude's
-// interrupt marker, which an agy transcript can contain as ordinary text. agy
-// sends Stop when the user cancels, so it doesn't need the tail.
+// Its transcriptPath is kept, for the session's transcript. The daemon's
+// interrupt check reads only Claude's: agy sends Stop when you cancel, and its
+// transcript can hold Claude's interrupt marker as ordinary text.
 func parseAntigravityHook(event string, raw []byte, at time.Time) (Event, error) {
 	var p agyPayload
 	if err := json.Unmarshal(raw, &p); err != nil {
@@ -63,10 +64,11 @@ func parseAntigravityHook(event string, raw []byte, at time.Time) (Event, error)
 		return Event{}, errors.New("antigravity hook payload: no conversationId")
 	}
 	e := Event{
-		Time:      at,
-		SessionID: clean(p.ConversationID, 128),
-		Cwd:       clean(p.Cwd, 4096),
-		Agent:     antigravityAgent,
+		Time:           at,
+		SessionID:      clean(p.ConversationID, 128),
+		Cwd:            clean(p.Cwd, 4096),
+		TranscriptPath: clean(p.TranscriptPath, 4096),
+		Agent:          antigravityAgent,
 	}
 	switch event {
 	case "SessionStart":

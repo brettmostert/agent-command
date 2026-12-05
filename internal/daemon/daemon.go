@@ -765,7 +765,7 @@ func (d *Daemon) tailOnce(ctx context.Context, tail *reconcile.Tailer) (bool, er
 	}
 	changed := false
 	for _, s := range sessions {
-		if s.OnHost() || (s.Status != core.StatusBusy && s.Status != core.StatusWaiting) {
+		if s.OnHost() || (s.Status != core.StatusBusy && s.Status != core.StatusWaiting) || transcript.IsAntigravity(s.TranscriptPath) {
 			tail.Forget(s.TranscriptPath)
 			continue
 		}
