@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -52,7 +53,7 @@ func (d *Daemon) startSettings(ctx context.Context) {
 	f := d.settings()
 	f.OnChange(func(config.Config) { go d.followSettings() })
 	if d.cfg.ConfigFile != "" {
-		go f.Watch(ctx, settingsEvery, d.changes.bump)
+		go f.Watch(ctx, cmp.Or(d.cfg.SettingsEvery, time.Second), d.changes.bump)
 	}
 }
 
@@ -66,9 +67,6 @@ func (d *Daemon) followSettings() {
 		_ = d.client.Reload()
 	}
 }
-
-// settingsEvery is how often config.toml is checked for hand edits.
-var settingsEvery = time.Second
 
 // configState is config.get's answer.
 func (d *Daemon) configState() ipc.ConfigState {
@@ -167,7 +165,7 @@ func (d *Daemon) handleConfig(ctx context.Context, req ipc.Request) (any, error)
 		if err != nil {
 			return nil, err
 		}
-		ctx, cancel := context.WithTimeout(ctx, remoteCallTimeout)
+		ctx, cancel := context.WithTimeout(ctx, d.remoteCallTimeout())
 		defer cancel()
 		return d.client.Config(ctx, ref.Host)
 	case ipc.OpRemoteConfigSet:
@@ -175,7 +173,7 @@ func (d *Daemon) handleConfig(ctx context.Context, req ipc.Request) (any, error)
 		if err != nil {
 			return nil, err
 		}
-		ctx, cancel := context.WithTimeout(ctx, remoteCallTimeout)
+		ctx, cancel := context.WithTimeout(ctx, d.remoteCallTimeout())
 		defer cancel()
 		return d.client.SetConfig(ctx, set.Host, ipc.ConfigSet{Values: set.Values, Versions: set.Versions})
 	}

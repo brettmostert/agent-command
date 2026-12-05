@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"net"
@@ -24,8 +25,6 @@ import (
 var (
 	// eventLog is how many events are kept for clients that reconnect.
 	eventLog = 1000
-	// eventBuffer is how many events may wait for one subscriber.
-	eventBuffer = 256
 	// eventKeep is how long after the last subscriber goes the daemon keeps
 	// following changes, so one that drops and reconnects can resume.
 	eventKeep = 2 * time.Minute
@@ -314,7 +313,7 @@ func (d *Daemon) subscribe(ctx context.Context, req ipc.SubscribeRequest) (*subs
 			return nil, nil, invalid("no entity type %q: they're %v", t, ipc.EntityTypes)
 		}
 	}
-	s := &subscriber{types: req.Types, clientID: callerOf(ctx).clientID, ch: make(chan ipc.Event, eventBuffer)}
+	s := &subscriber{types: req.Types, clientID: callerOf(ctx).clientID, ch: make(chan ipc.Event, cmp.Or(d.cfg.EventBuffer, 256))}
 	dismissed, err := d.dismissed(ctx, s.clientID)
 	if err != nil {
 		return nil, nil, err

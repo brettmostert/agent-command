@@ -33,9 +33,6 @@ func codes(r ipc.Results) string {
 // Archiving several sessions: each that's there archives, and one that isn't
 // says so. (A batch across a host's sessions: TestSessionsFromARemoteHost.)
 func TestManyIdsGetAResultEach(t *testing.T) {
-	old := remoteCallTimeout
-	remoteCallTimeout = time.Second
-	t.Cleanup(func() { remoteCallTimeout = old })
 	p := settingsPaths(t)
 	must(t, os.MkdirAll(p.StateDir, 0o700))
 	st, err := store.Open(context.Background(), p.DB())
@@ -50,7 +47,7 @@ func TestManyIdsGetAResultEach(t *testing.T) {
 	must(t, st.SetAppState(ctx, movedKey, "done"))
 	must(t, st.Close())
 
-	start(t, p, withConfig(p, func(*Config) {}))
+	start(t, p, withConfig(p, func(c *Config) { c.RemoteCallTimeout = time.Second }))
 	c := dial(t, p)
 	began := time.Now()
 	var res ipc.Results

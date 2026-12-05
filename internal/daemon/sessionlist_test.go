@@ -48,9 +48,6 @@ func pairedHost(t *testing.T, p interface{ RemoteIdentityDir() string }, dir str
 // to here, any host or one host, and a host's agent session resumes there.
 func TestSessionListAcrossHosts(t *testing.T) {
 	sessionsHere(t)
-	old := hostListTimeout
-	hostListTimeout = 2 * time.Second
-	t.Cleanup(func() { hostListTimeout = old })
 
 	p := testPaths(t)
 	base := filepath.Dir(p.StateDir)
@@ -74,6 +71,7 @@ func TestSessionListAcrossHosts(t *testing.T) {
 	start(t, p, func(c *Config) {
 		c.ConfigFile, c.ClaudeDir = p.Config(), claude
 		c.Hosts = &fakeHosts{paths: p}
+		c.HostListTimeout = 2 * time.Second
 	})
 	c := dial(t, p)
 	must(t, c.Call(ipc.OpRemoteHostAdd, ipc.RemoteHostEdit{Name: "studio", Address: h.Status().Address, Fingerprint: h.Status().Fingerprint}, nil))

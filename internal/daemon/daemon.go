@@ -121,6 +121,24 @@ type Config struct {
 	HealthFiles []string
 	// HealthFilesEvery is how often HealthFiles are looked at; 0 is every 2s.
 	HealthFilesEvery time.Duration
+
+	// How long things take, for tests to shorten: 0 is the default each names.
+	// They're the daemon's own, so a test changes only its own daemon's.
+	//
+	// SettingsEvery is how often config.toml is checked for hand edits (1s).
+	SettingsEvery time.Duration
+	// UnknownAfter is how long an agent is in front of a terminal, with no
+	// hook from it, before its row says unknown (5s).
+	UnknownAfter time.Duration
+	// EventBuffer is how many events may wait for one subscriber (256).
+	EventBuffer int
+	// RemoteCallTimeout bounds an op that goes to a host (15s).
+	RemoteCallTimeout time.Duration
+	// HostListTimeout is how long a host gets to answer session.list (5s).
+	HostListTimeout time.Duration
+	// ShutdownGrace is how long a stopping daemon lets requests finish before
+	// it closes the connections left open (2s).
+	ShutdownGrace time.Duration
 	// Doctor makes acmd doctor's checks (the doctor op). nil refuses.
 	Doctor func(ctx context.Context) ipc.DoctorReport
 	// OpenEditor opens a folder or a file in the editor chosen, on this
@@ -333,7 +351,7 @@ func Run(ctx context.Context, cfg Config) error {
 	go func() { wg.Wait(); close(done) }()
 	select {
 	case <-done:
-	case <-time.After(shutdownGrace):
+	case <-time.After(cmp.Or(cfg.ShutdownGrace, 2*time.Second)):
 		connsMu.Lock()
 		for c := range conns {
 			_ = c.Close()
@@ -344,10 +362,6 @@ func Run(ctx context.Context, cfg Config) error {
 	cfg.Log.Printf("stopped")
 	return nil
 }
-
-// shutdownGrace is how long a stopping daemon lets requests finish before
-// it closes the connections left open.
-var shutdownGrace = 2 * time.Second
 
 func (d *Daemon) serve(ctx context.Context, c net.Conn) {
 	defer c.Close()

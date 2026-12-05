@@ -31,12 +31,14 @@ func (f *fakeFront) get(string) (term.Front, bool) {
 
 func TestTerminalFallsBackToWhatsInFront(t *testing.T) {
 	sessionsHere(t)
-	old := unknownAfter
-	unknownAfter = 150 * time.Millisecond
-	t.Cleanup(func() { unknownAfter = old })
 	p := testPaths(t)
 	fh, ff := &fakeHosts{paths: p}, &fakeFront{}
-	start(t, p, func(c *Config) { c.Hosts = fh; c.FrontEvery = 20 * time.Millisecond; c.HostFront = ff.get })
+	start(t, p, func(c *Config) {
+		c.Hosts = fh
+		c.FrontEvery = 20 * time.Millisecond
+		c.HostFront = ff.get
+		c.UnknownAfter = 150 * time.Millisecond
+	})
 	c := dial(t, p)
 	s := newSess(t, c, ipc.NewRequest{Cwd: "/w/api", HarnessKind: core.HarnessTerminal})
 	status := func() core.Status { return sessionByID(t, c, s.ID).Status }

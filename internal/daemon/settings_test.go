@@ -110,10 +110,7 @@ func TestConfigSetsAtOnce(t *testing.T) {
 func TestHandEditsApplyLive(t *testing.T) {
 	p := settingsPaths(t)
 	must(t, writeSetting(p.Config(), "", "default_harness", "claude"))
-	old := settingsEvery
-	settingsEvery = 10 * time.Millisecond
-	t.Cleanup(func() { settingsEvery = old })
-	start(t, p, withConfig(p))
+	start(t, p, withConfig(p, func(c *Config) { c.SettingsEvery = 10 * time.Millisecond }))
 	c := dial(t, p)
 
 	waitFor := func(what string, ok func(ipc.Snapshot) bool) ipc.Snapshot {

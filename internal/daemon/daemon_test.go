@@ -361,11 +361,8 @@ func ptr[T any](v T) *T { return &v }
 // sidebar or the popup between requests) doesn't keep the daemon from
 // stopping (it hung before: `acmd daemon restart` then failed).
 func TestShutdownWithIdleClient(t *testing.T) {
-	old := shutdownGrace
-	shutdownGrace = 200 * time.Millisecond
-	t.Cleanup(func() { shutdownGrace = old })
 	p := testPaths(t)
-	r := start(t, p)
+	r := start(t, p, func(c *Config) { c.ShutdownGrace = 200 * time.Millisecond })
 	idle := dial(t, p) // connected, then silent
 	defer idle.Close()
 	c := dial(t, p)
