@@ -1,0 +1,25 @@
+{"type":"permission-mode","permissionMode":"auto","sessionId":"00000001-0000-4000-8000-000000000001"}
+{"type":"user","isMeta":true,"timestamp":"2026-12-01T10:00:00.000Z","message":{"role":"user","content":"<local-command-caveat>Caveat: the command below was run directly in Claude Code.</local-command-caveat>"}}
+{"type":"user","timestamp":"2026-12-01T10:00:01.000Z","message":{"role":"user","content":"<command-name>/model</command-name>\n            <command-message>model</command-message>\n            <command-args>opus</command-args>"}}
+{"type":"user","timestamp":"2026-12-01T10:00:02.000Z","message":{"role":"user","content":"<local-command-stdout>Set model to opus</local-command-stdout>"}}
+{"type":"user","timestamp":"2026-12-01T10:00:03.000Z","message":{"role":"user","content":"fix the auth bug"}}
+{"type":"assistant","timestamp":"2026-12-01T10:00:04.000Z","message":{"role":"assistant","content":[{"type":"thinking","thinking":"Let me think.","signature":"x"}]}}
+{"type":"assistant","timestamp":"2026-12-01T10:00:05.000Z","message":{"role":"assistant","content":[{"type":"text","text":"I'll look at the **token** check first."}]}}
+{"type":"assistant","timestamp":"2026-12-01T10:00:06.000Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"go test ./internal/remote\ngo vet ./...","description":"Run the tests"}}]}}
+{"type":"user","timestamp":"2026-12-01T10:00:07.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"ok  internal/remote  1.2s"}]}}
+{"type":"assistant","timestamp":"2026-12-01T10:00:08.000Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_2","name":"Read","input":{"file_path":"/work/internal/remote/auth.go"}},{"type":"tool_use","id":"toolu_3","name":"mcp__linear__get_issue","input":{"id":"PAN-1","verbose":true}}]}}
+{"type":"user","timestamp":"2026-12-01T10:00:09.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_2","content":[{"type":"text","text":"package remote"},{"type":"image","source":{}}]},{"type":"tool_result","tool_use_id":"toolu_3","content":"not found","is_error":true}]}}
+{"type":"assistant","isSidechain":true,"agentId":"a1","timestamp":"2026-12-01T10:00:10.000Z","message":{"role":"assistant","content":[{"type":"text","text":"a sub-agent's line"}]}}
+{"type":"assistant","timestamp":"2026-12-01T10:00:11.000Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_4","name":"ToolSearch","input":{"query":"select:Monitor"}}]}}
+{"type":"user","timestamp":"2026-12-01T10:00:12.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_4","content":[{"type":"tool_reference","tool_name":"Monitor"}]}]}}
+{"type":"user","timestamp":"2026-12-01T10:00:13.000Z","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user for tool use]"}]}}
+{"type":"user","timestamp":"2026-12-01T10:00:14.000Z","message":{"role":"user","content":"<bash-input>ls</bash-input>"}}
+{"type":"user","timestamp":"2026-12-01T10:00:15.000Z","message":{"role":"user","content":"<bash-stdout>go.mod\nmain.go</bash-stdout><bash-stderr></bash-stderr>"}}
+{"type":"user","timestamp":"2026-12-01T10:00:16.000Z","message":{"role":"user","content":"<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>"}}
+{"type":"system","subtype":"compact_boundary","content":"Conversation compacted","timestamp":"2026-12-01T10:00:17.000Z"}
+{"type":"user","isCompactSummary":true,"timestamp":"2026-12-01T10:00:18.000Z","message":{"role":"user","content":"This session is being continued from a previous conversation."}}
+{"type":"user","timestamp":"2026-12-01T10:00:19.000Z","message":{"role":"user","content":[{"type":"text","text":"what about this?"},{"type":"image","source":{}}]}}
+{"type":"assistant","timestamp":"2026-12-01T10:00:20.000Z","message":{"role":"assistant","content":[{"type":"text","text":"(no content)"}]}}
+{"type":"assistant","timestamp":"2026-12-01T10:00:21.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Fixed."}]}}
+{"type":"user","timestamp":"2026-12-01T10:00:22.000Z","message":{"role":"user","content":"[Request interrupted by user]"}}
+not json

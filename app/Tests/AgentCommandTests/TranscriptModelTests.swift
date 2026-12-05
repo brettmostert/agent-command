@@ -1,0 +1,133 @@
+import Foundation
+import Testing
+
+@testable import AgentCommand
+
+/// The daemon's transcript, as a test serves it: it records what it was asked.
+private nonisolated final class FakeTranscript: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _asked: [TranscriptRequest] = []
+    private var answer: (TranscriptRequest) throws -> TranscriptPage
+
+    init(_ answer: @escaping (TranscriptRequest) throws -> TranscriptPage) { self.answer = answer }
+
+    var asked: [TranscriptRequest] { lock.withLock { _asked } }
+
+    func answer(with next: @escaping (TranscriptRequest) throws -> TranscriptPage) {
+        lock.withLock { answer = next }
+    }
+
+    func fetch(_ r: TranscriptRequest) throws -> TranscriptPage {
+        try lock.withLock {
+            _asked.append(r)
+            return try answer(r)
+        }
+    }
+}
+
+private func entry(_ seq: Int, _ kind: String, _ text: String = "", tool: String = "", toolID: String = "",
+                   error: Bool = false) -> TranscriptEntry {
+    TranscriptEntry(seq: seq, kind: kind, text: text, tool: tool, toolID: toolID, error: error)
+}
+
+@MainActor
+private func model(_ fake: FakeTranscript, host: String = "") -> TranscriptModel {
+    TranscriptModel(title: "api", session: Target(host: host, id: "s1"), every: .milliseconds(5)) { try fake.fetch($0) }
+}
+
+private struct Gone: LocalizedError {
+    var errorDescription: String? { "the daemon isn't running" }
+}
+
+@Suite @MainActor
+struct TranscriptModelTests {
+    @Test func itOpensOnTheNewestEntriesWithEachToolsResult() async {
+        let fake = FakeTranscript { _ in
+            TranscriptPage(conversation: "c1", entries: [
+                entry(4, "result", "orphan", toolID: "t0"),
+                entry(5, "prompt", "fix it"),
+                entry(6, "tool", tool: "Bash", toolID: "t1"),
+                entry(7, "result", "boom", toolID: "t1", error: true),
+                entry(8, "tool", tool: "Read", toolID: "t2"),
+                entry(9, "from-a-newer-acmd", "?"),
+            ], nextCursor: "o4", end: 10)
+        }
+        let m = model(fake, host: "studio")
+        await m.loadNewest()
+        #expect(m.loaded && m.older == "o4" && m.problem == nil)
+        #expect(m.rows.map(\.id) == [5, 6, 8])
+        #expect(m.rows[1].result?.text == "boom" && m.rows[1].result?.error == true)
+        #expect(m.rows[2].result == nil) // still running
+        #expect(fake.asked == [TranscriptRequest(host: "studio", id: "s1", limit: TranscriptModel.pageSize)])
+    }
+
+    @Test func olderEntriesComeInAboveAndFindTheirResults() async {
+        let fake = FakeTranscript { r in
+            if r.cursor == "o2" {
+                return TranscriptPage(conversation: "c1", entries: [entry(0, "prompt", "first"), entry(1, "tool", tool: "Bash", toolID: "t0")])
+            }
+            return TranscriptPage(conversation: "c1", entries: [entry(2, "result", "ok", toolID: "t0"), entry(3, "reply", "done")],
+                                  nextCursor: "o2", end: 4)
+        }
+        let m = model(fake)
+        await m.loadNewest()
+        #expect(m.rows.map(\.id) == [3])
+        await m.loadOlder()
+        #expect(m.rows.map(\.id) == [0, 1, 3] && m.rows[1].result?.text == "ok")
+        #expect(m.older.isEmpty)
+        await m.loadOlder() // none left: it doesn't ask
+        #expect(fake.asked.count == 2 && fake.asked[1].cursor == "o2")
+    }
+
+    @Test func itFollowsTheSessionAndStartsOverOnANewConversation() async {
+        let fake = FakeTranscript { _ in TranscriptPage(conversation: "c1", entries: [entry(0, "prompt", "go")], end: 1) }
+        let m = model(fake)
+        await m.loadNewest()
+        let opened = m.grew
+        fake.answer { _ in TranscriptPage(conversation: "c1", end: 1) }
+        await m.follow()
+        #expect(m.grew == opened && fake.asked.last?.after == 1)
+
+        fake.answer { _ in TranscriptPage(conversation: "c1", entries: [entry(1, "tool", tool: "Bash", toolID: "t1"),
+                                                                       entry(2, "result", "ok", toolID: "t1")], end: 3) }
+        await m.follow()
+        #expect(m.grew == opened + 1 && m.rows.map(\.id) == [0, 1] && m.rows[1].result?.text == "ok")
+        m.toggle(m.rows[1])
+        #expect(m.expanded == [1])
+
+        // /clear: a new conversation, read from its newest entries.
+        fake.answer { r in
+            r.after == nil ? TranscriptPage(conversation: "c2", entries: [entry(0, "prompt", "again")], end: 1)
+                : TranscriptPage(conversation: "c2", end: 1)
+        }
+        await m.follow()
+        #expect(m.rows.map(\.entry.text) == ["again"] && m.expanded.isEmpty)
+        #expect(fake.asked.suffix(2).map(\.after) == [3, nil])
+    }
+
+    @Test func aFailedReadSaysWhyUntilOneWorks() async {
+        let fake = FakeTranscript { _ in throw Gone() }
+        let m = model(fake)
+        await m.loadNewest()
+        #expect(!m.loaded && m.problem == "the daemon isn't running")
+        fake.answer { _ in TranscriptPage() }
+        await m.follow() // not loaded yet: it loads
+        #expect(m.loaded && m.problem == nil && m.rows.isEmpty)
+    }
+
+    @Test func itStopsFollowingWhenStopped() async throws {
+        let fake = FakeTranscript { _ in TranscriptPage(conversation: "c1", end: 0) }
+        let m = model(fake)
+        m.start()
+        // It reads, then follows: wait for a few reads, however busy the machine.
+        let deadline = ContinuousClock.now + .seconds(10)
+        while fake.asked.count < 3 && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        m.stop()
+        let asked = fake.asked.count
+        #expect(asked >= 3 && fake.asked.dropFirst().allSatisfy { $0.after == 0 })
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(fake.asked.count <= asked + 1)
+    }
+}

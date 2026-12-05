@@ -17,6 +17,7 @@ import (
 	"github.com/brettmostert/agent-command/internal/core"
 	"github.com/brettmostert/agent-command/internal/errcode"
 	"github.com/brettmostert/agent-command/internal/schedule"
+	"github.com/brettmostert/agent-command/internal/transcript"
 )
 
 // Proto is the newest protocol version this build speaks, and ProtoMin the
@@ -936,6 +937,38 @@ type Screen struct {
 	// Lines cut it.
 	Lines int `json:"lines"`
 	Total int `json:"total"`
+}
+
+// OpSessionTranscript reads what a session's agent did, from its transcript
+// (TranscriptRequest → Transcript): your prompts, its replies, and the tools
+// it ran with what they returned. Claude sessions only, for now: those with
+// core.CanTranscript.
+const OpSessionTranscript = "session.transcript"
+
+// TranscriptRequest names the session, and which entries to send. With no
+// After, it's a page from the end: the newest Limit entries, then with
+// Cursor, the ones before them. With After, it's the entries from that Seq
+// on, to follow the session as it runs: Transcript.End of the last answer.
+type TranscriptRequest struct {
+	Host  string `json:"host,omitempty"` // the session's host; "" for this machine
+	ID    string `json:"id"`
+	After *int   `json:"after,omitempty"`
+	Page
+}
+
+// Transcript is a part of a session's transcript.
+type Transcript struct {
+	ID string `json:"id"`
+	// Conversation is the agent's id for it. A session that starts a new
+	// conversation (Claude's /clear) has a new one, and its entries start
+	// again from Seq 0.
+	Conversation string `json:"conversation"`
+	// Entries are oldest first.
+	Entries []transcript.Entry `json:"entries"`
+	// NextCursor asks for the entries before these; "" at the start.
+	NextCursor string `json:"next_cursor"`
+	// End is the Seq the next entry will have: send it as After.
+	End int `json:"end"`
 }
 
 // HereItems are Inbox item targets on this machine, for ids.

@@ -56,6 +56,7 @@ var minimums = map[string]float64{
 	"SpeechController.swift": 90,
 	"StatusSummary.swift":    95,
 	"ThemeConfig.swift":      95,
+	"Transcript.swift":       95,
 }
 
 // report is the part of `swift test --show-codecov-path`'s JSON we read.

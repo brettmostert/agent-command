@@ -15,6 +15,7 @@ import (
 
 	"github.com/brettmostert/agent-command/internal/core"
 	"github.com/brettmostert/agent-command/internal/schedule"
+	"github.com/brettmostert/agent-command/internal/transcript"
 )
 
 var update = flag.Bool("update", false, "rewrite testdata/wire")
@@ -99,7 +100,17 @@ func fixtures() map[string]any {
 				Read: true, State: core.InboxResponded, HandledAt: snap.Inbox[0].At},
 		}, NextCursor: "b2"},
 		"screen.json": Screen{ID: "s1", Text: "$ make test\nok", Lines: 2, Total: 40},
-		"error.json":  Response{Error: "build runs on studio, which can't send its screen yet", Code: CodeNotSupported},
+		// A transcript's newest page: one of each kind of entry.
+		"transcript.json": Transcript{ID: "s1", Conversation: "conv-1", NextCursor: "bzE", End: 7, Entries: []transcript.Entry{
+			{Seq: 1, Kind: transcript.KindPrompt, Time: at, Text: "fix the auth bug"},
+			{Seq: 2, Kind: transcript.KindReply, Time: at, Text: "I'll look at the **token** check first."},
+			{Seq: 3, Kind: transcript.KindTool, Time: at, Tool: "Bash", ToolID: "toolu_1", Summary: "go test ./internal/remote",
+				Input: "{\n  \"command\": \"go test ./internal/remote\"\n}"},
+			{Seq: 4, Kind: transcript.KindResult, Time: at, ToolID: "toolu_1", Text: "FAIL", Error: true, Cut: true},
+			{Seq: 5, Kind: transcript.KindNote, Time: at, Text: "Interrupted"},
+			{Seq: 6, Kind: transcript.KindReply, Text: "Fixed."},
+		}},
+		"error.json": Response{Error: "build runs on studio, which can't send its screen yet", Code: CodeNotSupported},
 		// The daemon's hello: the version agreed, its range, and its ops.
 		"hello.json": Hello{Proto: 2, ProtoMin: 2, ProtoMax: 3, Version: "0.82.0", Pid: 42,
 			Ops: []string{OpHello, OpSnapshot, OpSubscribe, OpMutate}},

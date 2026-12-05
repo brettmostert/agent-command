@@ -608,6 +608,8 @@ nonisolated struct Session: Decodable, Identifiable, Equatable {
 nonisolated enum SessionCapability: String {
     case resume, attach, archive, unarchive, purge
     case openInEditor = "open_in_editor", setRemote = "set_remote"
+    /// Its agent's transcript can be read (session.transcript).
+    case transcript
 }
 
 nonisolated struct DaemonError: LocalizedError {

@@ -37,6 +37,7 @@ In `~/.local/state/agent-command`:
 
 - `env.json`: your login shell's environment, so sessions find their tools and credentials when the app starts them. It can include secrets your shell sets, such as API tokens. Values that change with each login, like the SSH agent's socket, aren't saved.
 - `state.db`: sessions, recent events and Inbox messages, both sides: what your agents sent, and the prompts you sent them, with the options you picked in the Inbox. Handled messages and prompts are deleted after 30 days. Open messages are kept until you handle them.
+- acmd doesn't copy your agents' transcripts. It reads Claude's, where Claude keeps them, when a client asks for one, and keeps the last few it read in memory. A paired client with the `read` scope can read a host's transcripts, and with them whatever the agent read or ran.
 - `state.db.bak-*`: a copy of `state.db` from before each upgrade that changes it, kept for 30 days.
 - `daemon.log`: one file per day, kept for 3 days.
 - `backups/`: copies of your Claude Code settings from before each change.

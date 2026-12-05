@@ -1,0 +1,49 @@
+{
+  "id": "s1",
+  "conversation": "conv-1",
+  "entries": [
+    {
+      "seq": 1,
+      "kind": "prompt",
+      "time": "2026-11-20T09:00:00Z",
+      "text": "fix the auth bug"
+    },
+    {
+      "seq": 2,
+      "kind": "reply",
+      "time": "2026-11-20T09:00:00Z",
+      "text": "I'll look at the **token** check first."
+    },
+    {
+      "seq": 3,
+      "kind": "tool",
+      "time": "2026-11-20T09:00:00Z",
+      "tool": "Bash",
+      "tool_id": "toolu_1",
+      "summary": "go test ./internal/remote",
+      "input": "{\n  \"command\": \"go test ./internal/remote\"\n}"
+    },
+    {
+      "seq": 4,
+      "kind": "result",
+      "time": "2026-11-20T09:00:00Z",
+      "text": "FAIL",
+      "tool_id": "toolu_1",
+      "error": true,
+      "cut": true
+    },
+    {
+      "seq": 5,
+      "kind": "note",
+      "time": "2026-11-20T09:00:00Z",
+      "text": "Interrupted"
+    },
+    {
+      "seq": 6,
+      "kind": "reply",
+      "text": "Fixed."
+    }
+  ],
+  "next_cursor": "bzE",
+  "end": 7
+}

@@ -62,6 +62,13 @@ private func fixture(_ name: String) throws -> Data {
     #expect(page.nextCursor == "b2" && page.items.map(\.itemID) == [3, 2])
     #expect(page.items[0].answer == "Yes" && !page.items[0].isPrompt)
     #expect(page.items[1].isPrompt && page.items[1].text == "run the tests\nthen lint" && page.items[1].answer == "")
+    // A transcript's page: one of each kind of entry.
+    let transcript = try JSONDecoder().decode(TranscriptPage.self, from: fixture("transcript.json"))
+    #expect(transcript.conversation == "conv-1" && transcript.nextCursor == "bzE" && transcript.end == 7)
+    #expect(transcript.entries.map(\.kind) == ["prompt", "reply", "tool", "result", "note", "reply"])
+    let tool = transcript.entries[2], result = transcript.entries[3]
+    #expect(tool.tool == "Bash" && tool.toolID == "toolu_1" && tool.summary == "go test ./internal/remote" && tool.input.contains("command"))
+    #expect(result.toolID == "toolu_1" && result.error && result.cut && transcript.entries[5].text == "Fixed.")
     let s = try JSONDecoder().decode(Session.self, from: fixture("session.json"))
     #expect(s.id == "s1" && s.status == "waiting")
     let results = try JSONDecoder().decode(BatchResults.self, from: fixture("results.json"))
