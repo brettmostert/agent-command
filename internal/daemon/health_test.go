@@ -94,11 +94,9 @@ func TestHealthInTheSnapshot(t *testing.T) {
 	settings := filepath.Join(filepath.Dir(p.StateDir), "settings.json")
 	must(t, os.WriteFile(settings, []byte("{}"), 0o600))
 	var hooked atomic.Bool
-	oldFiles := healthFilesEvery
-	healthFilesEvery = 10 * time.Millisecond
-	t.Cleanup(func() { healthFilesEvery = oldFiles })
 	start(t, p, withConfig(p, func(c *Config) {
 		c.HealthFiles = []string{settings}
+		c.HealthFilesEvery = 10 * time.Millisecond
 		c.CheckHealth = func(context.Context) []ipc.Health {
 			if hooked.Load() {
 				return nil

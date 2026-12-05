@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -26,10 +27,8 @@ import (
 // start, every healthEvery, and when an agent's settings file changes; the
 // rest follow the daemon's state.
 
-var (
-	healthEvery      = 5 * time.Minute
-	healthFilesEvery = 2 * time.Second
-)
+// healthEvery is how often the setup checks run anyway.
+const healthEvery = 5 * time.Minute
 
 type healthState struct {
 	mu    sync.Mutex
@@ -48,7 +47,7 @@ func (d *Daemon) startHealth(ctx context.Context) {
 		d.firstSetup(ctx)
 		d.checkHealth(ctx)
 		every := time.NewTicker(healthEvery)
-		files := time.NewTicker(healthFilesEvery)
+		files := time.NewTicker(cmp.Or(d.cfg.HealthFilesEvery, 2*time.Second))
 		defer every.Stop()
 		defer files.Stop()
 		for {

@@ -119,6 +119,8 @@ type Config struct {
 	CheckHealth func(ctx context.Context) []ipc.Health
 	// HealthFiles are the agents' settings files: a change checks again.
 	HealthFiles []string
+	// HealthFilesEvery is how often HealthFiles are looked at; 0 is every 2s.
+	HealthFilesEvery time.Duration
 	// Doctor makes acmd doctor's checks (the doctor op). nil refuses.
 	Doctor func(ctx context.Context) ipc.DoctorReport
 	// OpenEditor opens a folder or a file in the editor chosen, on this
