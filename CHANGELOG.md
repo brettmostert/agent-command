@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.112.0](https://github.com/brettmostert/agent-command/compare/v0.111.0...v0.112.0) (2026-12-05)
+
+
+### Features
+
+* the transcript window shows when each prompt and reply came, and how long tools ran ([#273](https://github.com/brettmostert/agent-command/issues/273)) ([b3dcd32](https://github.com/brettmostert/agent-command/commit/b3dcd32e94488c55182b226b28550c142e6a3e27))
+
 ## [0.111.0](https://github.com/brettmostert/agent-command/compare/v0.110.0...v0.111.0) (2026-12-05)
 
 
