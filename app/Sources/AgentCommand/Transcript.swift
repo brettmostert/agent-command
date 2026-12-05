@@ -17,16 +17,18 @@ nonisolated struct TranscriptEntry: Decodable, Equatable, Identifiable, Sendable
     var error = false
     /// The text or input was cut: it was longer.
     var cut = false
+    /// When it happened, if the agent said.
+    var time: Date?
 
     var id: Int { seq }
 
     enum CodingKeys: String, CodingKey {
-        case seq, kind, text, tool, summary, input, error, cut
+        case seq, kind, text, tool, summary, input, error, cut, time
         case toolID = "tool_id"
     }
 
     init(seq: Int, kind: String, text: String = "", tool: String = "", toolID: String = "", summary: String = "",
-         input: String = "", error: Bool = false, cut: Bool = false) {
+         input: String = "", error: Bool = false, cut: Bool = false, time: Date? = nil) {
         self.seq = seq
         self.kind = kind
         self.text = text
@@ -36,6 +38,7 @@ nonisolated struct TranscriptEntry: Decodable, Equatable, Identifiable, Sendable
         self.input = input
         self.error = error
         self.cut = cut
+        self.time = time
     }
 
     /// The daemon leaves out what isn't set.
@@ -50,6 +53,7 @@ nonisolated struct TranscriptEntry: Decodable, Equatable, Identifiable, Sendable
         input = try c.decodeIfPresent(String.self, forKey: .input) ?? ""
         error = try c.decodeIfPresent(Bool.self, forKey: .error) ?? false
         cut = try c.decodeIfPresent(Bool.self, forKey: .cut) ?? false
+        time = try c.decodeIfPresent(String.self, forKey: .time).flatMap(Timestamps.date)
     }
 }
 
@@ -165,6 +169,15 @@ final class TranscriptModel {
         /// Tools that failed, and ones with no result yet.
         var failed: Int { tools.count { $0.result?.error == true } }
         var running: Int { tools.count { $0.result == nil } }
+
+        /// How long its tools ran: from the first one starting to the last
+        /// one's result, or the last start while one has none. nil when the
+        /// agent gave no times.
+        var toolTime: TimeInterval? {
+            guard let first = tools.compactMap(\.entry.time).min() else { return nil }
+            let ends = tools.flatMap { [$0.entry.time, $0.result?.time] }.compactMap { $0 }
+            return ends.max().map { $0.timeIntervalSince(first) }
+        }
     }
 
     /// The kinds of entry the window shows by themselves. A result goes with
@@ -328,5 +341,46 @@ final class TranscriptModel {
             if row.entry.kind == "tool" { turns[turns.count - 1].tools.append(row) } else { turns[turns.count - 1].said.append(row) }
         }
         self.turns = turns
+    }
+}
+
+/// How the transcript window writes times.
+nonisolated enum TranscriptTime {
+    /// 14:32 on the day it's now, "3 Dec 14:32" on another this year, and
+    /// "3 Dec 2025 14:32" before that.
+    static func stamp(_ date: Date, now: Date = .now, calendar: Calendar = .current) -> String {
+        let f = DateFormatter()
+        f.calendar = calendar
+        f.timeZone = calendar.timeZone
+        f.locale = Locale(identifier: "en_GB")
+        if calendar.isDate(date, inSameDayAs: now) {
+            f.dateFormat = "HH:mm"
+        } else if calendar.component(.year, from: date) == calendar.component(.year, from: now) {
+            f.dateFormat = "d MMM HH:mm"
+        } else {
+            f.dateFormat = "d MMM yyyy HH:mm"
+        }
+        return f.string(from: date)
+    }
+
+    /// The full date and time, to the second, for a tooltip.
+    static func full(_ date: Date, calendar: Calendar = .current) -> String {
+        let f = DateFormatter()
+        f.calendar = calendar
+        f.timeZone = calendar.timeZone
+        f.locale = Locale(identifier: "en_GB")
+        f.dateFormat = "EEEE d MMMM yyyy, HH:mm:ss"
+        return f.string(from: date)
+    }
+
+    /// A span as "under 1s", "45s", "2m 10s" or "1h 5m".
+    static func span(_ seconds: TimeInterval) -> String {
+        let s = Int(seconds.rounded(.down))
+        switch s {
+        case ..<1: return "under 1s"
+        case ..<60: return "\(s)s"
+        case ..<3600: return s % 60 == 0 ? "\(s / 60)m" : "\(s / 60)m \(s % 60)s"
+        default: return s % 3600 / 60 == 0 ? "\(s / 3600)h" : "\(s / 3600)h \(s % 3600 / 60)m"
+        }
     }
 }

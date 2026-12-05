@@ -26,8 +26,9 @@ private nonisolated final class FakeTranscript: @unchecked Sendable {
 }
 
 private func entry(_ seq: Int, _ kind: String, _ text: String = "", tool: String = "", toolID: String = "",
-                   error: Bool = false) -> TranscriptEntry {
-    TranscriptEntry(seq: seq, kind: kind, text: text, tool: tool, toolID: toolID, error: error)
+                   error: Bool = false, at: TimeInterval? = nil) -> TranscriptEntry {
+    TranscriptEntry(seq: seq, kind: kind, text: text, tool: tool, toolID: toolID, error: error,
+                    time: at == nil ? nil : Date(timeIntervalSince1970: 1_800_000_000 + at!))
 }
 
 @MainActor
@@ -163,6 +164,36 @@ struct TranscriptModelTests {
         #expect(m.openTurns == [2])
         m.toggle(fix)
         #expect(m.openTurns.isEmpty)
+    }
+
+    @Test func aTurnSaysHowLongItsToolsRan() async {
+        let fake = FakeTranscript { _ in
+            TranscriptPage(conversation: "c1", entries: [
+                entry(0, "prompt", "go", at: 0),
+                entry(1, "tool", tool: "Bash", toolID: "t1", at: 5),
+                entry(2, "result", "ok", toolID: "t1", at: 50),
+                entry(3, "tool", tool: "Read", toolID: "t2", at: 60),
+                entry(4, "result", "x", toolID: "t2", at: 135),
+                entry(5, "prompt", "again", at: 200),
+                entry(6, "tool", tool: "Bash", toolID: "t3", at: 210), // still running
+                entry(7, "prompt", "no times"),
+                entry(8, "tool", tool: "Bash", toolID: "t4"),
+            ], end: 9)
+        }
+        let m = model(fake)
+        await m.loadNewest()
+        #expect(m.turns.map(\.toolTime) == [130, 0, nil])
+    }
+
+    @Test func timesAreWrittenForTheDayTheyreOn() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let now = Date(timeIntervalSince1970: 1_796_464_800) // Sat 5 Dec 2026 10:00 UTC
+        #expect(TranscriptTime.stamp(now.addingTimeInterval(-3600), now: now, calendar: calendar) == "09:00")
+        #expect(TranscriptTime.stamp(now.addingTimeInterval(-86_400 * 2), now: now, calendar: calendar) == "3 Dec 10:00")
+        #expect(TranscriptTime.stamp(now.addingTimeInterval(-86_400 * 365), now: now, calendar: calendar) == "5 Dec 2025 10:00")
+        #expect(TranscriptTime.full(now.addingTimeInterval(5), calendar: calendar) == "Saturday 5 December 2026, 10:00:05")
+        #expect([0.4, 45, 120, 130, 3600, 3900].map(TranscriptTime.span) == ["under 1s", "45s", "2m", "2m 10s", "1h", "1h 5m"])
     }
 
     @Test func aFailedReadSaysWhyUntilOneWorks() async {

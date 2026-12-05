@@ -142,6 +142,9 @@ struct TranscriptView: View {
                 Text(open ? "▾" : "▸").foregroundStyle(theme.dim).frame(width: 10)
                 Text(turn.tools.count == 1 ? "1 tool" : "\(turn.tools.count) tools").foregroundStyle(theme.magenta)
                 if turn.failed > 0 { Text("· \(turn.failed) failed").foregroundStyle(theme.red) }
+                if let took = turn.toolTime {
+                    Text("· \(TranscriptTime.span(took))").foregroundStyle(theme.dim).help("How long its tools ran")
+                }
                 // Only the last turn can still be running: an earlier tool with
                 // no result was interrupted.
                 if turn.running > 0 && turn.id == model.turns.last?.id {
@@ -160,13 +163,13 @@ struct TranscriptView: View {
         let e = row.entry
         switch e.kind {
         case "prompt":
-            message("You", color: theme.cyan) {
+            message("You", color: theme.cyan, at: e.time) {
                 Text(e.text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             }
             .padding(.top, 8)
             cutNote(e)
         case "reply":
-            message(model.agent, color: theme.yellow) {
+            message(model.agent, color: theme.yellow, at: e.time) {
                 MarkdownView(e.text, dim: theme.dim, panel: Color(nsColor: theme.line), code: theme.yellow)
             }
             cutNote(e)
@@ -174,12 +177,19 @@ struct TranscriptView: View {
             tool(row)
         default: // a note
             Text("— \(e.text)").foregroundStyle(theme.dim).textSelection(.enabled)
+                .help(e.time.map { TranscriptTime.full($0) } ?? "")
         }
     }
 
-    private func message(_ who: String, color: Color, @ViewBuilder _ content: () -> some View) -> some View {
+    private func message(_ who: String, color: Color, at time: Date?, @ViewBuilder _ content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(who).fontWeight(.bold).foregroundStyle(color)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(who).fontWeight(.bold).foregroundStyle(color)
+                if let time {
+                    Text(TranscriptTime.stamp(time)).font(AppFont.ui(11)).foregroundStyle(theme.dim)
+                        .help(TranscriptTime.full(time))
+                }
+            }
             content()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -210,6 +220,12 @@ struct TranscriptView: View {
             }
             .buttonStyle(.plain)
             if open {
+                if let started = e.time {
+                    let took = row.result?.time.map { TranscriptTime.span($0.timeIntervalSince(started)) }
+                    Text("Ran at \(TranscriptTime.full(started))" + (took.map { ", took \($0)" } ?? ""))
+                        .font(AppFont.ui(11)).foregroundStyle(theme.dim)
+                        .padding(.leading, 16)
+                }
                 if !e.input.isEmpty { block("Input", e.input, key: "\(row.id)-in", cut: e.cut) }
                 if let result = row.result {
                     block(result.error ? "Failed" : "Result", result.text.isEmpty ? "(nothing)" : result.text,
