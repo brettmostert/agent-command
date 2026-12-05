@@ -25,13 +25,25 @@ const pasteEnterDelay = 300 * time.Millisecond
 // the transaction its caller applies the event in.
 func applyInbox(ctx context.Context, st *store.Store, s *core.Session, e core.Event) error {
 	item, drop := core.InboxEffect(s, e)
-	switch {
-	case item != nil:
-		return st.AddInboxItem(ctx, *item)
-	case drop:
-		return st.CloseInboxItems(ctx, s.ID)
+	if drop {
+		if err := st.CloseInboxItems(ctx, s.ID); err != nil {
+			return err
+		}
 	}
-	return nil
+	if item == nil {
+		return nil
+	}
+	if item.Kind == core.InboxPrompt && s.IsAntigravity() {
+		// agy reports the prompt before each model call of a turn: keep it once.
+		last, err := st.LastInboxItem(ctx, s.ID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		if last != nil && last.Kind == core.InboxPrompt && last.Text == item.Text {
+			return nil
+		}
+	}
+	return st.AddInboxItem(ctx, *item)
 }
 
 // tidyInbox closes items nothing can answer any more, and deletes old handled ones.
@@ -105,7 +117,22 @@ func (d *Daemon) answerInbox(ctx context.Context, a ipc.InboxAnswer) error {
 	if err := d.mayAnswer(ctx, it.Kind); err != nil {
 		return err
 	}
+	// A typed reply is kept as the prompt it becomes; a pick isn't a prompt, so
+	// the item keeps it. It's saved first: the pick moves the session on at
+	// once, and a client reloads the history when it does.
+	picked := ""
+	if it.Kind == core.InboxQuestion || it.Kind == core.InboxPermission {
+		picked = it.Options[a.Option-1]
+	}
+	if picked != "" {
+		if err := d.setAnswer(ctx, a.ID, picked); err != nil {
+			return err
+		}
+	}
 	if err := d.typeKeys(it.SessionID, keys); err != nil {
+		if picked != "" {
+			err = errors.Join(err, d.setAnswer(ctx, a.ID, "")) // not picked after all
+		}
 		return err
 	}
 
@@ -116,6 +143,13 @@ func (d *Daemon) answerInbox(ctx context.Context, a ipc.InboxAnswer) error {
 		return nil // the session already moved on, because of this answer
 	}
 	return err
+}
+
+// setAnswer records the option picked for item id ("": none).
+func (d *Daemon) setAnswer(ctx context.Context, id int64, answer string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.store.SetInboxAnswer(ctx, id, answer)
 }
 
 // typeKeys types an answer into a session, without d.mu held: it waits

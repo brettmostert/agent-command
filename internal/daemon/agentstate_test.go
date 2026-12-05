@@ -106,9 +106,15 @@ func TestAntigravityReplyReachesTheInbox(t *testing.T) {
 	s := newSess(t, c, ipc.NewRequest{Cwd: "/w/api", HarnessKind: core.HarnessAntigravity})
 	in := ipc.HookContext{HostSession: s.ID}
 	t0 := time.Now()
-	must(t, c.Call(ipc.OpEvent, hookEvent("antigravity:PreInvocation", `{"conversationId":"c1","lastUserInput":"say ping"}`, t0, in), nil))
+	// agy reports the prompt before each model call of the turn: it's kept once.
+	for i := range 3 {
+		must(t, c.Call(ipc.OpEvent, hookEvent("antigravity:PreInvocation", `{"conversationId":"c1","lastUserInput":"say\nping"}`, t0.Add(time.Duration(i)*time.Microsecond), in), nil))
+	}
 	must(t, c.Call(ipc.OpEvent, hookEvent("antigravity:Stop", `{"conversationId":"c1","terminationReason":"NO_TOOL_CALL"}`, t0.Add(time.Millisecond), in), nil))
 	waitFor(t, "done from the hook", func() bool { return sessionByID(t, c, s.ID).Status == core.StatusDone })
+	if h := inboxOf(t, c, ipc.InboxRequest{SessionID: s.ID}); len(h) != 1 || h[0].Kind != core.InboxPrompt || h[0].Text != "say\nping" {
+		t.Errorf("history: %+v", h)
+	}
 
 	fa.report("done", "", "ping")
 	waitFor(t, "the reply in the Inbox", func() bool {

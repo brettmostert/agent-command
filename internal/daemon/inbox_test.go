@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -202,5 +203,79 @@ func TestInboxArchiveClosesItems(t *testing.T) {
 	history := inboxOf(t, c, ipc.InboxRequest{SessionID: a.ID})
 	if len(history) != 1 || history[0].State != core.InboxStale {
 		t.Errorf("history: %+v", history)
+	}
+}
+
+// A session's history is both sides: your prompts, kept with their lines, and
+// what the agent sent. A prompt is never in the queue, and Claude waking itself
+// isn't your prompt. Across sessions, only what the agents sent is listed.
+func TestInboxKeepsYourPrompts(t *testing.T) {
+	c, _, a, b, send := inboxSetup(t)
+	send(a, "UserPromptSubmit", `"prompt":"fix the test\nand run it"`)
+	if got := snapshot(t, c).Inbox; len(got) != 0 {
+		t.Fatalf("a prompt is in the queue: %+v", got)
+	}
+	send(a, "Stop", finished)
+	send(a, "UserPromptSubmit", `"prompt":"<task-notification><task-id>t1</task-id></task-notification>"`)
+	send(a, "Stop", `"last_assistant_message":"Task done."`)
+	send(b, "Stop", finished)
+
+	h := inboxOf(t, c, ipc.InboxRequest{SessionID: a.ID})
+	if len(h) != 3 || h[2].Kind != core.InboxPrompt || h[2].Text != "fix the test\nand run it" ||
+		!h[2].Read || h[2].State != core.InboxResponded || h[2].HandledAt.IsZero() ||
+		h[1].Kind != core.InboxDone || h[1].State != core.InboxStale || h[0].Text != "Task done." {
+		t.Errorf("a's history: %+v", h)
+	}
+	if q := snapshot(t, c).Inbox; len(q) != 2 {
+		t.Errorf("queue: %+v", q)
+	}
+	for _, it := range inboxOf(t, c, ipc.InboxRequest{}) {
+		if it.Kind == core.InboxPrompt {
+			t.Errorf("a prompt in everyone's history: %+v", it)
+		}
+	}
+}
+
+// An option picked in the Inbox is kept on its item, even once the session has
+// moved on; a reply typed there comes back as the prompt it becomes.
+func TestInboxKeepsWhatYouPicked(t *testing.T) {
+	c, _, a, _, send := inboxSetup(t)
+	send(a, "PermissionRequest", permission)
+	item := snapshot(t, c).Inbox[0]
+	must(t, c.Call(ipc.OpInboxAnswer, ipc.InboxAnswer{ID: item.ID, Option: 2}, nil))
+	send(a, "PreToolUse", `"tool_name":"Bash"`)
+	h := inboxOf(t, c, ipc.InboxRequest{SessionID: a.ID})
+	if h[0].ID != item.ID || h[0].Answer != "Yes, and don't ask again" || h[0].State != core.InboxResponded {
+		t.Errorf("after the pick: %+v", h[0])
+	}
+
+	send(a, "Stop", finished)
+	item = snapshot(t, c).Inbox[0]
+	must(t, c.Call(ipc.OpInboxAnswer, ipc.InboxAnswer{ID: item.ID, Text: "now the docs"}, nil))
+	send(a, "UserPromptSubmit", `"prompt":"now the docs"`)
+	h = inboxOf(t, c, ipc.InboxRequest{SessionID: a.ID})
+	if h[0].Kind != core.InboxPrompt || h[0].Text != "now the docs" || h[1].Answer != "" {
+		t.Errorf("after the reply: %+v", h[:2])
+	}
+}
+
+// A pick that can't be typed isn't kept.
+func TestInboxPickThatFailsIsNotKept(t *testing.T) {
+	sessionsHere(t)
+	p := testPaths(t)
+	start(t, p, func(c *Config) {
+		c.Hosts = &fakeHosts{paths: p}
+		c.SendToHost = func(string, []byte) error { return errors.New("gone") }
+	})
+	c := dial(t, p)
+	a := newSess(t, c, ipc.NewRequest{Cwd: "/w/a"})
+	payload := `{"session_id":"` + a.ClaudeSessionID + `",` + permission + `}`
+	must(t, c.Call(ipc.OpEvent, hookEvent("PermissionRequest", payload, time.Now(), ipc.HookContext{HostSession: a.ID}), nil))
+	item := snapshot(t, c).Inbox[0]
+	if err := c.Call(ipc.OpInboxAnswer, ipc.InboxAnswer{ID: item.ID, Option: 1}, nil); err == nil {
+		t.Fatal("answered a session that can't be reached")
+	}
+	if got := snapshot(t, c).Inbox[0]; got.Answer != "" || got.State != core.InboxOpen {
+		t.Errorf("item: %+v", got)
 	}
 }

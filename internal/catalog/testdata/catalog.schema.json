@@ -2064,6 +2064,9 @@
           "type": "string",
           "format": "date-time"
         },
+        "answer": {
+          "type": "string"
+        },
         "host": {
           "type": "string"
         }

@@ -59,6 +59,15 @@ func TestInboxEffect(t *testing.T) {
 			t.Errorf("%s doesn't drop it", name)
 		}
 	}
+	// Your prompt closes what was waiting, and is kept, handled.
+	it, drop = InboxEffect(s, hook("UserPromptSubmit", `{"session_id":"c","prompt":"fix it\nplease"}`))
+	if !drop || it == nil || it.Kind != InboxPrompt || it.Text != "fix it\nplease" || it.State != InboxResponded || !it.Read {
+		t.Errorf("prompt: %+v %v", it, drop)
+	}
+	// Claude waking itself for finished work isn't your prompt.
+	if it, drop := InboxEffect(s, hook("UserPromptSubmit", `{"session_id":"c","prompt":"<task-notification><task-id>t</task-id></task-notification>"}`)); it != nil || !drop {
+		t.Errorf("wakeup: %+v %v", it, drop)
+	}
 	for _, k := range []EventKind{EventArchived, EventFinished} {
 		if _, drop := InboxEffect(s, Event{Kind: k}); !drop {
 			t.Errorf("%s doesn't drop it", k)

@@ -57,6 +57,11 @@ private func fixture(_ name: String) throws -> Data {
 }
 
 @Test func answersDecodeAsTheDaemonWritesThem() throws {
+    // A session's history: your pick on a permission, and your prompt before it.
+    let page = try JSONDecoder().decode(Page<InboxItem>.self, from: fixture("inbox.json"))
+    #expect(page.nextCursor == "b2" && page.items.map(\.itemID) == [3, 2])
+    #expect(page.items[0].answer == "Yes" && !page.items[0].isPrompt)
+    #expect(page.items[1].isPrompt && page.items[1].text == "run the tests\nthen lint" && page.items[1].answer == "")
     let s = try JSONDecoder().decode(Session.self, from: fixture("session.json"))
     #expect(s.id == "s1" && s.status == "waiting")
     let results = try JSONDecoder().decode(BatchResults.self, from: fixture("results.json"))

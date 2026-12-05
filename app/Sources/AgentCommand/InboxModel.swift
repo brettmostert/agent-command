@@ -14,7 +14,8 @@ nonisolated enum InboxFilter: Hashable {
     case queue
     /// Everything, newest first.
     case all
-    /// One session's items, newest first.
+    /// One session's history, both sides: your prompts and what it sent, oldest
+    /// first, as a thread reads.
     case session(String)
     /// The items of a set's sessions, newest first.
     case set([String])
@@ -110,7 +111,17 @@ final class InboxModel {
     }
 
     var items: [InboxItem] {
-        filter == .queue ? store.queue : history
+        switch filter {
+        case .queue: store.queue
+        case .session: history.reversed()
+        default: history
+        }
+    }
+
+    /// Whether the list reads as a thread: oldest at the top, newest at the bottom.
+    var isThread: Bool {
+        if case .session = filter { return true }
+        return false
     }
 
     var selected: InboxItem? {
@@ -179,6 +190,10 @@ final class InboxModel {
         // Opened for a session or set: as if you'd chosen it on the left.
         showsFirst = filter != .queue
         store.onInboxChanged = { [weak self] in self?.reload() }
+        store.onStatusChanged = { [weak self] ids in
+            guard let self, case .session(let id) = self.filter, ids.contains(id) else { return }
+            self.load(session: id)
+        }
         reload()
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.handlesKey(event) else { return event }
@@ -190,6 +205,7 @@ final class InboxModel {
         noticeTimer?.invalidate()
         SpeechController.shared.stop()
         store.onInboxChanged = nil
+        store.onStatusChanged = nil
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
     }
@@ -483,13 +499,13 @@ final class InboxModel {
     }
 
     /// After opening something on the left, shows its first message, with the keyboard
-    /// still on the list.
+    /// still on the list: the newest, which a thread has at the bottom.
     private func showFirstIfAsked() {
         guard showsFirst else { return }
         showsFirst = false
-        guard let first = items.first else { return }
+        guard let first = isThread ? items.last : items.first else { return }
         messageCursor = first.id
-        lastIndex = 0
+        lastIndex = isThread ? items.count - 1 : 0
         selectedID = first.id
         shownAt = Date()
         if !first.read { setRead(first, true) }

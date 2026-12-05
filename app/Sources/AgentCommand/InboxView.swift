@@ -226,6 +226,9 @@ struct InboxView: View {
                             rowEnd(item, dim: dim)
                         }
                         Text(item.preview).font(AppFont.ui(11)).foregroundStyle(dim).lineLimit(1)
+                        if !item.answer.isEmpty {
+                            Text(item.stateLabel).font(AppFont.ui(11)).foregroundStyle(dim).lineLimit(1)
+                        }
                     }
                 }
                 .padding(.vertical, 6)
@@ -241,7 +244,7 @@ struct InboxView: View {
             }
         }
         .foregroundStyle(isSelected ? theme.bg : theme.fg)
-        .opacity(item.isOpen || isSelected ? 1 : 0.6)
+        .opacity(item.isOpen || item.isPrompt || isSelected ? 1 : 0.6)
         .padding(.horizontal, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(isSelected ? theme.yellow : Color.clear)
@@ -269,7 +272,7 @@ struct InboxView: View {
     }
 
     private func rowName(_ item: InboxItem) -> some View {
-        Text(model.sessionName(item.sessionID))
+        Text(item.isPrompt ? "You" : model.sessionName(item.sessionID))
             .fontWeight(item.read ? .regular : .bold)
             .lineLimit(1)
             .truncationMode(.middle)
@@ -285,7 +288,7 @@ struct InboxView: View {
     }
 
     private func kindColor(_ item: InboxItem) -> Color {
-        guard item.isOpen else { return theme.dim }
+        guard item.isOpen else { return item.isPrompt ? theme.blue : theme.dim }
         switch item.kind {
         case "question", "permission": return theme.yellow
         case "error": return theme.red
@@ -300,16 +303,19 @@ struct InboxView: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 8) {
                     Image(systemName: item.kindIcon).foregroundStyle(kindColor(item)).help(item.kindLabel)
-                    Text(model.sessionName(item.sessionID)).fontWeight(.bold).lineLimit(1)
+                    Text(item.isPrompt ? "You, to \(model.sessionName(item.sessionID))" : model.sessionName(item.sessionID))
+                        .fontWeight(.bold).lineLimit(1)
                     if let icon = item.stateIcon {
                         Image(systemName: icon).foregroundStyle(theme.dim).help(item.stateLabel)
                         Text(item.stateLabel).font(AppFont.ui(11)).foregroundStyle(theme.dim).lineLimit(1)
                     }
                     Spacer()
-                    SpeakButton(item: item)
-                    actionButton("Dismiss", enabled: item.isOpen) { model.dismiss(item) }
-                    actionButton(item.read ? "Mark unread" : "Mark read", enabled: true) {
-                        model.setRead(item, !item.read)
+                    if !item.isPrompt { // yours: nothing to read aloud, dismiss or mark
+                        SpeakButton(item: item)
+                        actionButton("Dismiss", enabled: item.isOpen) { model.dismiss(item) }
+                        actionButton(item.read ? "Mark unread" : "Mark read", enabled: true) {
+                            model.setRead(item, !item.read)
+                        }
                     }
                     actionButton("Go to session", enabled: model.session(of: item)?.isArchived == false) {
                         model.go(item)

@@ -171,13 +171,13 @@ struct InboxModelTests {
         let h = try mainInbox(daemon, queue: [])
         h.model.setFilter(.session("a"))
         try await until { h.model.selectedID == 5 }
-        #expect(h.model.items.map(\.id) == [5, 4] && h.model.panel == .messages)
+        #expect(h.model.items.map(\.id) == [4, 5] && h.model.panel == .messages, "a thread: the newest at the bottom")
         #expect(h.model.typing == false, "the keyboard stays on the list")
         try await until { daemon.received("mutate").contains { itemIDs($0) == [5] } }
     }
 
-    /// A session's history comes a page at a time: the next once its last
-    /// row shows, asked for with the cursor the page gave.
+    /// A session's history comes a page at a time: the next once its oldest
+    /// row, at the top, shows, asked for with the cursor the page gave.
     @Test func theHistoryLoadsMoreAsYouScroll() async throws {
         let daemon = try FakeDaemon()
         defer { daemon.stop() }
@@ -188,14 +188,47 @@ struct InboxModelTests {
         try await until { h.model.items.count == 2 }
         // The history's own pages: not the whole-list loads, which ask for 500.
         func pages() -> [[String: Any]] { daemon.received("inbox").filter { $0["cursor"] != nil && $0["limit"] == nil } }
-        h.model.loadMore(after: h.model.items[0])
-        #expect(pages().isEmpty, "not before the last row")
         h.model.loadMore(after: h.model.items[1])
+        #expect(pages().isEmpty, "not before the oldest row")
+        h.model.loadMore(after: h.model.items[0])
         try await until { h.model.items.count == 4 }
-        #expect(h.model.items.map(\.id) == [5, 4, 3, 2], "what's shown already isn't twice")
+        #expect(h.model.items.map(\.id) == [2, 3, 4, 5], "what's shown already isn't twice")
         #expect(pages().first?["cursor"] as? String == "more")
-        if let last = h.model.items.last { h.model.loadMore(after: last) }
+        if let oldest = h.model.items.first { h.model.loadMore(after: oldest) }
         #expect(pages().count == 1, "the last page: no more")
+    }
+
+    /// A session's thread has your prompts between its messages. A prompt or an
+    /// answer moves the session on, and the thread reloads; another session's
+    /// doesn't.
+    @Test func aSessionsThreadHasYourPromptsAndFollowsTheSession() async throws {
+        let daemon = try FakeDaemon()
+        defer { daemon.stop() }
+        var prompt = raw(4)
+        prompt["kind"] = "prompt"
+        prompt["state"] = "responded"
+        prompt["read"] = true
+        prompt["text"] = "run the tests\nthen lint"
+        var picked = raw(3)
+        picked["kind"] = "permission"
+        picked["state"] = "stale"
+        picked["answer"] = "Yes"
+        daemon.reply("inbox", ["items": [raw(5), prompt, picked], "next_cursor": ""] as [String: Any])
+        let h = try mainInbox(daemon, queue: [])
+        h.model.setFilter(.session("a"))
+        try await until { h.model.selectedID == 5 }
+        let items = h.model.items
+        #expect(items.map(\.id) == [3, 4, 5])
+        #expect(items[1].isPrompt && items[1].kindLabel == "Your prompt" && items[1].stateIcon == nil && !items[1].isMarkdown)
+        #expect(items[0].stateLabel == "You picked Yes" && items[0].stateIcon != nil)
+
+        func loads() -> Int { daemon.received("inbox").filter { $0["session_id"] as? String == "a" }.count }
+        let before = loads()
+        h.store.onStatusChanged?(["b"])
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(loads() == before, "another session moving on")
+        h.store.onStatusChanged?(["a"])
+        try await until { loads() > before }
     }
 
     @Test func aReloadKeepsThePagesScrolledThrough() throws {

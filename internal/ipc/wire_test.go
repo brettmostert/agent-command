@@ -90,6 +90,14 @@ func fixtures() map[string]any {
 		"session.json":  snap.Sessions[0],
 		"results.json": Results{Results: []Result{{ID: "s1", OK: true}, {ID: "s4", Code: CodeHostUnreachable, Error: "studio isn't reachable"},
 			{ID: "nope", Code: CodeNotFound, Error: `no session "nope"`}}},
+		// A session's history, newest first: your pick on a permission, and
+		// the prompt before it.
+		"inbox.json": InboxPage{Items: []core.InboxItem{
+			{ID: 3, SessionID: "s1", Kind: core.InboxPermission, Text: "Allow Bash: make test?", Options: []string{"Yes", "No"},
+				At: snap.Inbox[0].At.Add(time.Minute), Read: true, State: core.InboxResponded, HandledAt: snap.Inbox[0].At.Add(2 * time.Minute), Answer: "Yes"},
+			{ID: 2, SessionID: "s1", Kind: core.InboxPrompt, Text: "run the tests\nthen lint", At: snap.Inbox[0].At,
+				Read: true, State: core.InboxResponded, HandledAt: snap.Inbox[0].At},
+		}, NextCursor: "b2"},
 		"screen.json": Screen{ID: "s1", Text: "$ make test\nok", Lines: 2, Total: 40},
 		"error.json":  Response{Error: "build runs on studio, which can't send its screen yet", Code: CodeNotSupported},
 		// The daemon's hello: the version agreed, its range, and its ops.
