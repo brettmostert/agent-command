@@ -74,7 +74,7 @@ func parseAntigravityHook(event string, raw []byte, at time.Time) (Event, error)
 	case "PreInvocation":
 		// Before each model call of a turn: like a submitted prompt, it means
 		// busy, and the user's prompt can name the session.
-		e.Kind, e.Prompt = HookUserPromptSubmit, clean(p.LastUserInput, 4096)
+		e.Kind, e.Prompt = HookUserPromptSubmit, cleanText(p.LastUserInput, MaxPrompt)
 	case "PostToolUse":
 		e.Kind, e.ToolName = HookPostToolUse, clean(p.ToolCall.Name, 128)
 	case "Stop":

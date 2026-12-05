@@ -87,10 +87,12 @@ type Event struct {
 	NotificationType string // Notification matcher, e.g. permission_prompt
 	ToolName         string
 	Message          string
-	Prompt           string // UserPromptSubmit only; used for the auto-name, never stored
-	Error            string // StopFailure matcher
-	AgentStatus      string // EventAgentStatus only
-	Front            string // EventForeground only: FrontShell or a program's name
+	// Prompt is the prompt submitted, lines kept (UserPromptSubmit). It names
+	// the session, and the Inbox keeps it.
+	Prompt      string
+	Error       string // StopFailure matcher
+	AgentStatus string // EventAgentStatus only
+	Front       string // EventForeground only: FrontShell or a program's name
 	// LastMessage is Claude's final message of the turn (Stop), lines kept.
 	LastMessage string
 	// ToolInput is the tool's input (PermissionRequest, PreToolUse), as
@@ -130,6 +132,9 @@ type hookPayload struct {
 	ToolInput        json.RawMessage `json:"tool_input"`
 	ToolResponse     json.RawMessage `json:"tool_response"`
 }
+
+// MaxPrompt caps a prompt, in characters, as Claude's final message is.
+const MaxPrompt = maxLastMessage
 
 // Caps for the reply popup's data.
 const (
@@ -174,7 +179,7 @@ func ParseHook(name string, raw []byte, at time.Time) (Event, error) {
 		NotificationType: clean(p.NotificationType, 64),
 		ToolName:         clean(p.ToolName, 128),
 		Message:          clean(p.Message, 512),
-		Prompt:           clean(p.Prompt, 4096),
+		Prompt:           cleanText(p.Prompt, MaxPrompt),
 		Error:            clean(errorString(p.Error), 128),
 		LastMessage:      cleanText(p.LastMessage, maxLastMessage),
 		ToolInput:        capJSON(p.ToolInput, maxToolInput),

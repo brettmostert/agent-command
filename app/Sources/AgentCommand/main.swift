@@ -215,6 +215,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 if args.contains("--terminal") { self.newTerminal() } else { self.newDefaultSession() }
             }
         }
+        if let flag = args.firstIndex(of: "--open-inbox"), flag + 1 < args.count {
+            // Opens the Inbox on a session's thread, to check how it reads.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.showInbox(.session(args[flag + 1])) }
+        }
         if args.contains("--open-themes") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.showThemes() }
         }

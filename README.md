@@ -30,7 +30,7 @@ Run Claude Code and Antigravity sessions, and terminals, side by side, in a nati
 
 **Attention**
 
-- **Inbox** (⇧⌘I): finished turns, questions, permissions and errors from every agent. Read, reply, answer or go to the session.
+- **Inbox** (⇧⌘I): finished turns, questions, permissions and errors from every agent. Read, reply, answer or go to the session. A session's messages read as a thread, with your prompts and the options you picked.
 - **Reply popup:** messages open over other apps without taking your typing. Answer or reply from there.
 - **Notifications** when a session needs you, fails or finishes a long turn, including background work Claude started.
 - **Mute** a session or a group, so it opens no popup and posts no notification in this app.

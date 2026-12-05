@@ -11,7 +11,7 @@ import (
 const MaxEvents = 10000
 
 // LoggedEvent is one row of the event log. It deliberately has no prompt,
-// tool input or transcript content.
+// tool input or transcript content: prompts are kept in the Inbox only.
 type LoggedEvent struct {
 	ID              int64
 	At              time.Time

@@ -134,6 +134,9 @@ final class SessionStore {
     @ObservationIgnored private var news: InboxNews?
     /// Called when the queue changes, for an open Inbox.
     @ObservationIgnored var onInboxChanged: (() -> Void)?
+    /// Called with the sessions whose status changed, for an open Inbox: a prompt
+    /// or an answer moves a session on, and its history has changed.
+    @ObservationIgnored var onStatusChanged: ((Set<String>) -> Void)?
     /// Called with the daemon's recent notices, whenever its state is read.
     @ObservationIgnored var onNotices: (([Notice]) -> Void)?
     /// Called once with the saved pane layout, after the first list of sessions.
@@ -744,8 +747,11 @@ final class SessionStore {
         DispatchQueue.main.async {
             self.problem = nil
             if visible != self.sessions {
+                let was = Dictionary(self.sessions.map { ($0.id, $0.status) }, uniquingKeysWith: { a, _ in a })
                 self.sessions = visible
                 self.onListChanged?(Set(visible.map(\.id)))
+                let moved = Set(visible.filter { was[$0.id] != nil && was[$0.id] != $0.status }.map(\.id))
+                if !moved.isEmpty { self.onStatusChanged?(moved) }
             }
             let sets = Self.sets(of: visible, known: snapshot.sets ?? [])
             if sets != self.sets {

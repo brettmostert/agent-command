@@ -11,14 +11,14 @@ import (
 	"github.com/brettmostert/agent-command/internal/core"
 )
 
-const inboxCols = `id, session_id, kind, text, options, multipart, at, read, state, handled_at`
+const inboxCols = `id, session_id, kind, text, options, multipart, at, read, state, handled_at, answer`
 
 func scanInboxItem(row interface{ Scan(...any) error }) (core.InboxItem, error) {
 	var it core.InboxItem
 	var options string
 	var multipart, read int
 	var at, handled int64
-	err := row.Scan(&it.ID, &it.SessionID, &it.Kind, &it.Text, &options, &multipart, &at, &read, &it.State, &handled)
+	err := row.Scan(&it.ID, &it.SessionID, &it.Kind, &it.Text, &options, &multipart, &at, &read, &it.State, &handled, &it.Answer)
 	if err != nil {
 		return it, err
 	}
@@ -33,10 +33,16 @@ func scanInboxItem(row interface{ Scan(...any) error }) (core.InboxItem, error) 
 }
 
 // AddInboxItem adds it to the back of the queue. The queue shows a session's latest
-// item only, so anything still open for that session is no longer relevant.
+// item only, so anything still open for that session is no longer relevant. A
+// prompt is kept handled, as it is: it's history, not in the queue.
 func (s *Store) AddInboxItem(ctx context.Context, it core.InboxItem) error {
 	options, err := json.Marshal(it.Options)
 	if err != nil {
+		return err
+	}
+	if it.Kind == core.InboxPrompt {
+		_, err := s.q.ExecContext(ctx, `INSERT INTO inbox_items (session_id, kind, text, options, multipart, at, read, state, handled_at)
+		VALUES (?,?,?,?,?,?,?,?,?)`, it.SessionID, it.Kind, it.Text, string(options), 0, ms(it.At), 1, core.InboxResponded, ms(it.At))
 		return err
 	}
 	return s.inTx(ctx, func(tx *sql.Tx) error {
@@ -88,7 +94,20 @@ func (s *Store) InboxQueue(ctx context.Context) ([]core.InboxItem, error) {
 	return s.inboxItems(ctx, `SELECT `+inboxCols+` FROM inbox_items WHERE state = ? ORDER BY id`, core.InboxOpen)
 }
 
+// LastInboxItem is session sessionID's newest item.
+func (s *Store) LastInboxItem(ctx context.Context, sessionID string) (*core.InboxItem, error) {
+	it, err := scanInboxItem(s.q.QueryRowContext(ctx, `SELECT `+inboxCols+` FROM inbox_items WHERE session_id = ? ORDER BY id DESC LIMIT 1`, sessionID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &it, nil
+}
+
 // InboxHistory is the newest limit items, of one session or (with "") of all.
+// Your prompts are only in one session's: across sessions they'd interleave.
 func (s *Store) InboxHistory(ctx context.Context, sessionID string, limit int) ([]core.InboxItem, error) {
 	return s.InboxBefore(ctx, sessionID, 0, limit)
 }
@@ -100,7 +119,8 @@ func (s *Store) InboxBefore(ctx context.Context, sessionID string, before int64,
 		before = math.MaxInt64
 	}
 	if sessionID == "" {
-		return s.inboxItems(ctx, `SELECT `+inboxCols+` FROM inbox_items WHERE id < ? ORDER BY id DESC LIMIT ?`, before, limit)
+		return s.inboxItems(ctx, `SELECT `+inboxCols+` FROM inbox_items WHERE id < ? AND kind <> ? ORDER BY id DESC LIMIT ?`,
+			before, core.InboxPrompt, limit)
 	}
 	return s.inboxItems(ctx, `SELECT `+inboxCols+` FROM inbox_items WHERE session_id = ? AND id < ? ORDER BY id DESC LIMIT ?`,
 		sessionID, before, limit)
@@ -138,6 +158,19 @@ func (s *Store) SetInboxRead(ctx context.Context, ids []int64, read bool) error 
 func (s *Store) HandleInboxItem(ctx context.Context, id int64, state string) error {
 	res, err := s.q.ExecContext(ctx, `UPDATE inbox_items SET state = ?, read = 1, handled_at = ? WHERE id = ? AND state = ?`,
 		state, ms(s.now()), id, core.InboxOpen)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// SetInboxAnswer records the option picked for an item. The item may be
+// handled already: the answer moves its session on, and that closes it.
+func (s *Store) SetInboxAnswer(ctx context.Context, id int64, answer string) error {
+	res, err := s.q.ExecContext(ctx, `UPDATE inbox_items SET answer = ? WHERE id = ?`, answer, id)
 	if err != nil {
 		return err
 	}

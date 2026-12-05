@@ -11,6 +11,9 @@ import (
 // Inbox items are what sessions have sent you: finished turns, questions,
 // permission prompts and errors. The queue is the open ones. A session has at most
 // one open, its latest, and it stops being open when the session moves on.
+//
+// Your prompts are items too, so a session's history reads both sides. A prompt
+// is handled when it's sent: it's never in the queue.
 
 // Inbox item kinds.
 const (
@@ -18,6 +21,7 @@ const (
 	InboxQuestion   = "question"   // AskUserQuestion: pick an option
 	InboxPermission = "permission" // a tool waits for permission
 	InboxError      = "error"      // the turn stopped with an API error
+	InboxPrompt     = "prompt"     // a prompt you sent the session
 )
 
 // Inbox item states. Only open items are in the queue.
@@ -40,6 +44,8 @@ type InboxItem struct {
 	Read      bool      `json:"read"`
 	State     string    `json:"state"`
 	HandledAt time.Time `json:"handled_at,omitzero"`
+	// Answer is the option you picked in the Inbox, for a question or permission.
+	Answer string `json:"answer,omitempty"`
 	// Host is the Remote host of an item from a session added from one.
 	Host string `json:"host,omitempty"`
 }
@@ -48,8 +54,9 @@ type InboxItem struct {
 // order (1, 2, then No).
 var PermissionOptions = []string{"Yes", "Yes, and don't ask again", "No"}
 
-// InboxEffect is what event e does to session s's inbox item: a new item
-// (replacing any), drop (remove it), or neither.
+// InboxEffect is what event e does to session s's inbox: drop closes its open
+// item, and item is a new one (an open item replaces any open one). A prompt
+// does both: it closes what was waiting, and is kept as a handled item.
 func InboxEffect(s *Session, e Event) (item *InboxItem, drop bool) {
 	at := e.Time
 	if at.IsZero() {
@@ -72,7 +79,14 @@ func InboxEffect(s *Session, e Event) (item *InboxItem, drop bool) {
 		}
 		return &InboxItem{SessionID: s.ID, Kind: InboxPermission, Text: permissionText(e),
 			Options: PermissionOptions, At: at}, false
-	case HookUserPromptSubmit, HookPreToolUse, HookPostToolUse, HookPostToolUseFailure, HookSessionEnd,
+	case HookUserPromptSubmit:
+		// Claude waking itself for finished work isn't your prompt.
+		if e.Wakeup || e.Prompt == "" {
+			return nil, true
+		}
+		return &InboxItem{SessionID: s.ID, Kind: InboxPrompt, Text: e.Prompt, At: at,
+			Read: true, State: InboxResponded, HandledAt: at}, true
+	case HookPreToolUse, HookPostToolUse, HookPostToolUseFailure, HookSessionEnd,
 		EventArchived, EventFinished, EventResumed, EventInterrupted:
 		// The session moved on (the user answered or worked in it, or it
 		// stopped): what was waiting is stale.

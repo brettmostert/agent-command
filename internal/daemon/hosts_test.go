@@ -718,8 +718,8 @@ func TestDenyingAPermissionEndsWaiting(t *testing.T) {
 
 	waitFor(t, "done after the denial", func() bool { return sessionByID(t, c, s.ID).Status == core.StatusDone })
 	items := inboxOf(t, c, ipc.InboxRequest{SessionID: s.ID})
-	if len(items) != 1 || items[0].Kind != core.InboxPermission || items[0].State != core.InboxStale {
-		t.Errorf("inbox: %+v, want the permission no longer relevant", items)
+	if len(items) != 2 || items[0].Kind != core.InboxPermission || items[0].State != core.InboxStale || items[1].Text != "run the tests" {
+		t.Errorf("inbox: %+v, want the permission no longer relevant, after the prompt", items)
 	}
 }
 

@@ -8,12 +8,15 @@ extension InboxItem {
         case "question": "questionmark.circle"
         case "permission": "hand.raised"
         case "error": "exclamationmark.triangle"
+        case "prompt": "person.crop.circle"
         default: "checkmark.circle"
         }
     }
 
     var stateIcon: String? {
-        switch state {
+        if isPrompt { return nil } // sent: nothing more happens to it
+        if !answer.isEmpty { return "arrowshape.turn.up.left" }
+        return switch state {
         case "responded": "arrowshape.turn.up.left"
         case "dismissed": "archivebox"
         case "stale": "clock.arrow.circlepath"

@@ -62,7 +62,7 @@ func TestParseHookErrors(t *testing.T) {
 }
 
 func TestParseHookSanitizes(t *testing.T) {
-	raw := []byte(`{"session_id":"a","message":"hi\u001b]0;pwned\u0007 there\nnext","prompt":"` + strings.Repeat("x", 5000) + `"}`)
+	raw := []byte(`{"session_id":"a","message":"hi\u001b]0;pwned\u0007 there\nnext","prompt":"line\u001b[31m\n` + strings.Repeat("x", MaxPrompt) + `"}`)
 	e, err := ParseHook("Notification", raw, time.Time{})
 	if err != nil {
 		t.Fatal(err)
@@ -70,8 +70,9 @@ func TestParseHookSanitizes(t *testing.T) {
 	if e.Message != "hi]0;pwned there next" {
 		t.Errorf("message = %q", e.Message)
 	}
-	if len([]rune(e.Prompt)) != 4096 {
-		t.Errorf("prompt not truncated: %d runes", len([]rune(e.Prompt)))
+	// A prompt keeps its lines, and is cut at MaxPrompt.
+	if len([]rune(e.Prompt)) != MaxPrompt || !strings.HasPrefix(e.Prompt, "line[31m\nxx") {
+		t.Errorf("prompt: %d runes, %q…", len([]rune(e.Prompt)), e.Prompt[:12])
 	}
 }
 

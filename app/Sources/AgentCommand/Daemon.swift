@@ -271,13 +271,15 @@ nonisolated struct InboxItem: Decodable, Identifiable, Equatable {
     let at: String
     let read: Bool
     let state: String
+    /// The option you picked for it in the Inbox, if you did.
+    let answer: String
     /// The Remote host of an item from one of its sessions; "" for this Mac's.
     let host: String
     /// It on its host: what an op on it names.
     var id: InboxKey { InboxKey(host: host, id: itemID) }
 
     private enum CodingKeys: String, CodingKey {
-        case itemID = "id", kind, text, options, multipart, at, read, state, host
+        case itemID = "id", kind, text, options, multipart, at, read, state, answer, host
         case sessionID = "session_id"
     }
 
@@ -292,10 +294,13 @@ nonisolated struct InboxItem: Decodable, Identifiable, Equatable {
         at = try c.decodeIfPresent(String.self, forKey: .at) ?? ""
         read = try c.decodeIfPresent(Bool.self, forKey: .read) ?? false
         state = try c.decodeIfPresent(String.self, forKey: .state) ?? "open"
+        answer = try c.decodeIfPresent(String.self, forKey: .answer) ?? ""
         host = try c.decodeIfPresent(String.self, forKey: .host) ?? ""
     }
 
     var isOpen: Bool { state == "open" }
+    /// A prompt you sent the session: your side of its history.
+    var isPrompt: Bool { kind == "prompt" }
     /// Answered by picking an option, not by typing.
     var needsOption: Bool { (kind == "question" || kind == "permission") && !multipart }
 
@@ -304,12 +309,16 @@ nonisolated struct InboxItem: Decodable, Identifiable, Equatable {
         case "question": "Question"
         case "permission": "Permission"
         case "error": "Error"
+        case "prompt": "Your prompt"
         default: "Finished"
         }
     }
 
     var stateLabel: String {
-        switch state {
+        // Picking moves the session on, which can close the item before it's
+        // marked as answered: the pick says what happened.
+        if !answer.isEmpty { return "You picked \(answer)" }
+        return switch state {
         case "responded": "Responded"
         case "dismissed": "Dismissed"
         case "stale": "No longer relevant"
@@ -319,6 +328,7 @@ nonisolated struct InboxItem: Decodable, Identifiable, Equatable {
 
     /// Claude's own words, which are Markdown: a finished turn or a question. A
     /// permission or an error is acmd's plain text, often a command, shown as it is.
+    /// Your prompts are shown as you typed them.
     var isMarkdown: Bool { kind == "done" || kind == "question" }
 
     /// The first line, without its Markdown.

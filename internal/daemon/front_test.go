@@ -81,7 +81,7 @@ func TestTerminalFallsBackToWhatsInFront(t *testing.T) {
 		t.Errorf("the gone agent's id stayed: %q", got.ClaudeSessionID)
 	}
 	items := inboxOf(t, c, ipc.InboxRequest{SessionID: s.ID})
-	if len(items) != 1 || items[0].State != core.InboxStale {
-		t.Errorf("inbox: %+v, want the permission no longer relevant", items)
+	if len(items) != 2 || items[0].State != core.InboxStale || items[1].Kind != core.InboxPrompt {
+		t.Errorf("inbox: %+v, want the permission no longer relevant, after the prompt", items)
 	}
 }
