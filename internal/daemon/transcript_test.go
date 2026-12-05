@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -138,7 +139,7 @@ func TestHooksKeepASessionsSubAgentsAndTheirTranscriptsReadable(t *testing.T) {
 	hook := func(name, extra string) {
 		t.Helper()
 		*clock = clock.Add(time.Second)
-		must(t, d.ApplyHook(ctx, hookEvent(name, `{"session_id":"c1","transcript_path":"`+conv+`"`+extra+`}`, *clock, ipc.HookContext{})))
+		must(t, d.ApplyHook(ctx, hookEvent(name, `{"session_id":"c1","transcript_path":`+jsonString(conv)+extra+`}`, *clock, ipc.HookContext{})))
 	}
 	subs := func() []core.Subagent {
 		t.Helper()
@@ -193,8 +194,14 @@ func TestHooksKeepASessionsSubAgentsAndTheirTranscriptsReadable(t *testing.T) {
 	// A new conversation has none of them.
 	conv2 := filepath.Join(filepath.Dir(conv), "c2.jsonl")
 	*clock = clock.Add(time.Second)
-	must(t, d.ApplyHook(ctx, hookEvent("SessionStart", `{"session_id":"c2","source":"clear","transcript_path":"`+conv2+`"}`, *clock, ipc.HookContext{HostSession: id})))
+	must(t, d.ApplyHook(ctx, hookEvent("SessionStart", `{"session_id":"c2","source":"clear","transcript_path":`+jsonString(conv2)+`}`, *clock, ipc.HookContext{HostSession: id})))
 	if s := subs(); len(s) != 0 {
 		t.Fatalf("a new conversation: %+v", s)
 	}
+}
+
+// jsonString is s as a JSON string: a Windows path's backslashes escaped.
+func jsonString(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
 }
