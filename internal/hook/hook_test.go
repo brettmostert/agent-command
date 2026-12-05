@@ -67,6 +67,15 @@ func opts(p paths.Paths, stdin string, spawned *int) Options {
 	}
 }
 
+// liveOpts is opts for a hook that talks to a running daemon. Its hello can
+// take longer than opts' timeout on a loaded machine (CI runs every package at
+// once, with -race), and a hook that times out spools instead of talking to it.
+func liveOpts(p paths.Paths, stdin string, spawned *int) Options {
+	o := opts(p, stdin, spawned)
+	o.Timeout = 10 * time.Second
+	return o
+}
+
 func readSpool(t *testing.T, p paths.Paths) []ipc.HookEvent {
 	t.Helper()
 	f, err := os.Open(p.Spool())
@@ -142,7 +151,7 @@ func TestRunSendsToDaemon(t *testing.T) {
 	waitForSocket(t, p)
 
 	spawned := 0
-	out, err := Run("SessionStart", opts(p, `{"session_id":"c1","source":"startup"}`, &spawned))
+	out, err := Run("SessionStart", liveOpts(p, `{"session_id":"c1","source":"startup"}`, &spawned))
 	if out != Sent || err != nil || spawned != 0 {
 		t.Fatalf("Run = %s, %v (spawned %d)", out, err, spawned)
 	}
@@ -166,7 +175,7 @@ func TestRunReplacesDaemonOfOtherVersion(t *testing.T) {
 	waitForSocket(t, p)
 
 	spawned := 0
-	out, err := Run("Stop", opts(p, `{"session_id":"c1"}`, &spawned))
+	out, err := Run("Stop", liveOpts(p, `{"session_id":"c1"}`, &spawned))
 	if out != Spooled || spawned != 1 {
 		t.Fatalf("Run = %s, %v (spawned %d)", out, err, spawned)
 	}
