@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.110.0](https://github.com/brettmostert/agent-command/compare/v0.109.0...v0.110.0) (2026-12-05)
+
+
+### Features
+
+* the transcript window groups each turn's tools under your prompt ([#267](https://github.com/brettmostert/agent-command/issues/267)) ([1f4f553](https://github.com/brettmostert/agent-command/commit/1f4f55356319b7d452e258c0109d3737033c4db0))
+
 ## [0.109.0](https://github.com/brettmostert/agent-command/compare/v0.108.0...v0.109.0) (2026-12-05)
 
 
