@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.111.0](https://github.com/brettmostert/agent-command/compare/v0.110.0...v0.111.0) (2026-12-05)
+
+
+### Features
+
+* view the transcripts of Antigravity sessions ([#270](https://github.com/brettmostert/agent-command/issues/270)) ([ded1545](https://github.com/brettmostert/agent-command/commit/ded154503dd2767cd83963e1130825c05e9a9a38))
+
 ## [0.110.0](https://github.com/brettmostert/agent-command/compare/v0.109.0...v0.110.0) (2026-12-05)
 
 
