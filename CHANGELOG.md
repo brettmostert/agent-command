@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.109.0](https://github.com/brettmostert/agent-command/compare/v0.108.0...v0.109.0) (2026-12-05)
+
+
+### Features
+
+* see the sub-agents Claude started, under their session and in its transcript ([#265](https://github.com/brettmostert/agent-command/issues/265)) ([f93f358](https://github.com/brettmostert/agent-command/commit/f93f35812fa8c3d865885acd7dcbc09262436094))
+
 ## [0.108.0](https://github.com/brettmostert/agent-command/compare/v0.107.0...v0.108.0) (2026-12-05)
 
 
