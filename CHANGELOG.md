@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.108.0](https://github.com/brettmostert/agent-command/compare/v0.107.0...v0.108.0) (2026-12-05)
+
+
+### Features
+
+* view a session's transcript in its own window, and with acmd transcript ([#263](https://github.com/brettmostert/agent-command/issues/263)) ([9a2222b](https://github.com/brettmostert/agent-command/commit/9a2222b244137c548e8e40684012955d7b64b3b7))
+
 ## [0.107.0](https://github.com/brettmostert/agent-command/compare/v0.106.1...v0.107.0) (2026-12-05)
 
 
