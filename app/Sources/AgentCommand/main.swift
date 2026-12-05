@@ -46,6 +46,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// The release notes, while they're open.
     private var releaseNotes: ReleaseNotesModel?
     private var settingsWindow: NSWindow?
+    /// The open Transcript windows, by session (its host and id).
+    private var transcripts: [String: (window: NSWindow, model: TranscriptModel, closed: NSObjectProtocol)] = [:]
     private var settingsModel: SettingsModel?
     private var statusItem: NSStatusItem?
     private var settingsClosed: NSObjectProtocol?
@@ -84,6 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 },
                 openInbox: { [weak self] session in self?.showInbox(.session(session.id)) },
                 openInEditor: { [weak self] session in self?.openInEditor(session) },
+                openTranscript: { [weak self] session in self?.showTranscript(session) },
                 moveOut: { [weak self] session in self?.moveOutOfSet(session.id) },
                 openSet: { [weak self] session in self?.pane?.showSet(containing: session.id) },
                 clickRow: { [weak self] session in self?.clickSidebarRow(session) },
@@ -218,6 +221,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if let flag = args.firstIndex(of: "--open-inbox"), flag + 1 < args.count {
             // Opens the Inbox on a session's thread, to check how it reads.
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.showInbox(.session(args[flag + 1])) }
+        }
+        if let flag = args.firstIndex(of: "--open-transcript"), flag + 1 < args.count {
+            // Opens a session's transcript, to check how it reads.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                if let session = self.store.session(id: args[flag + 1]) { self.showTranscript(session) }
+            }
         }
         if args.contains("--open-themes") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.showThemes() }
@@ -1361,6 +1370,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         settingsWindow = window
         window.makeKeyAndOrderFront(nil)
+    }
+
+    /// A session's transcript, in its own window: one per session, brought
+    /// forward when it's already open. It follows the session until it closes.
+    private func showTranscript(_ session: Session) {
+        NSApp.activate(ignoringOtherApps: true)
+        let key = "\(session.hostName)/\(session.id)"
+        if let open = transcripts[key] {
+            open.window.makeKeyAndOrderFront(nil)
+            return
+        }
+        let model = TranscriptModel(title: session.displayName, session: session.target,
+                                    agent: session.runningAgent?.title ?? "Agent") { request in
+            try await DaemonClient.shared.call("session.transcript", request)
+        }
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 760, height: 640),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered, defer: false)
+        window.title = "Transcript — \(session.displayName)"
+        window.isReleasedWhenClosed = false
+        window.contentViewController = NSHostingController(rootView: TranscriptView(model: model))
+        window.setContentSize(NSSize(width: 760, height: 640))
+        if let front = transcripts.values.first?.window {
+            window.setFrameTopLeftPoint(window.cascadeTopLeft(from: front.frame.origin.applying(
+                CGAffineTransform(translationX: 0, y: front.frame.height))))
+        } else {
+            window.center()
+        }
+        let closed = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: window, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.closeTranscript(key) } // queue: .main
+        }
+        transcripts[key] = (window, model, closed)
+        model.start()
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    /// A Transcript window closed: it stops following.
+    private func closeTranscript(_ key: String) {
+        guard let open = transcripts.removeValue(forKey: key) else { return }
+        open.model.stop()
+        NotificationCenter.default.removeObserver(open.closed)
     }
 
     @objc private func toggleShortcuts() {

@@ -1,0 +1,239 @@
+import Foundation
+import Observation
+
+/// One thing in a session's transcript (internal/transcript.Entry): a prompt,
+/// a reply, a tool the agent ran, what a tool returned, or a note.
+nonisolated struct TranscriptEntry: Decodable, Equatable, Identifiable, Sendable {
+    let seq: Int
+    let kind: String
+    var text = ""
+    /// A tool's name, and one line of what it was asked.
+    var tool = ""
+    var toolID = ""
+    var summary = ""
+    /// What a tool was given, as indented JSON.
+    var input = ""
+    /// A result is the tool failing.
+    var error = false
+    /// The text or input was cut: it was longer.
+    var cut = false
+
+    var id: Int { seq }
+
+    enum CodingKeys: String, CodingKey {
+        case seq, kind, text, tool, summary, input, error, cut
+        case toolID = "tool_id"
+    }
+
+    init(seq: Int, kind: String, text: String = "", tool: String = "", toolID: String = "", summary: String = "",
+         input: String = "", error: Bool = false, cut: Bool = false) {
+        self.seq = seq
+        self.kind = kind
+        self.text = text
+        self.tool = tool
+        self.toolID = toolID
+        self.summary = summary
+        self.input = input
+        self.error = error
+        self.cut = cut
+    }
+
+    /// The daemon leaves out what isn't set.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        seq = try c.decode(Int.self, forKey: .seq)
+        kind = try c.decode(String.self, forKey: .kind)
+        text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
+        tool = try c.decodeIfPresent(String.self, forKey: .tool) ?? ""
+        toolID = try c.decodeIfPresent(String.self, forKey: .toolID) ?? ""
+        summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
+        input = try c.decodeIfPresent(String.self, forKey: .input) ?? ""
+        error = try c.decodeIfPresent(Bool.self, forKey: .error) ?? false
+        cut = try c.decodeIfPresent(Bool.self, forKey: .cut) ?? false
+    }
+}
+
+/// A part of a session's transcript (ipc.Transcript).
+nonisolated struct TranscriptPage: Decodable, Sendable {
+    var conversation = ""
+    var entries: [TranscriptEntry] = []
+    /// Asks for the entries before these; "" at the start.
+    var nextCursor = ""
+    /// The seq the next entry will have.
+    var end = 0
+
+    enum CodingKeys: String, CodingKey {
+        case conversation, entries, end
+        case nextCursor = "next_cursor"
+    }
+
+    init(conversation: String = "", entries: [TranscriptEntry] = [], nextCursor: String = "", end: Int = 0) {
+        self.conversation = conversation
+        self.entries = entries
+        self.nextCursor = nextCursor
+        self.end = end
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        conversation = try c.decodeIfPresent(String.self, forKey: .conversation) ?? ""
+        entries = try c.decodeIfPresent([TranscriptEntry].self, forKey: .entries) ?? []
+        nextCursor = try c.decodeIfPresent(String.self, forKey: .nextCursor) ?? ""
+        end = try c.decodeIfPresent(Int.self, forKey: .end) ?? 0
+    }
+}
+
+/// Asks for a part of a session's transcript (ipc.TranscriptRequest): a page
+/// from the end, the page before cursor, or what came after an entry.
+nonisolated struct TranscriptRequest: Encodable, Equatable, Sendable {
+    var host: String?
+    var id: String
+    var after: Int?
+    var limit: Int?
+    var cursor: String?
+}
+
+/// A session's transcript, as its window shows it: your prompts, the agent's
+/// replies, a line for each tool with what it returned, and notes. It opens on
+/// the newest entries, loads older ones as you scroll up, and follows the
+/// session while it's open.
+@Observable @MainActor
+final class TranscriptModel {
+    /// A line of the window. A tool carries its result once it's in.
+    struct Row: Identifiable, Equatable {
+        let entry: TranscriptEntry
+        var result: TranscriptEntry?
+        var id: Int { entry.seq }
+    }
+
+    /// The kinds of entry the window shows by themselves. A result goes with
+    /// its tool, and a kind from a newer acmd isn't shown.
+    static let shown: Set<String> = ["prompt", "reply", "tool", "note"]
+    /// Entries asked for at once.
+    static let pageSize = 200
+
+    let title: String
+    let session: Target
+    /// What the agent is called in the window.
+    let agent: String
+    private let fetch: @Sendable (TranscriptRequest) async throws -> TranscriptPage
+    private let every: Duration
+
+    private(set) var rows: [Row] = []
+    /// The cursor for older entries; "" when there are none.
+    private(set) var older = ""
+    /// Loaded at least once: an empty transcript says so, not "loading".
+    private(set) var loaded = false
+    /// Why the last read failed, until one works.
+    private(set) var problem: String?
+    /// The tools whose input and result are open.
+    var expanded: Set<Int> = []
+    /// Bumped when entries are added at the end, so the view can follow them.
+    private(set) var grew = 0
+
+    private var entries: [Int: TranscriptEntry] = [:]
+    private var conversation = ""
+    private var end = 0
+    private var loadingOlder = false
+    private var following: Task<Void, Never>?
+
+    init(title: String, session: Target, agent: String = "Claude", every: Duration = .seconds(1.5),
+         fetch: @escaping @Sendable (TranscriptRequest) async throws -> TranscriptPage) {
+        self.title = title
+        self.session = session
+        self.agent = agent
+        self.every = every
+        self.fetch = fetch
+    }
+
+    /// Reads the newest entries, then follows the session until stop.
+    func start() {
+        following?.cancel()
+        following = Task { [weak self, every] in
+            await self?.loadNewest()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: every)
+                if Task.isCancelled { return }
+                await self?.follow()
+            }
+        }
+    }
+
+    func stop() {
+        following?.cancel()
+        following = nil
+    }
+
+    private var request: TranscriptRequest {
+        TranscriptRequest(host: session.host, id: session.id)
+    }
+
+    /// The newest page, as the window opens or a new conversation starts.
+    func loadNewest() async {
+        var r = request
+        r.limit = Self.pageSize
+        guard let page = await read(r) else { return }
+        entries = [:]
+        expanded = []
+        conversation = page.conversation
+        older = page.nextCursor
+        end = page.end
+        add(page.entries)
+        loaded = true
+        grew += 1
+    }
+
+    /// What came after the last entry. A new conversation starts over.
+    func follow() async {
+        guard loaded else { return await loadNewest() }
+        var r = request
+        r.after = end
+        r.limit = Self.pageSize
+        guard let page = await read(r) else { return }
+        if page.conversation != conversation { return await loadNewest() }
+        end = page.end
+        if !page.entries.isEmpty {
+            add(page.entries)
+            grew += 1
+        }
+    }
+
+    /// The page before the oldest entry shown, once.
+    func loadOlder() async {
+        guard !older.isEmpty, !loadingOlder else { return }
+        loadingOlder = true
+        defer { loadingOlder = false }
+        var r = request
+        r.limit = Self.pageSize
+        r.cursor = older
+        let asked = conversation
+        guard let page = await read(r), page.conversation == asked else { return }
+        older = page.nextCursor
+        add(page.entries)
+    }
+
+    func toggle(_ row: Row) {
+        if expanded.contains(row.id) { expanded.remove(row.id) } else { expanded.insert(row.id) }
+    }
+
+    private func read(_ r: TranscriptRequest) async -> TranscriptPage? {
+        do {
+            let page = try await fetch(r)
+            problem = nil
+            return page
+        } catch {
+            problem = error.localizedDescription
+            return nil
+        }
+    }
+
+    private func add(_ new: [TranscriptEntry]) {
+        for e in new { entries[e.seq] = e }
+        var results: [String: TranscriptEntry] = [:]
+        for e in entries.values where e.kind == "result" && !e.toolID.isEmpty { results[e.toolID] = e }
+        rows = entries.values
+            .filter { Self.shown.contains($0.kind) }
+            .sorted { $0.seq < $1.seq }
+            .map { Row(entry: $0, result: $0.kind == "tool" ? results[$0.toolID] : nil) }
+    }
+}

@@ -229,6 +229,8 @@ func localOps() []Op {
 
 		act(ipc.OpSessionAttach, "Attaches to a session's terminal: its output, then input and resizes, in a mode (stream, the only one now).",
 			entities, nil, nil).stream().runsCode(),
+		read(ipc.OpSessionTranscript, "Returns what a session's agent did, from its transcript: your prompts, its replies, and the tools it ran with what they returned. A page from the end, older pages with a cursor, or the entries after one, to follow it. Claude sessions only, for now.",
+			entities, ipc.TranscriptRequest{}, ipc.Transcript{}),
 		read(ipc.OpSessionScreen, "Returns a session's screen and recent history as plain text: all of it, or its last lines. Sessions on this machine only, for now.",
 			entities, ipc.ScreenRequest{}, ipc.Screen{}),
 

@@ -27,6 +27,7 @@ const (
 	CanPurge        = "purge"          // delete it from the archive
 	CanOpenInEditor = "open_in_editor" // its folder is on this machine
 	CanSetRemote    = "set_remote"     // turn Remote on or off for it
+	CanTranscript   = "transcript"     // read what its agent did (session.transcript)
 )
 
 // Agent is what runs in s now: its harness's agent, or in a terminal, the
@@ -84,6 +85,9 @@ func (s *Session) Capabilities() []string {
 	add(local && archived, CanPurge)
 	add(local && s.Cwd != "", CanOpenInEditor)
 	add(local && !archived, CanSetRemote)
+	// Claude's hooks say where its transcript is. A host sends its own
+	// sessions' capabilities: a host too old to serve transcripts sends none.
+	add(local && s.TranscriptPath != "", CanTranscript)
 	if out == nil {
 		out = []string{}
 	}

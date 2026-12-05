@@ -29,6 +29,7 @@ import (
 	"github.com/brettmostert/agent-command/internal/remote/host"
 	"github.com/brettmostert/agent-command/internal/store"
 	"github.com/brettmostert/agent-command/internal/term"
+	"github.com/brettmostert/agent-command/internal/transcript"
 	"github.com/brettmostert/agent-command/internal/wake"
 )
 
@@ -152,9 +153,10 @@ type Daemon struct {
 	stop     chan struct{}
 	once     sync.Once
 
-	changes changes      // bumped on every state change (OpWatch)
-	reg     *registry    // the clients (clients.go)
-	events  *eventStream // the event stream (events.go)
+	changes     changes           // bumped on every state change (OpWatch)
+	transcripts transcript.Reader // what was read of transcripts (transcript.go)
+	reg         *registry         // the clients (clients.go)
+	events      *eventStream      // the event stream (events.go)
 
 	notify *notifier   // d.mu
 	bg     *background // d.mu (background.go)
@@ -471,6 +473,12 @@ func (d *Daemon) run(ctx context.Context, req ipc.Request) (any, error) {
 			return nil, err
 		}
 		return d.screen(ctx, r)
+	case ipc.OpSessionTranscript:
+		r, err := decode[ipc.TranscriptRequest](req.Data)
+		if err != nil {
+			return nil, err
+		}
+		return d.transcript(ctx, r)
 	case ipc.OpSnapshot:
 		var sr ipc.SnapshotRequest
 		if len(req.Data) > 0 {

@@ -495,6 +495,12 @@ func TestSessionsFromARemoteHost(t *testing.T) {
 	if screen["op"] != ipc.OpSessionScreen || !strings.HasSuffix(b.calls()[len(b.calls())-1], `{"id":"r1"}`) {
 		t.Errorf("screen = %v, the host got %v", screen, b.calls()[len(b.calls())-1])
 	}
+	// So does a transcript read.
+	var read map[string]string
+	must(t, call(ipc.OpSessionTranscript, ipc.TranscriptRequest{Host: "studio", ID: s.ID, After: ptr(3)}, &read))
+	if read["op"] != ipc.OpSessionTranscript || !strings.HasSuffix(b.calls()[len(b.calls())-1], `{"id":"r1","after":3}`) {
+		t.Errorf("transcript = %v, the host got %v", read, b.calls()[len(b.calls())-1])
+	}
 	must(t, call(ipc.OpMutate, ipc.Mutation{Kind: ipc.MutGroupCreate, Text: "Ops", Host: "studio"}, nil))
 	var resumed map[string]string
 	must(t, call(ipc.OpResume, ipc.Mutation{Targets: ipc.On("studio", s.ID)}, &resumed))

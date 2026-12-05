@@ -1474,6 +1474,22 @@
       }
     },
     {
+      "name": "session.transcript",
+      "description": "Returns what a session's agent did, from its transcript: your prompts, its replies, and the tools it ran with what they returned. A page from the end, older pages with a cursor, or the entries after one, to follow it. Claude sessions only, for now.",
+      "scope": "read",
+      "kind": "read",
+      "grant": "entities",
+      "transport": {
+        "op": "session.transcript"
+      },
+      "input": {
+        "$ref": "#/$defs/ipc.TranscriptRequest"
+      },
+      "output": {
+        "$ref": "#/$defs/ipc.Transcript"
+      }
+    },
+    {
       "name": "session.unarchive",
       "description": "Unarchives sessions, bringing back their group and workspace if they're archived; with a workspace, into its No group instead.",
       "scope": "act",
@@ -4454,6 +4470,59 @@
         "id"
       ]
     },
+    "ipc.Transcript": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "conversation": {
+          "type": "string"
+        },
+        "entries": {
+          "items": {
+            "$ref": "#/$defs/transcript.Entry"
+          },
+          "type": "array"
+        },
+        "next_cursor": {
+          "type": "string"
+        },
+        "end": {
+          "type": "integer"
+        }
+      },
+      "type": "object",
+      "required": [
+        "id",
+        "conversation",
+        "entries",
+        "next_cursor",
+        "end"
+      ]
+    },
+    "ipc.TranscriptRequest": {
+      "properties": {
+        "host": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "after": {
+          "type": "integer"
+        },
+        "limit": {
+          "type": "integer"
+        },
+        "cursor": {
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "required": [
+        "id"
+      ]
+    },
     "ipc.Update": {
       "properties": {
         "current": {
@@ -4618,6 +4687,47 @@
         "kind",
         "hour",
         "minute"
+      ]
+    },
+    "transcript.Entry": {
+      "properties": {
+        "seq": {
+          "type": "integer"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "time": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "text": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "tool_id": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "input": {
+          "type": "string"
+        },
+        "error": {
+          "type": "boolean"
+        },
+        "cut": {
+          "type": "boolean"
+        }
+      },
+      "type": "object",
+      "required": [
+        "seq",
+        "kind",
+        "time"
       ]
     }
   }

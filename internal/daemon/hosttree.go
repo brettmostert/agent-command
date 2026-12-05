@@ -28,6 +28,13 @@ func (d *Daemon) forwardToHost(ctx context.Context, req ipc.Request) (any, bool,
 		}
 		host, r.Host = r.Host, ""
 		req.Data, _ = json.Marshal(r)
+	case ipc.OpSessionTranscript:
+		r, err := decode[ipc.TranscriptRequest](req.Data)
+		if err != nil {
+			return nil, false, nil // the usual path says what's wrong
+		}
+		host, r.Host = r.Host, ""
+		req.Data, _ = json.Marshal(r)
 	default:
 		return nil, false, nil
 	}

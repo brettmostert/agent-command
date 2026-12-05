@@ -10,6 +10,8 @@ struct SidebarView: View {
     let rename: (Session) -> Void
     let openInbox: (Session) -> Void
     let openInEditor: (Session) -> Void
+    /// Opens the session's transcript in its own window.
+    let openTranscript: (Session) -> Void
     let moveOut: (Session) -> Void
     let openSet: (Session) -> Void
     /// A click gives the sidebar the keyboard, with its cursor on that row.
@@ -459,6 +461,8 @@ struct SidebarView: View {
                                     Button("Move Out of Set") { moveOut(session) }
                                 }
                                 Button("Inbox") { openInbox(session) }
+                                Button("View Transcript") { openTranscript(session) }
+                                    .disabled(!session.can(.transcript))
                                 if !session.isOnHost {
                                     Button("Open in Editor") { openInEditor(session) }
                                 }
@@ -543,6 +547,8 @@ struct SidebarView: View {
                     isCursor: false, isMarked: false, unread: 0, showsFolder: true, depth: depth + 1,
                     scheduled: session.scheduledNote(jobs: store.jobs))
                     .contextMenu {
+                        Button("View Transcript") { openTranscript(session) }
+                            .disabled(!session.can(.transcript))
                         if session.can(.unarchive) {
                             Button("Unarchive") { store.unarchive(session.id) }
                             unarchiveIntoMenu(host: session.hostName, current: session.workspaceKey,
