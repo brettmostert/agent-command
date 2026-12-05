@@ -163,10 +163,8 @@ func TestTheStreamResumes(t *testing.T) {
 // A client that can't keep up doesn't slow the others: publishing never
 // waits for it; it's marked behind, told to resync, and gets a new snapshot.
 func TestASlowClientResyncs(t *testing.T) {
-	old := eventBuffer
-	eventBuffer = 2
-	t.Cleanup(func() { eventBuffer = old })
 	d, _, _ := notifyDaemon(t, config.Default().Notify)
+	d.cfg.EventBuffer = 2
 	d.events = newEventStream()
 	ctx := context.Background()
 	groups := []*ipc.Group{}

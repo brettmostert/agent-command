@@ -22,8 +22,10 @@ import (
 // the foreground and agent checks and the transcript tail leave it alone,
 // and its host's events say how it is.
 
-// remoteCallTimeout bounds an op that goes to a host.
-var remoteCallTimeout = 15 * time.Second
+// remoteCallTimeout bounds an op that goes to a host (Config.RemoteCallTimeout).
+func (d *Daemon) remoteCallTimeout() time.Duration {
+	return cmp.Or(d.cfg.RemoteCallTimeout, 15*time.Second)
+}
 
 func (d *Daemon) startRemoteHosts(ctx context.Context) {
 	d.client = client.New(client.Options{
@@ -51,7 +53,7 @@ func isRemoteHostsOp(op string) bool {
 }
 
 func (d *Daemon) handleRemoteHosts(ctx context.Context, req ipc.Request) (any, error) {
-	ctx, cancel := context.WithTimeout(ctx, remoteCallTimeout)
+	ctx, cancel := context.WithTimeout(ctx, d.remoteCallTimeout())
 	defer cancel()
 	c := d.client
 	var ref ipc.RemoteHostRef

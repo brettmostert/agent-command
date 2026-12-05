@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,10 +20,6 @@ import (
 
 // maxAgentSessions limits how many of each agent's own sessions are read.
 const maxAgentSessions = 300
-
-// hostListTimeout is how long a host gets to answer session.list: one that
-// doesn't is named as unreached, and the rest is listed.
-var hostListTimeout = 5 * time.Second
 
 // listed is one row of session.list: a session, and what an agent's own
 // record adds to it.
@@ -209,7 +206,7 @@ func (d *Daemon) resumableOnHosts(ctx context.Context, f ipc.SessionFilter, host
 // listOnHost is a host's own resumable sessions, every page, as they are
 // from here: named by the host, and without what only its own machine can do.
 func (d *Daemon) listOnHost(ctx context.Context, host string, f ipc.SessionFilter) ([]*ipc.Session, error) {
-	ctx, cancel := context.WithTimeout(ctx, hostListTimeout)
+	ctx, cancel := context.WithTimeout(ctx, cmp.Or(d.cfg.HostListTimeout, 5*time.Second)) // one that doesn't answer is named as unreached
 	defer cancel()
 	f.On = []string{ipc.OnLocal}
 	var out []*ipc.Session

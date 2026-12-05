@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"time"
@@ -9,11 +10,6 @@ import (
 	"github.com/brettmostert/agent-command/internal/store"
 	"github.com/brettmostert/agent-command/internal/term"
 )
-
-// unknownAfter is how long an agent is in front of a terminal, with no hook
-// from it, before its row says unknown. Claude's SessionStart comes within a
-// second or two. Tests shorten it.
-var unknownAfter = 5 * time.Second
 
 // frontOnce asks each running terminal what's in front, the fallback for an
 // agent whose hooks are missing: an agent with no
@@ -52,7 +48,7 @@ func (d *Daemon) frontOnce(ctx context.Context) (bool, error) {
 				first = now
 			}
 			d.agentSince[id] = first
-			if now.Sub(first) < unknownAfter {
+			if now.Sub(first) < cmp.Or(d.cfg.UnknownAfter, 5*time.Second) { // Claude's SessionStart comes within a second or two
 				continue
 			}
 		default:
