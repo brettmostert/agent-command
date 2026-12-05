@@ -94,11 +94,15 @@ type Session struct {
 	ClaudeSessionID string
 	ClaudeHistory   []string
 	TranscriptPath  string
-	Status          Status
-	StatusDetail    string
-	Unseen          bool
-	Kind            Kind
-	HarnessKind     string // HarnessClaude, HarnessTerminal or HarnessAntigravity
+	// Subagents are the sub-agents of its current conversation (Claude's
+	// Agent tool), oldest first. The daemon reads them from beside the
+	// transcript.
+	Subagents    []Subagent
+	Status       Status
+	StatusDetail string
+	Unseen       bool
+	Kind         Kind
+	HarnessKind  string // HarnessClaude, HarnessTerminal or HarnessAntigravity
 	// HarnessID is the harness it runs in ("" for a terminal, and for a
 	// session its hooks found before it's matched to one).
 	HarnessID string
@@ -332,7 +336,7 @@ func (s *Session) FollowConversation(e Event) bool {
 // conversation isn't the terminal's, so nothing of it stays.
 func (s *Session) EndAgent() {
 	s.Status, s.StatusDetail = StatusRunning, ""
-	s.ClaudeSessionID, s.ClaudeHistory, s.TranscriptPath, s.Pid = "", nil, "", 0
+	s.ClaudeSessionID, s.ClaudeHistory, s.TranscriptPath, s.Pid, s.Subagents = "", nil, "", 0, nil
 	if s.NameSource == NameAuto {
 		s.Name, s.NameSource = "", ""
 	}
@@ -384,4 +388,25 @@ func InWorkspace(sessions []*Session, groups []*Group, host, id string) ([]*Sess
 		}
 	}
 	return ss, gs
+}
+
+// Sub-agent statuses.
+const (
+	SubagentRunning = "running"
+	SubagentDone    = "done"
+	// SubagentStopped: you stopped it, or its session ended before it finished.
+	SubagentStopped = "stopped"
+)
+
+// Subagent is a sub-agent a session's agent started: Claude's Agent tool. It
+// runs inside the agent's own process, so it has no terminal: only a
+// transcript (session.transcript with its id as Agent).
+type Subagent struct {
+	ID          string    `json:"id"`
+	Description string    `json:"description,omitempty"`
+	Type        string    `json:"type,omitempty"` // general-purpose, Explore and so on
+	Status      string    `json:"status"`
+	StartedAt   time.Time `json:"started_at,omitzero"`
+	// ToolID is the Agent call that started it, in its session's transcript.
+	ToolID string `json:"tool_id,omitempty"`
 }

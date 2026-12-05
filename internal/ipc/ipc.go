@@ -950,8 +950,10 @@ const OpSessionTranscript = "session.transcript"
 // Cursor, the ones before them. With After, it's the entries from that Seq
 // on, to follow the session as it runs: Transcript.End of the last answer.
 type TranscriptRequest struct {
-	Host  string `json:"host,omitempty"` // the session's host; "" for this machine
-	ID    string `json:"id"`
+	Host string `json:"host,omitempty"` // the session's host; "" for this machine
+	ID   string `json:"id"`
+	// Agent is one of the session's sub-agents: its transcript instead.
+	Agent string `json:"agent,omitempty"`
 	After *int   `json:"after,omitempty"`
 	Page
 }
@@ -969,6 +971,9 @@ type Transcript struct {
 	NextCursor string `json:"next_cursor"`
 	// End is the Seq the next entry will have: send it as After.
 	End int `json:"end"`
+	// Subagents are the session's sub-agents, for its own transcript: an
+	// Agent tool's entry is a sub-agent's when its ToolID is the sub-agent's.
+	Subagents []core.Subagent `json:"subagents,omitempty"`
 }
 
 // HereItems are Inbox item targets on this machine, for ids.

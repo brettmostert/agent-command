@@ -31,12 +31,14 @@ type Session struct {
 	NameSource  core.NameSource `json:"name_source,omitempty"`
 	Cwd         string          `json:"cwd"`
 	// ClaudeSessionID is the agent's own conversation id, once known.
-	ClaudeSessionID string      `json:"claude_session_id,omitempty"`
-	ClaudeHistory   []string    `json:"claude_history,omitempty"`
-	TranscriptPath  string      `json:"transcript_path,omitempty"`
-	Status          core.Status `json:"status"`
-	StatusDetail    string      `json:"status_detail,omitempty"`
-	Unseen          bool        `json:"unseen,omitempty"`
+	ClaudeSessionID string   `json:"claude_session_id,omitempty"`
+	ClaudeHistory   []string `json:"claude_history,omitempty"`
+	TranscriptPath  string   `json:"transcript_path,omitempty"`
+	// Subagents are its current conversation's sub-agents, oldest first.
+	Subagents    []core.Subagent `json:"subagents,omitempty"`
+	Status       core.Status     `json:"status"`
+	StatusDetail string          `json:"status_detail,omitempty"`
+	Unseen       bool            `json:"unseen,omitempty"`
 	// Kind is always "hosted". Clients show only hosted sessions.
 	Kind        core.Kind `json:"kind"`
 	HarnessKind string    `json:"harness_kind"`
@@ -169,7 +171,7 @@ func SessionOf(s *core.Session) *Session {
 	w := &Session{
 		Type: EntitySession, ID: s.ID, Name: s.Name, Description: s.Description, GroupID: s.GroupID, WorkspaceID: s.WorkspaceID, Parent: s.GroupID,
 		NameSource: s.NameSource, Cwd: s.Cwd, ClaudeSessionID: s.ClaudeSessionID, ClaudeHistory: s.ClaudeHistory,
-		TranscriptPath: s.TranscriptPath, Status: s.Status, StatusDetail: s.StatusDetail, Unseen: s.Unseen,
+		TranscriptPath: s.TranscriptPath, Subagents: s.Subagents, Status: s.Status, StatusDetail: s.StatusDetail, Unseen: s.Unseen,
 		Kind: s.Kind, HarnessKind: s.HarnessKind, HarnessID: s.HarnessID, Pid: s.Pid, Remote: s.Remote, Host: s.Host,
 		RemoteID: s.RemoteID, HostGone: s.HostGone, JobID: s.JobID,
 		CreatedAt: s.CreatedAt, LastEventAt: s.LastEventAt, StatusSince: s.StatusSince, ArchivedAt: s.ArchivedAt,
@@ -194,7 +196,7 @@ func (w *Session) Core() *core.Session {
 	s := &core.Session{
 		ID: w.ID, Name: w.Name, Description: w.Description, GroupID: w.GroupID, WorkspaceID: w.WorkspaceID, NameSource: w.NameSource,
 		Cwd: w.Cwd, ClaudeSessionID: w.ClaudeSessionID, ClaudeHistory: w.ClaudeHistory,
-		TranscriptPath: w.TranscriptPath, Status: w.Status, StatusDetail: w.StatusDetail, Unseen: w.Unseen,
+		TranscriptPath: w.TranscriptPath, Subagents: w.Subagents, Status: w.Status, StatusDetail: w.StatusDetail, Unseen: w.Unseen,
 		Kind: w.Kind, HarnessKind: w.HarnessKind, HarnessID: w.HarnessID, HarnessName: w.HarnessName, Pid: w.Pid,
 		Remote: w.Remote, Host: w.Host, RemoteID: w.RemoteID, HostGone: w.HostGone, JobID: w.JobID,
 		CreatedAt: w.CreatedAt, LastEventAt: w.LastEventAt, StatusSince: w.StatusSince, ArchivedAt: w.ArchivedAt,

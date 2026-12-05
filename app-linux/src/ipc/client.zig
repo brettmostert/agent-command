@@ -129,6 +129,22 @@ pub const Session = struct {
     last_event_at: []const u8 = "",
     archived_at: []const u8 = "",
     display_name: []const u8 = "",
+    /// The sub-agents of its current conversation (Claude's Agent tool),
+    /// oldest first. This UI doesn't show them yet (PAN-223).
+    subagents: []const Subagent = &.{},
+};
+
+/// Mirrors Go `core.Subagent`: a sub-agent a session's agent started. It has
+/// no terminal, only a transcript.
+pub const Subagent = struct {
+    id: []const u8,
+    description: []const u8 = "",
+    type: []const u8 = "",
+    /// running, done or stopped.
+    status: []const u8 = "",
+    started_at: []const u8 = "",
+    /// The Agent call that started it, in its session's transcript.
+    tool_id: []const u8 = "",
 };
 
 /// Mirrors Go `ipc.Harness`: what sessions run in, a kind (claude,
@@ -842,6 +858,12 @@ test "decodes the daemon's snapshot fixture" {
     try std.testing.expectEqualStrings("Claude", sessions[1].harness_name);
     try std.testing.expectEqualStrings("Terminal", sessions[2].harness_name);
     try std.testing.expect(!snap.value.harnesses.?[2].installed);
+    // s1's sub-agents: one done, one running; s2 has none.
+    try std.testing.expectEqual(@as(usize, 2), sessions[0].subagents.len);
+    try std.testing.expectEqualStrings("Look at the auth code", sessions[0].subagents[0].description);
+    try std.testing.expectEqualStrings("toolu_1", sessions[0].subagents[0].tool_id);
+    try std.testing.expectEqualStrings("running", sessions[0].subagents[1].status);
+    try std.testing.expectEqual(@as(usize, 0), sessions[1].subagents.len);
 
     const groups = snap.value.groups.?;
     try std.testing.expectEqualStrings("Backend", groups[0].name);

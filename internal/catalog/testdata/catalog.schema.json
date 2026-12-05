@@ -2256,6 +2256,35 @@
         "url"
       ]
     },
+    "core.Subagent": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "started_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "tool_id": {
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "required": [
+        "id",
+        "status",
+        "started_at"
+      ]
+    },
     "harness.Setting": {
       "properties": {
         "key": {
@@ -4066,6 +4095,12 @@
         "transcript_path": {
           "type": "string"
         },
+        "subagents": {
+          "items": {
+            "$ref": "#/$defs/core.Subagent"
+          },
+          "type": "array"
+        },
         "status": {
           "type": "string"
         },
@@ -4489,6 +4524,12 @@
         },
         "end": {
           "type": "integer"
+        },
+        "subagents": {
+          "items": {
+            "$ref": "#/$defs/core.Subagent"
+          },
+          "type": "array"
         }
       },
       "type": "object",
@@ -4506,6 +4547,9 @@
           "type": "string"
         },
         "id": {
+          "type": "string"
+        },
+        "agent": {
           "type": "string"
         },
         "after": {

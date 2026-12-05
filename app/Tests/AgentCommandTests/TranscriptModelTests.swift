@@ -105,6 +105,36 @@ struct TranscriptModelTests {
         #expect(fake.asked.suffix(2).map(\.after) == [3, nil])
     }
 
+    @Test func itKnowsTheSessionsSubAgentsAndWhichToolStartedEach() async {
+        let started = Subagent(id: "a1", description: "Look at auth", status: "running", toolID: "t1")
+        let fake = FakeTranscript { _ in
+            TranscriptPage(conversation: "c1", entries: [entry(0, "tool", tool: "Agent", toolID: "t1"),
+                                                         entry(1, "tool", tool: "Bash", toolID: "t2")],
+                           end: 2, subagents: [started])
+        }
+        let m = model(fake)
+        await m.loadNewest()
+        #expect(m.subagents == [started])
+        #expect(m.subagent(of: m.rows[0]) == started && m.subagent(of: m.rows[1]) == nil)
+
+        var done = started
+        done.status = "done"
+        fake.answer { _ in TranscriptPage(conversation: "c1", end: 2, subagents: [done]) }
+        await m.follow()
+        #expect(m.subagents == [done] && m.subagent(of: m.rows[0])?.status == "done")
+    }
+
+    @Test func aSubAgentsWindowAsksForItsTranscript() async {
+        let fake = FakeTranscript { _ in TranscriptPage(conversation: "a1", entries: [entry(0, "prompt", "look")], end: 1) }
+        let m = TranscriptModel(title: "Look at auth", session: Target(host: "", id: "s1"), agent: "Sub-agent", subagent: "a1") {
+            try fake.fetch($0)
+        }
+        await m.loadNewest()
+        await m.follow()
+        #expect(m.rows.map(\.entry.text) == ["look"] && m.subagents.isEmpty)
+        #expect(fake.asked.map(\.agent) == ["a1", "a1"])
+    }
+
     @Test func aFailedReadSaysWhyUntilOneWorks() async {
         let fake = FakeTranscript { _ in throw Gone() }
         let m = model(fake)

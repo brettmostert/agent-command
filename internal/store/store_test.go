@@ -810,6 +810,7 @@ func TestNoDefaultGroupMigration(t *testing.T) {
 // undoWorkspaces takes a database back to before 0029, for the tests of
 // earlier migrations.
 var undoWorkspaces = []string{
+	`ALTER TABLE sessions DROP COLUMN subagents`, // 0031
 	`ALTER TABLE inbox_items DROP COLUMN answer`, // 0030
 	`DROP TABLE workspaces`, `DROP INDEX groups_workspace`, `DROP INDEX sessions_workspace`, `DROP INDEX groups_live_name`,
 	`CREATE UNIQUE INDEX groups_live_name ON groups (lower(name)) WHERE archived_at = 0 AND job_id = ''`,

@@ -482,9 +482,12 @@ nonisolated struct Session: Decodable, Identifiable, Equatable {
     /// recorded, and whether the agent says it's live, maybe in another terminal.
     var branch: String?
     var agentLive: Bool?
+    /// The sub-agents of its current conversation (Claude's Agent tool), oldest
+    /// first. Older daemons don't send them.
+    var subagents: [Subagent] = []
 
     enum CodingKeys: String, CodingKey {
-        case agent, capabilities, branch
+        case agent, capabilities, branch, subagents
         case harnessName = "harness_name", agentLive = "agent_live"
         case display = "display_name"
         case id, name, cwd, status, kind, unseen, description, remote, host, parent, order, attention
@@ -524,6 +527,7 @@ nonisolated struct Session: Decodable, Identifiable, Equatable {
         harnessName = try c.decodeIfPresent(String.self, forKey: .harnessName)
         branch = try c.decodeIfPresent(String.self, forKey: .branch)
         agentLive = try c.decodeIfPresent(Bool.self, forKey: .agentLive)
+        subagents = try c.decodeIfPresent([Subagent].self, forKey: .subagents) ?? []
     }
 
     var isRemote: Bool { remote == true }

@@ -206,3 +206,65 @@ func TestTranscriptFollows(t *testing.T) {
 		t.Errorf("followed after %v", afters)
 	}
 }
+
+func TestTranscriptLinksSubAgentsAndReadsOne(t *testing.T) {
+	f := newFakeDaemon(t)
+	subs := []core.Subagent{
+		{ID: "a1", Description: "Look at the auth code", Status: core.SubagentDone, ToolID: "t1"},
+		{ID: "b2", Description: "Fix the flaky test", Status: core.SubagentRunning, ToolID: "t2"},
+	}
+	f.reply(ipc.OpSnapshot, ipc.Snapshot{Sessions: ipc.SessionsOf([]*core.Session{
+		{ID: "s1", Name: "api", Kind: core.KindHosted, HarnessKind: core.HarnessClaude, Status: core.StatusBusy, Subagents: subs},
+		{ID: "h1", Name: "web", Kind: core.KindHosted, HarnessKind: core.HarnessClaude, Status: core.StatusDone, Host: "studio",
+			Subagents: []core.Subagent{{ID: "c3", Description: "Check the AUTH flow", Status: core.SubagentDone}}},
+	})})
+	var asked []ipc.TranscriptRequest
+	f.handle(ipc.OpSessionTranscript, func(data json.RawMessage) (any, error) {
+		var r ipc.TranscriptRequest
+		must(t, json.Unmarshal(data, &r))
+		asked = append(asked, r)
+		if r.Agent != "" {
+			return ipc.Transcript{ID: r.ID, Conversation: r.Agent, End: 2, Entries: []transcript.Entry{
+				{Seq: 0, Kind: transcript.KindPrompt, Text: "look at auth"},
+				{Seq: 1, Kind: transcript.KindReply, Text: "Found it."},
+			}}, nil
+		}
+		return ipc.Transcript{ID: r.ID, Conversation: "c", End: 3, Subagents: subs, Entries: []transcript.Entry{
+			{Seq: 0, Kind: transcript.KindTool, Tool: "Agent", ToolID: "t1", Summary: "Look at the auth code"},
+			{Seq: 1, Kind: transcript.KindTool, Tool: "Agent", ToolID: "t2", Summary: "Fix the flaky test"},
+			{Seq: 2, Kind: transcript.KindTool, Tool: "Bash", ToolID: "t3", Summary: "ls"},
+		}}, nil
+	})
+
+	out := mustRun(t, "transcript", "s1")
+	want := "  › Agent: Look at the auth code  [sub-agent a1, done]\n" +
+		"  › Agent: Fix the flaky test  [sub-agent b2, running]\n" +
+		"  › Bash: ls\n"
+	if out != want {
+		t.Errorf("the session's:\n%s\nwant:\n%s", out, want)
+	}
+	out = mustRun(t, "transcript", "s1", "--agent", "a1")
+	if want := "\nYou: look at auth\n\nSub-agent: Found it.\n"; out != want {
+		t.Errorf("a1's:\n%q\nwant:\n%q", out, want)
+	}
+	if last := asked[len(asked)-1]; last.Agent != "a1" || last.ID != "s1" {
+		t.Errorf("asked %+v", last)
+	}
+
+	// find --agents: by what each was asked, here and on hosts.
+	if out := mustRun(t, "find", "--agents", "flaky"); out != "s1 b2\n" {
+		t.Errorf("find --agents flaky = %q", out)
+	}
+	out, err := acmd(t, "find", "--agents", "auth")
+	if err == nil || out != "s1 a1\nh1 c3\n" {
+		t.Errorf("find --agents auth = %q, %v", out, err)
+	}
+	var found []foundSubagent
+	must(t, json.Unmarshal([]byte(mustRun(t, "find", "--agents", "flow", "--json")), &found))
+	if len(found) != 1 || found[0] != (foundSubagent{Session: "h1", Host: "studio", ID: "c3", Description: "Check the AUTH flow", Status: core.SubagentDone}) {
+		t.Errorf("--json: %+v", found)
+	}
+	if _, err := acmd(t, "find", "--agents", "nothing"); err == nil || !strings.Contains(err.Error(), "no sub-agent was asked") {
+		t.Errorf("none: %v", err)
+	}
+}

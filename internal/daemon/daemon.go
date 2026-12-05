@@ -621,13 +621,14 @@ func (d *Daemon) ApplyHook(ctx context.Context, ev ipc.HookEvent) error {
 	}
 	tr := core.Apply(sess, e)
 	d.follow(sess, e)
+	subs := refreshSubagents(sess, e)
 	if tr.Changed() && tr.To.NeedsAttention() {
 		sess.Unseen = true
 	}
 	// The session, its Inbox and the event log change together, or not at all:
 	// a crash in between would leave a status and an Inbox that disagree.
 	err = d.store.WithTx(ctx, func(st *store.Store) error {
-		if tr.Applied {
+		if tr.Applied || subs {
 			if err := st.UpdateSession(ctx, sess); err != nil {
 				return err
 			}
