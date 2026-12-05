@@ -53,6 +53,45 @@ nonisolated struct TranscriptEntry: Decodable, Equatable, Identifiable, Sendable
     }
 }
 
+/// A sub-agent a session's agent started (core.Subagent): Claude's Agent tool.
+/// It has no terminal, only a transcript.
+nonisolated struct Subagent: Decodable, Equatable, Identifiable, Sendable {
+    let id: String
+    /// What it was asked to do, and its type (general-purpose, Explore, ...).
+    var description = ""
+    var type = ""
+    /// running, done or stopped, or one from a newer acmd.
+    var status = ""
+    /// The Agent call that started it, in its session's transcript.
+    var toolID = ""
+
+    enum CodingKeys: String, CodingKey {
+        case id, description, type, status
+        case toolID = "tool_id"
+    }
+
+    init(id: String, description: String = "", type: String = "", status: String = "", toolID: String = "") {
+        self.id = id
+        self.description = description
+        self.type = type
+        self.status = status
+        self.toolID = toolID
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
+        type = try c.decodeIfPresent(String.self, forKey: .type) ?? ""
+        status = try c.decodeIfPresent(String.self, forKey: .status) ?? ""
+        toolID = try c.decodeIfPresent(String.self, forKey: .toolID) ?? ""
+    }
+
+    /// What the sidebar and the window call it.
+    var title: String { description.isEmpty ? "Sub-agent \(id)" : description }
+    var isRunning: Bool { status == "running" }
+}
+
 /// A part of a session's transcript (ipc.Transcript).
 nonisolated struct TranscriptPage: Decodable, Sendable {
     var conversation = ""
@@ -61,17 +100,21 @@ nonisolated struct TranscriptPage: Decodable, Sendable {
     var nextCursor = ""
     /// The seq the next entry will have.
     var end = 0
+    /// The session's sub-agents, with its own transcript.
+    var subagents: [Subagent] = []
 
     enum CodingKeys: String, CodingKey {
-        case conversation, entries, end
+        case conversation, entries, end, subagents
         case nextCursor = "next_cursor"
     }
 
-    init(conversation: String = "", entries: [TranscriptEntry] = [], nextCursor: String = "", end: Int = 0) {
+    init(conversation: String = "", entries: [TranscriptEntry] = [], nextCursor: String = "", end: Int = 0,
+         subagents: [Subagent] = []) {
         self.conversation = conversation
         self.entries = entries
         self.nextCursor = nextCursor
         self.end = end
+        self.subagents = subagents
     }
 
     init(from decoder: Decoder) throws {
@@ -80,6 +123,7 @@ nonisolated struct TranscriptPage: Decodable, Sendable {
         entries = try c.decodeIfPresent([TranscriptEntry].self, forKey: .entries) ?? []
         nextCursor = try c.decodeIfPresent(String.self, forKey: .nextCursor) ?? ""
         end = try c.decodeIfPresent(Int.self, forKey: .end) ?? 0
+        subagents = try c.decodeIfPresent([Subagent].self, forKey: .subagents) ?? []
     }
 }
 
@@ -88,6 +132,8 @@ nonisolated struct TranscriptPage: Decodable, Sendable {
 nonisolated struct TranscriptRequest: Encodable, Equatable, Sendable {
     var host: String?
     var id: String
+    /// One of the session's sub-agents: its transcript instead.
+    var agent: String?
     var after: Int?
     var limit: Int?
     var cursor: String?
@@ -116,6 +162,8 @@ final class TranscriptModel {
     let session: Target
     /// What the agent is called in the window.
     let agent: String
+    /// The sub-agent it shows, or nil for the session's own transcript.
+    let subagentID: String?
     private let fetch: @Sendable (TranscriptRequest) async throws -> TranscriptPage
     private let every: Duration
 
@@ -130,6 +178,8 @@ final class TranscriptModel {
     var expanded: Set<Int> = []
     /// Bumped when entries are added at the end, so the view can follow them.
     private(set) var grew = 0
+    /// The session's sub-agents, as its own transcript last said.
+    private(set) var subagents: [Subagent] = []
 
     private var entries: [Int: TranscriptEntry] = [:]
     private var conversation = ""
@@ -137,11 +187,12 @@ final class TranscriptModel {
     private var loadingOlder = false
     private var following: Task<Void, Never>?
 
-    init(title: String, session: Target, agent: String = "Claude", every: Duration = .seconds(1.5),
+    init(title: String, session: Target, agent: String = "Claude", subagent: String? = nil, every: Duration = .seconds(1.5),
          fetch: @escaping @Sendable (TranscriptRequest) async throws -> TranscriptPage) {
         self.title = title
         self.session = session
         self.agent = agent
+        self.subagentID = subagent
         self.every = every
         self.fetch = fetch
     }
@@ -165,7 +216,7 @@ final class TranscriptModel {
     }
 
     private var request: TranscriptRequest {
-        TranscriptRequest(host: session.host, id: session.id)
+        TranscriptRequest(host: session.host, id: session.id, agent: subagentID)
     }
 
     /// The newest page, as the window opens or a new conversation starts.
@@ -178,6 +229,7 @@ final class TranscriptModel {
         conversation = page.conversation
         older = page.nextCursor
         end = page.end
+        subagents = page.subagents
         add(page.entries)
         loaded = true
         grew += 1
@@ -192,6 +244,7 @@ final class TranscriptModel {
         guard let page = await read(r) else { return }
         if page.conversation != conversation { return await loadNewest() }
         end = page.end
+        if page.subagents != subagents { subagents = page.subagents }
         if !page.entries.isEmpty {
             add(page.entries)
             grew += 1
@@ -210,6 +263,12 @@ final class TranscriptModel {
         guard let page = await read(r), page.conversation == asked else { return }
         older = page.nextCursor
         add(page.entries)
+    }
+
+    /// The sub-agent a tool row started, if it started one.
+    func subagent(of row: Row) -> Subagent? {
+        guard row.entry.kind == "tool", !row.entry.toolID.isEmpty else { return nil }
+        return subagents.first { $0.toolID == row.entry.toolID }
     }
 
     func toggle(_ row: Row) {

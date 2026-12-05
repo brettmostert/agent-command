@@ -22,6 +22,15 @@ type foundSession struct {
 	Status core.Status `json:"status"`
 }
 
+// foundSubagent is a sub-agent as acmd find --agents --json has it.
+type foundSubagent struct {
+	Session     string `json:"session"` // its session's id
+	Host        string `json:"host,omitempty"`
+	ID          string `json:"id"`
+	Description string `json:"description"`
+	Status      string `json:"status"`
+}
+
 // foundGroup is a group as acmd group find --json has it.
 type foundGroup struct {
 	ID       string `json:"id"`
@@ -33,16 +42,23 @@ type foundGroup struct {
 }
 
 func newFindCmd() *cobra.Command {
-	return &cobra.Command{
+	var agents bool
+	cmd := &cobra.Command{
 		Use:   "find <name>",
 		Short: "Print the ids of the sessions whose name has this in it",
 		Long: "Prints the id of each session whose name has <name> in it, ignoring case: this machine's and\n" +
 			"your Remote hosts'. Commands take ids. With one match it exits 0; with none, or more than one,\n" +
-			"it exits 1 (with all of them printed).",
-		Example: "  acmd attach $(acmd find api)",
+			"it exits 1 (with all of them printed).\n\n" +
+			"With --agents it finds sub-agents instead (Claude's Agent tool), by what they were asked to do,\n" +
+			"in the sessions' current conversations. It prints each one's session id and its own id, for\n" +
+			"acmd transcript <session id> --agent <id>.",
+		Example: "  acmd attach $(acmd find api)\n  acmd find --agents \"auth code\"",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return withClient(cmd.Context(), func(_ *client, snap snapshot) error {
+				if agents {
+					return findSubagents(cmd, snap, args[0])
+				}
 				matches := core.Find(snap.Sessions, args[0])
 				ids := make([]string, len(matches))
 				found := make([]foundSession, len(matches))
@@ -54,6 +70,25 @@ func newFindCmd() *cobra.Command {
 			})
 		},
 	}
+	cmd.Flags().BoolVar(&agents, "agents", false, "find sub-agents by what they were asked to do")
+	return cmd
+}
+
+// findSubagents prints the sub-agents whose description has text in it, each
+// as its session's id and its own.
+func findSubagents(cmd *cobra.Command, snap snapshot, text string) error {
+	want := strings.ToLower(strings.TrimSpace(text))
+	var ids []string
+	found := []foundSubagent{}
+	for _, s := range snap.Sessions {
+		for _, a := range s.Subagents {
+			if want != "" && strings.Contains(strings.ToLower(a.Description), want) {
+				ids = append(ids, s.ID+" "+a.ID)
+				found = append(found, foundSubagent{Session: s.ID, Host: s.Host, ID: a.ID, Description: a.Description, Status: a.Status})
+			}
+		}
+	}
+	return printFound(cmd, ids, found, "sub-agent", text)
 }
 
 func newGroupFindCmd() *cobra.Command {
@@ -97,6 +132,9 @@ func printFound[T any](cmd *cobra.Command, ids []string, found []T, what, name s
 	}
 	switch len(ids) {
 	case 0:
+		if what == "sub-agent" {
+			return fmt.Errorf("no sub-agent was asked anything with %q in it", name)
+		}
 		return fmt.Errorf("no %s's name has %q in it", what, name)
 	case 1:
 		return nil

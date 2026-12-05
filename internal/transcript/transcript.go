@@ -80,10 +80,19 @@ type read struct {
 // exist yet is no entries. The slice returned is never changed: entries read
 // later go after it.
 func (r *Reader) Claude(path string) ([]Entry, error) {
+	return r.read(path, parser{})
+}
+
+// ClaudeAgent reads a sub-agent's transcript, as Claude.
+func (r *Reader) ClaudeAgent(path string) ([]Entry, error) {
+	return r.read(path, parser{sidechain: true})
+}
+
+func (r *Reader) read(path string, p parser) ([]Entry, error) {
 	f := r.file(filepath.Clean(path))
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if err := f.update(path); err != nil {
+	if err := f.update(path, p); err != nil {
 		return nil, err
 	}
 	return f.entries[:len(f.entries):len(f.entries)], nil
@@ -117,7 +126,7 @@ func (r *Reader) file(path string) *file {
 
 // update reads what was added to path since the last read. A file that was
 // replaced or got shorter is read again from the start.
-func (f *file) update(path string) error {
+func (f *file) update(path string, p parser) error {
 	info, err := os.Stat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		f.read = read{}
@@ -126,8 +135,8 @@ func (f *file) update(path string) error {
 	if err != nil {
 		return err
 	}
-	if f.info == nil || !os.SameFile(f.info, info) || info.Size() < f.off {
-		f.read = read{}
+	if f.info == nil || !os.SameFile(f.info, info) || info.Size() < f.off || f.parse != p {
+		f.read = read{parse: p}
 	}
 	f.info = info
 	if info.Size() == f.off {

@@ -71,6 +71,10 @@ private func fixture(_ name: String) throws -> Data {
     #expect(result.toolID == "toolu_1" && result.error && result.cut && transcript.entries[5].text == "Fixed.")
     let s = try JSONDecoder().decode(Session.self, from: fixture("session.json"))
     #expect(s.id == "s1" && s.status == "waiting")
+    // Its sub-agents: one done, with all it says, and one running, with none.
+    #expect(s.subagents == [Subagent(id: "a1f", description: "Look at the auth code", type: "Explore", status: "done", toolID: "toolu_1"),
+                            Subagent(id: "b2e", status: "running")])
+    #expect(transcript.subagents == s.subagents && s.subagents[1].title == "Sub-agent b2e" && s.subagents[1].isRunning)
     let results = try JSONDecoder().decode(BatchResults.self, from: fixture("results.json"))
     #expect(results.results.map(\.ok) == [true, false, false] && results.results[1].code == "host_unreachable")
     let error = try JSONSerialization.jsonObject(with: fixture("error.json")) as? [String: Any]

@@ -23,11 +23,18 @@ var update = flag.Bool("update", false, "rewrite testdata/wire")
 var at = time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
 
 // sampleSnapshot has a bit of everything clients show, as the daemon sends it.
+// sampleSubagents are one sub-agent that finished and one still running.
+var sampleSubagents = []core.Subagent{
+	{ID: "a1f", Description: "Look at the auth code", Type: "Explore", Status: core.SubagentDone, StartedAt: at, ToolID: "toolu_1"},
+	{ID: "b2e", Status: core.SubagentRunning},
+}
+
 func sampleSnapshot() Snapshot {
 	sessions := []*core.Session{
 		{ID: "s1", Name: "api", Description: "fix the login bug", GroupID: "g1", WorkspaceID: core.DefaultWorkspace, NameSource: core.NameAuto, Cwd: "/w/api",
 			ClaudeSessionID: "c-1", Status: core.StatusWaiting, StatusDetail: "Allow Bash?", Unseen: true, Kind: core.KindHosted,
-			HarnessKind: core.HarnessClaude, HarnessID: "h-work", HarnessName: "Work", Pid: 4242, Remote: true, CreatedAt: at, LastEventAt: at.Add(time.Minute), StatusSince: at.Add(time.Minute)},
+			HarnessKind: core.HarnessClaude, HarnessID: "h-work", HarnessName: "Work", Pid: 4242, Remote: true, CreatedAt: at, LastEventAt: at.Add(time.Minute), StatusSince: at.Add(time.Minute),
+			Subagents: sampleSubagents},
 		{ID: "s2", Name: "docs", GroupID: "g1", WorkspaceID: core.DefaultWorkspace, Cwd: "/w/docs", Status: core.StatusBusy, Kind: core.KindHosted, HarnessKind: core.HarnessClaude, HarnessID: "h-gone",
 			SetID: "set1", SetOrder: 2, CreatedAt: at},
 		// In no group, in the Clients workspace.
@@ -109,7 +116,7 @@ func fixtures() map[string]any {
 			{Seq: 4, Kind: transcript.KindResult, Time: at, ToolID: "toolu_1", Text: "FAIL", Error: true, Cut: true},
 			{Seq: 5, Kind: transcript.KindNote, Time: at, Text: "Interrupted"},
 			{Seq: 6, Kind: transcript.KindReply, Text: "Fixed."},
-		}},
+		}, Subagents: sampleSubagents},
 		"error.json": Response{Error: "build runs on studio, which can't send its screen yet", Code: CodeNotSupported},
 		// The daemon's hello: the version agreed, its range, and its ops.
 		"hello.json": Hello{Proto: 2, ProtoMin: 2, ProtoMax: 3, Version: "0.82.0", Pid: 42,

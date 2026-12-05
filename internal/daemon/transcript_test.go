@@ -1,15 +1,21 @@
 package daemon
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/brettmostert/agent-command/internal/config"
 	"github.com/brettmostert/agent-command/internal/core"
 	"github.com/brettmostert/agent-command/internal/ipc"
+	"github.com/brettmostert/agent-command/internal/transcript"
 )
 
 func promptLine(text string) string {
@@ -111,4 +117,91 @@ func TestTranscriptIsForSessionsWithAnAgent(t *testing.T) {
 	if err := c.Call(ipc.OpSessionTranscript, ipc.TranscriptRequest{ID: "nope"}, nil); codeOf(err) != ipc.CodeNotFound {
 		t.Errorf("an unknown session: %v", err)
 	}
+}
+
+func writeSubagent(t *testing.T, conv, id, meta string) {
+	t.Helper()
+	dir := transcript.SubagentsDir(conv)
+	must(t, os.MkdirAll(dir, 0o700))
+	must(t, os.WriteFile(filepath.Join(dir, "agent-"+id+".jsonl"), []byte(
+		`{"type":"user","isSidechain":true,"timestamp":"2026-12-01T10:00:00Z","message":{"role":"user","content":"look"}}`+"\n"), 0o600))
+	if meta != "" {
+		must(t, os.WriteFile(filepath.Join(dir, "agent-"+id+".meta.json"), []byte(meta), 0o600))
+	}
+}
+
+func TestHooksKeepASessionsSubAgentsAndTheirTranscriptsReadable(t *testing.T) {
+	d, clock, _ := notifyDaemon(t, config.Default().Notify)
+	ctx := context.Background()
+	conv := filepath.Join(t.TempDir(), "c1.jsonl")
+	must(t, os.WriteFile(conv, []byte(promptLine("go")), 0o600))
+	must(t, d.store.CreateSession(ctx, &core.Session{Kind: core.KindHosted, ClaudeSessionID: "c1", TranscriptPath: conv}))
+	hook := func(name, extra string) {
+		t.Helper()
+		*clock = clock.Add(time.Second)
+		must(t, d.ApplyHook(ctx, hookEvent(name, `{"session_id":"c1","transcript_path":`+jsonString(conv)+extra+`}`, *clock, ipc.HookContext{})))
+	}
+	subs := func() []core.Subagent {
+		t.Helper()
+		snap, err := d.snapshot(ctx, "")
+		must(t, err)
+		return snap.Sessions[0].Subagents
+	}
+	id := func() string { s, _ := d.snapshot(ctx, ""); return s.Sessions[0].ID }()
+
+	hook("UserPromptSubmit", `,"prompt":"go"`)
+	if s := subs(); len(s) != 0 {
+		t.Fatalf("before any: %+v", s)
+	}
+	writeSubagent(t, conv, "a1", `{"agentType":"Explore","description":"Look at auth","toolUseId":"toolu_1"}`)
+	hook("PreToolUse", `,"tool_name":"Read"`) // not a hook that reads them
+	if s := subs(); len(s) != 0 {
+		t.Fatalf("read on a tool: %+v", s)
+	}
+	hook("SubagentStart", `,"agent_id":"a1"`)
+	if s := subs(); len(s) != 1 || s[0].ID != "a1" || s[0].Status != core.SubagentRunning || s[0].Description != "Look at auth" {
+		t.Fatalf("started: %+v", s)
+	}
+	writeSubagent(t, conv, "a1", `{"agentType":"Explore","description":"Look at auth","toolUseId":"toolu_1","finished":true}`)
+	writeSubagent(t, conv, "b2", `{"description":"Fix it"}`)
+	hook("SubagentStop", `,"agent_id":"a1"`)
+	if s := subs(); len(s) != 2 || s[0].Status != core.SubagentDone || s[1].Status != core.SubagentRunning {
+		t.Fatalf("one done: %+v", s)
+	}
+
+	// Its own transcript names them; each has its own.
+	var got ipc.Transcript
+	got, err := d.transcript(ctx, ipc.TranscriptRequest{ID: id})
+	must(t, err)
+	if len(got.Subagents) != 2 || texts(got) != "go" {
+		t.Fatalf("the session's: %+v", got)
+	}
+	got, err = d.transcript(ctx, ipc.TranscriptRequest{ID: id, Agent: "a1"})
+	must(t, err)
+	if texts(got) != "look" || got.Conversation != "a1" || got.Subagents != nil {
+		t.Fatalf("a1's: %+v", got)
+	}
+	var coded *codedError
+	if _, err := d.transcript(ctx, ipc.TranscriptRequest{ID: id, Agent: "zz"}); !errors.As(err, &coded) || coded.code != ipc.CodeNotFound {
+		t.Errorf("a sub-agent it doesn't have: %v", err)
+	}
+
+	// Once Claude ends, nothing is running.
+	hook("SessionEnd", `,"reason":"exit"`)
+	if s := subs(); len(s) != 2 || s[1].Status != core.SubagentStopped {
+		t.Fatalf("ended: %+v", s)
+	}
+	// A new conversation has none of them.
+	conv2 := filepath.Join(filepath.Dir(conv), "c2.jsonl")
+	*clock = clock.Add(time.Second)
+	must(t, d.ApplyHook(ctx, hookEvent("SessionStart", `{"session_id":"c2","source":"clear","transcript_path":`+jsonString(conv2)+`}`, *clock, ipc.HookContext{HostSession: id})))
+	if s := subs(); len(s) != 0 {
+		t.Fatalf("a new conversation: %+v", s)
+	}
+}
+
+// jsonString is s as a JSON string: a Windows path's backslashes escaped.
+func jsonString(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
 }

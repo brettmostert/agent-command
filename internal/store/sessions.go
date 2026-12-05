@@ -13,7 +13,7 @@ import (
 
 const sessionCols = `id, name, description, group_id, name_source, cwd, claude_session_id,
 	claude_history, transcript_path, status, status_detail, unseen, kind, pid,
-	created_at, last_event_at, archived_at, harness_kind, harness_id, remote, host, remote_id, host_gone, job_id, workspace_id`
+	created_at, last_event_at, archived_at, harness_kind, harness_id, remote, host, remote_id, host_gone, job_id, subagents, workspace_id`
 
 // sessionReadCols are sessionCols and the set columns, which only the set
 // functions write.
@@ -51,7 +51,7 @@ func (s *Store) CreateSession(ctx context.Context, sess *core.Session) error {
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (`+sessionCols+`, status_since) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (`+sessionCols+`, status_since) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			append(args, ms(sess.StatusSince))...); err != nil {
 			return fmt.Errorf("create session: %w", err)
 		}
@@ -90,7 +90,7 @@ func (s *Store) UpdateSession(ctx context.Context, sess *core.Session) error {
 		res, err := tx.ExecContext(ctx, `UPDATE sessions SET name=?, description=?,
 			group_id=CASE WHEN set_id != '' THEN group_id ELSE ? END, name_source=?, cwd=?,
 			claude_session_id=?, claude_history=?, transcript_path=?, status=?, status_detail=?, unseen=?, kind=?,
-			pid=?, created_at=?, last_event_at=?, archived_at=?, harness_kind=?, harness_id=?, remote=?, host=?, remote_id=?, host_gone=?, job_id=?,
+			pid=?, created_at=?, last_event_at=?, archived_at=?, harness_kind=?, harness_id=?, remote=?, host=?, remote_id=?, host_gone=?, job_id=?, subagents=?,
 			workspace_id=CASE WHEN set_id != '' OR ? = '' THEN workspace_id ELSE ? END WHERE id=?`,
 			append(append(args[1:len(args)-1:len(args)-1], sess.WorkspaceID, sess.WorkspaceID), args[0])...)
 		if err != nil {
@@ -242,11 +242,19 @@ func sessionArgs(sess *core.Session) ([]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	subs := ""
+	if len(sess.Subagents) > 0 {
+		b, err := json.Marshal(sess.Subagents)
+		if err != nil {
+			return nil, err
+		}
+		subs = string(b)
+	}
 	return []any{sess.ID, sess.Name, sess.Description, groupRef(sess.GroupID), string(sess.NameSource), sess.Cwd,
 		sess.ClaudeSessionID, string(hist), sess.TranscriptPath, string(sess.Status), sess.StatusDetail,
 		b2i(sess.Unseen), string(sess.Kind), sess.Pid,
 		ms(sess.CreatedAt), ms(sess.LastEventAt), ms(sess.ArchivedAt), sess.HarnessKind, sess.HarnessID, b2i(sess.Remote), sess.Host, sess.RemoteID, b2i(sess.HostGone), sess.JobID,
-		sess.WorkspaceID}, nil
+		subs, sess.WorkspaceID}, nil
 }
 
 type scanner interface{ Scan(...any) error }
@@ -255,7 +263,7 @@ func scanSession(row scanner) (*core.Session, error) {
 	var (
 		sess                         core.Session
 		nameSource, status, kind     string
-		hist                         string
+		hist, subs                   string
 		unseen, remote, gone         int
 		created, lastEvent, archived int64
 		since                        int64
@@ -264,7 +272,7 @@ func scanSession(row scanner) (*core.Session, error) {
 	err := row.Scan(&sess.ID, &sess.Name, &sess.Description, &group, &nameSource, &sess.Cwd,
 		&sess.ClaudeSessionID, &hist, &sess.TranscriptPath, &status, &sess.StatusDetail, &unseen, &kind,
 		&sess.Pid, &created, &lastEvent, &archived, &sess.HarnessKind, &sess.HarnessID, &remote, &sess.Host, &sess.RemoteID, &gone, &sess.JobID,
-		&sess.WorkspaceID, &sess.SetID, &sess.SetOrder, &since)
+		&subs, &sess.WorkspaceID, &sess.SetID, &sess.SetOrder, &since)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -281,6 +289,11 @@ func scanSession(row scanner) (*core.Session, error) {
 	}
 	if len(sess.ClaudeHistory) == 0 {
 		sess.ClaudeHistory = nil
+	}
+	if subs != "" {
+		if err := json.Unmarshal([]byte(subs), &sess.Subagents); err != nil {
+			return nil, fmt.Errorf("session %s subagents: %w", sess.ID, err)
+		}
 	}
 	return &sess, nil
 }

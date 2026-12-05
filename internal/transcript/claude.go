@@ -15,8 +15,9 @@ import (
 // message's content is a string, or a list of blocks: text, thinking,
 // tool_use, tool_result, image.
 
-// parser turns a transcript's lines into entries.
-type parser struct{}
+// parser turns a transcript's lines into entries. A session's transcript
+// leaves out sub-agents' lines (sidechain); a sub-agent's own has only those.
+type parser struct{ sidechain bool }
 
 type claudeLine struct {
 	Type             string    `json:"type"`
@@ -49,7 +50,7 @@ const (
 )
 
 // line is the entries of one line.
-func (parser) line(raw []byte) []Entry {
+func (p parser) line(raw []byte) []Entry {
 	// Most lines are bookkeeping, some of them megabytes: skip what can't be
 	// a message before decoding it.
 	if !bytes.Contains(raw, []byte(`"user"`)) && !bytes.Contains(raw, []byte(`"assistant"`)) &&
@@ -57,7 +58,7 @@ func (parser) line(raw []byte) []Entry {
 		return nil
 	}
 	var l claudeLine
-	if json.Unmarshal(raw, &l) != nil || l.IsSidechain {
+	if json.Unmarshal(raw, &l) != nil || l.IsSidechain != p.sidechain {
 		return nil
 	}
 	var out []Entry

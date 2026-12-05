@@ -87,6 +87,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 openInbox: { [weak self] session in self?.showInbox(.session(session.id)) },
                 openInEditor: { [weak self] session in self?.openInEditor(session) },
                 openTranscript: { [weak self] session in self?.showTranscript(session) },
+                openSubagent: { [weak self] session, agent in self?.showTranscript(session, subagent: agent) },
                 moveOut: { [weak self] session in self?.moveOutOfSet(session.id) },
                 openSet: { [weak self] session in self?.pane?.showSet(containing: session.id) },
                 clickRow: { [weak self] session in self?.clickSidebarRow(session) },
@@ -1372,26 +1373,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.makeKeyAndOrderFront(nil)
     }
 
-    /// A session's transcript, in its own window: one per session, brought
-    /// forward when it's already open. It follows the session until it closes.
-    private func showTranscript(_ session: Session) {
+    /// A session's transcript, or one of its sub-agents', in its own window:
+    /// one each, brought forward when it's already open. It follows the session
+    /// until it closes.
+    private func showTranscript(_ session: Session, subagent: Subagent? = nil) {
         NSApp.activate(ignoringOtherApps: true)
-        let key = "\(session.hostName)/\(session.id)"
+        let key = "\(session.hostName)/\(session.id)" + (subagent.map { "/\($0.id)" } ?? "")
         if let open = transcripts[key] {
             open.window.makeKeyAndOrderFront(nil)
             return
         }
-        let model = TranscriptModel(title: session.displayName, session: session.target,
-                                    agent: session.runningAgent?.title ?? "Agent") { request in
+        let title = subagent.map { "\($0.title) — \(session.displayName)" } ?? session.displayName
+        let model = TranscriptModel(title: title, session: session.target,
+                                    agent: subagent == nil ? session.runningAgent?.title ?? "Agent" : "Sub-agent",
+                                    subagent: subagent?.id) { request in
             try await DaemonClient.shared.call("session.transcript", request)
         }
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 760, height: 640),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered, defer: false)
-        window.title = "Transcript — \(session.displayName)"
+        window.title = "Transcript — \(title)"
         window.isReleasedWhenClosed = false
-        window.contentViewController = NSHostingController(rootView: TranscriptView(model: model))
+        window.contentViewController = NSHostingController(rootView: TranscriptView(model: model) { [weak self] agent in
+            self?.showTranscript(session, subagent: agent)
+        })
         window.setContentSize(NSSize(width: 760, height: 640))
         if let front = transcripts.values.first?.window {
             window.setFrameTopLeftPoint(window.cascadeTopLeft(from: front.frame.origin.applying(

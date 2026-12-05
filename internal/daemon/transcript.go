@@ -3,8 +3,10 @@ package daemon
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"github.com/brettmostert/agent-command/internal/core"
 	"github.com/brettmostert/agent-command/internal/ipc"
 	"github.com/brettmostert/agent-command/internal/transcript"
 )
@@ -37,8 +39,21 @@ func (d *Daemon) transcript(ctx context.Context, r ipc.TranscriptRequest) (ipc.T
 	default:
 		return out, nil // its agent hasn't started a conversation yet
 	}
-	out.Conversation = strings.TrimSuffix(filepath.Base(s.TranscriptPath), ".jsonl")
-	all, err := d.transcripts.Claude(s.TranscriptPath)
+	var all []transcript.Entry
+	if r.Agent == "" {
+		out.Conversation, out.Subagents = strings.TrimSuffix(filepath.Base(s.TranscriptPath), ".jsonl"), s.Subagents
+		all, err = d.transcripts.Claude(s.TranscriptPath)
+	} else {
+		if !slices.ContainsFunc(s.Subagents, func(a core.Subagent) bool { return a.ID == r.Agent }) {
+			return ipc.Transcript{}, &codedError{code: ipc.CodeNotFound, err: invalid("%s has no sub-agent %s", nameOf(s), r.Agent)}
+		}
+		path, perr := transcript.SubagentPath(s.TranscriptPath, r.Agent)
+		if perr != nil {
+			return ipc.Transcript{}, badRequest("%v", perr)
+		}
+		out.Conversation = r.Agent
+		all, err = d.transcripts.ClaudeAgent(path)
+	}
 	if err != nil {
 		return ipc.Transcript{}, err
 	}

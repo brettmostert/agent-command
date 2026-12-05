@@ -23,16 +23,20 @@ var followEvery = time.Second
 func newTranscriptCmd() *cobra.Command {
 	var follow, full bool
 	var last int
+	var agent string
 	cmd := &cobra.Command{
-		Use:   "transcript <id>",
+		Use:   "transcript <id> [--agent <sub-agent id>]",
 		Short: "Print what a session's agent did: your prompts, its replies and the tools it ran",
 		Long: "Prints a session's transcript, oldest first: your prompts, the agent's replies, and one line for\n" +
 			"each tool it ran. --full adds each tool's input and what it returned. --lines keeps the last\n" +
 			"entries only. --follow keeps printing as the session runs, until you stop it. With --json, it\n" +
 			"prints the daemon's answer, all of each entry, on one line; --follow adds one line for each answer\n" +
-			"with new entries. Claude sessions only, for now, here or on a Remote host.",
-		Example: "  acmd transcript <id>\n  acmd transcript <id> --lines 20 --follow\n  acmd transcript <id> --full --json",
-		Args:    cobra.ExactArgs(1),
+			"with new entries. Claude sessions only, for now, here or on a Remote host.\n\n" +
+			"A tool line that started a sub-agent (Claude's Agent tool) ends with the sub-agent's id. --agent\n" +
+			"prints that sub-agent's transcript instead. acmd find --agents finds one by what it was asked.",
+		Example: "  acmd transcript <id>\n  acmd transcript <id> --lines 20 --follow\n  acmd transcript <id> --full --json\n" +
+			"  acmd transcript <id> --agent <sub-agent id>",
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if last < 0 {
 				return fmt.Errorf("--lines is how many entries to print, not %d", last)
@@ -57,10 +61,13 @@ func newTranscriptCmd() *cobra.Command {
 				return err
 			}
 			p := transcriptPrinter{out: cmd.OutOrStdout(), full: full, json: jsonOut, agent: agentTitle(s)}
+			if agent != "" {
+				p.agent = "Sub-agent"
+			}
 			if jsonOut {
 				p.out = jsonWriter(cmd)
 			}
-			req := ipc.TranscriptRequest{Host: s.Host, ID: s.ID}
+			req := ipc.TranscriptRequest{Host: s.Host, ID: s.ID, Agent: agent}
 			got, err := readTranscript(c, req, last)
 			if err != nil {
 				return err
@@ -79,7 +86,7 @@ func newTranscriptCmd() *cobra.Command {
 				}
 				end := got.End
 				var next ipc.Transcript
-				if err := c.call(ipc.OpSessionTranscript, ipc.TranscriptRequest{Host: s.Host, ID: s.ID, After: &end}, &next); err != nil {
+				if err := c.call(ipc.OpSessionTranscript, ipc.TranscriptRequest{Host: s.Host, ID: s.ID, Agent: agent, After: &end}, &next); err != nil {
 					if cmd.Context().Err() != nil {
 						return nil
 					}
@@ -109,6 +116,7 @@ func newTranscriptCmd() *cobra.Command {
 	cmd.Flags().BoolVarP(&follow, "follow", "f", false, "keep printing as the session runs")
 	cmd.Flags().BoolVar(&full, "full", false, "print each tool's input and what it returned")
 	cmd.Flags().IntVarP(&last, "lines", "n", 0, "only the last this many entries (0: all)")
+	cmd.Flags().StringVar(&agent, "agent", "", "a sub-agent's id: its transcript instead")
 	return cmd
 }
 
@@ -153,10 +161,20 @@ type transcriptPrinter struct {
 	full  bool
 	json  bool
 	agent string
+	// subagents are the sub-agents by the Agent call that started each.
+	subagents map[string]core.Subagent
 }
 
 // answer prints an answer: as JSON on one line, or its entries.
-func (p transcriptPrinter) answer(t ipc.Transcript) error {
+func (p *transcriptPrinter) answer(t ipc.Transcript) error {
+	if len(t.Subagents) > 0 {
+		p.subagents = make(map[string]core.Subagent, len(t.Subagents))
+		for _, a := range t.Subagents {
+			if a.ToolID != "" {
+				p.subagents[a.ToolID] = a
+			}
+		}
+	}
 	if p.json {
 		b, err := json.Marshal(t)
 		if err != nil {
@@ -181,7 +199,11 @@ func (p transcriptPrinter) entry(e transcript.Entry) error {
 	case transcript.KindReply:
 		s = "\n" + p.agent + ": " + e.Text + "\n"
 	case transcript.KindTool:
-		s = "  › " + strings.TrimSpace(e.Tool+": "+e.Summary) + "\n"
+		s = "  › " + strings.TrimSpace(e.Tool+": "+e.Summary)
+		if a, ok := p.subagents[e.ToolID]; ok {
+			s += "  [sub-agent " + a.ID + ", " + a.Status + "]"
+		}
+		s += "\n"
 		if p.full && e.Input != "" {
 			s += indentLines(e.Input, "      ") + "\n"
 		}

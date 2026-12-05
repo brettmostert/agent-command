@@ -12,6 +12,8 @@ struct SidebarView: View {
     let openInEditor: (Session) -> Void
     /// Opens the session's transcript in its own window.
     let openTranscript: (Session) -> Void
+    /// Opens a sub-agent's transcript in its own window.
+    let openSubagent: (Session, Subagent) -> Void
     let moveOut: (Session) -> Void
     let openSet: (Session) -> Void
     /// A click gives the sidebar the keyboard, with its cursor on that row.
@@ -50,6 +52,9 @@ struct SidebarView: View {
     /// Asks for a new workspace, and unarchives an archived group into it.
     var unarchiveGroupIntoNewWorkspace: (SessionGroup) -> Void = { _ in }
     @State private var showArchived = false
+    /// The sessions whose sub-agents are listed, by host/id. Closed by
+    /// default, and not kept: it's only how the sidebar looks.
+    @State private var openSubagents: Set<String> = []
 
     private var theme: AppTheme { .shared }
 
@@ -482,6 +487,17 @@ struct SidebarView: View {
                             .dropDestination(for: String.self) { items, _ in
                                 drop(items, onto: session.groupKey ?? SidebarLayout.noGroupKey(session.hostName))
                             }
+                        if !session.subagents.isEmpty {
+                            subagentRows(session, depth: depth)
+                        }
+    }
+
+    private func subagentRows(_ session: Session, depth: Int) -> some View {
+        let key = "\(session.hostName)/\(session.id)"
+        return SubagentRows(agents: session.subagents, inset: 24 + CGFloat(depth) * GroupHeaderRow.level, open: Binding(
+            get: { openSubagents.contains(key) },
+            set: { if $0 { openSubagents.insert(key) } else { openSubagents.remove(key) } }
+        )) { openSubagent(session, $0) }
     }
 
     private var footer: some View {
@@ -1069,4 +1085,50 @@ private struct SidebarKeyHost: NSViewRepresentable {
 
     func makeNSView(context: Context) -> SidebarKeyView { view }
     func updateNSView(_ nsView: SidebarKeyView, context: Context) {}
+}
+
+/// A session's sub-agents, under it in the sidebar: a line with how many, which
+/// opens to list them. Clicking one opens its transcript.
+struct SubagentRows: View {
+    let agents: [Subagent]
+    /// How far in the line starts; the sub-agents are a level further.
+    var inset: CGFloat = 24
+    /// Each sub-agent's type, where there's room for it.
+    var showsType = false
+    @Binding var open: Bool
+    let select: (Subagent) -> Void
+
+    private var theme: AppTheme { .shared }
+
+    var body: some View {
+        let running = agents.filter(\.isRunning).count
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                Text(open ? "▾" : "▸").foregroundStyle(theme.dim).frame(width: 10, alignment: .leading)
+                Text(agents.count == 1 ? "1 sub-agent" : "\(agents.count) sub-agents").foregroundStyle(theme.dim)
+                if running > 0 {
+                    Text("· \(running) running").foregroundStyle(theme.yellow)
+                }
+                Spacer(minLength: 0)
+            }
+            .font(AppFont.ui(11))
+            .padding(.leading, inset)
+            .padding(.trailing, 12)
+            .frame(height: 20)
+            .contentShape(Rectangle())
+            .onTapGesture { open.toggle() }
+            .help(open ? "Hide its sub-agents" : "Show its sub-agents")
+            if open {
+                ForEach(agents) { agent in
+                    SubagentLabel(agent: agent, showsType: showsType)
+                        .font(AppFont.ui(12))
+                        .padding(.leading, inset + 16)
+                        .padding(.trailing, 12)
+                        .frame(height: 20)
+                        .onTapGesture { select(agent) }
+                        .help("Open its transcript")
+                }
+            }
+        }
+    }
 }

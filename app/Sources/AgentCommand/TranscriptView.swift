@@ -6,11 +6,15 @@ import SwiftUI
 /// as the session runs unless you've scrolled up.
 struct TranscriptView: View {
     @Bindable var model: TranscriptModel
+    /// Opens a sub-agent's transcript in its own window.
+    var openSubagent: (Subagent) -> Void = { _ in }
 
     @State private var atEnd = true
     @State private var top: Int?
     /// The blocks shown whole, by their tool's seq and which block.
     @State private var whole: Set<String> = []
+    /// The list of sub-agents at the top is open.
+    @State private var listOpen = false
 
     /// A block longer than this shows its first lines, and a button for the rest.
     static let shownLines = 40
@@ -22,6 +26,10 @@ struct TranscriptView: View {
             VStack(alignment: .leading, spacing: 0) {
                 header { proxy.scrollTo(Self.endID, anchor: .bottom) }
                 Rectangle().fill(Color(nsColor: theme.line)).frame(height: 1)
+                if !model.subagents.isEmpty {
+                    subagentList
+                    Rectangle().fill(Color(nsColor: theme.line)).frame(height: 1)
+                }
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
                         if !model.older.isEmpty {
@@ -59,6 +67,17 @@ struct TranscriptView: View {
     }
 
     private static let endID = -1
+
+    /// The session's sub-agents, at the top: a line with how many, which opens
+    /// to list them. Each opens its own window.
+    private var subagentList: some View {
+        ScrollView {
+            SubagentRows(agents: model.subagents, inset: 16, showsType: true, open: $listOpen, select: openSubagent)
+        }
+        .frame(maxHeight: listOpen ? 180 : 20)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.vertical, 6)
+    }
 
     private func header(jump: @escaping () -> Void) -> some View {
         HStack(spacing: 10) {
@@ -118,6 +137,12 @@ struct TranscriptView: View {
                     Text(e.tool).foregroundStyle(theme.magenta)
                     Text(e.summary).foregroundStyle(theme.dim).lineLimit(1).truncationMode(.tail)
                     Spacer(minLength: 0)
+                    if let agent = model.subagent(of: row) {
+                        Button("Open sub-agent") { openSubagent(agent) }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(theme.cyan)
+                            .help(agent.title)
+                    }
                     if row.result == nil {
                         Text("…").foregroundStyle(theme.dim).help("Running, or its result is further down")
                     } else if row.result?.error == true {
@@ -169,4 +194,44 @@ struct TranscriptView: View {
 
 private extension Optional where Wrapped == String {
     var isNilOrEmpty: Bool { self?.isEmpty ?? true }
+}
+
+/// A sub-agent on one line: whether it runs, what it was asked, and its type.
+struct SubagentLabel: View {
+    let agent: Subagent
+    var showsType = true
+    var selected = false
+
+    private var theme: AppTheme { .shared }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(mark).foregroundStyle(selected ? theme.bg : color).frame(width: 10)
+                .help(agent.status.isEmpty ? "" : agent.status.capitalized)
+            Text(agent.title).foregroundStyle(selected ? theme.bg : theme.fg).lineLimit(1).truncationMode(.tail)
+            if showsType && !agent.type.isEmpty {
+                Text(agent.type).font(AppFont.ui(11)).foregroundStyle(selected ? theme.bg : theme.dim).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .contentShape(Rectangle())
+    }
+
+    /// Running, done, or stopped (or a status from a newer acmd).
+    private var mark: String {
+        switch agent.status {
+        case "running": "●"
+        case "done": "✓"
+        case "stopped": "■"
+        default: "·"
+        }
+    }
+
+    private var color: Color {
+        switch agent.status {
+        case "running": theme.yellow
+        case "done": theme.green
+        default: theme.dim
+        }
+    }
 }
