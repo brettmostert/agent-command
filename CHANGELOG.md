@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.107.0](https://github.com/brettmostert/agent-command/compare/v0.106.1...v0.107.0) (2026-12-05)
+
+
+### ⚠ BREAKING CHANGES
+
+* Inbox history now holds your prompts, a new item kind. An older app shows them as unknown messages. For Remote sessions, the client and the host must both be on this version or later.
+
+### Features
+
+* the Inbox shows your prompts and what you picked, in a session's thread ([#260](https://github.com/brettmostert/agent-command/issues/260)) ([4601bc5](https://github.com/brettmostert/agent-command/commit/4601bc53ac42f1a7d2a0c465708425ea8a017034))
+
 ## [0.106.1](https://github.com/brettmostert/agent-command/compare/v0.106.0...v0.106.1) (2026-12-03)
 
 
