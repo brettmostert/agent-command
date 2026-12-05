@@ -69,6 +69,8 @@ private func fixture(_ name: String) throws -> Data {
     let tool = transcript.entries[2], result = transcript.entries[3]
     #expect(tool.tool == "Bash" && tool.toolID == "toolu_1" && tool.summary == "go test ./internal/remote" && tool.input.contains("command"))
     #expect(result.toolID == "toolu_1" && result.error && result.cut && transcript.entries[5].text == "Fixed.")
+    // Each entry's time, if the agent gave one: the last has none.
+    #expect(transcript.entries[0].time == Timestamps.date("2026-11-20T09:00:00Z") && transcript.entries[5].time == nil)
     let s = try JSONDecoder().decode(Session.self, from: fixture("session.json"))
     #expect(s.id == "s1" && s.status == "waiting")
     // Its sub-agents: one done, with all it says, and one running, with none.
