@@ -72,23 +72,39 @@ type read struct {
 	info    os.FileInfo // of the file as it was last read
 	off     int64       // where the next line starts
 	entries []Entry
-	parse   parser
+	format  format
+	agy     agyState // what an Antigravity transcript's lines so far left open
 }
+
+// format is how a transcript's lines are written.
+type format int
+
+const (
+	formatClaude      format = iota
+	formatClaudeAgent        // a Claude sub-agent's: only its own lines
+	formatAntigravity
+)
 
 // Claude reads a Claude Code transcript: the entries of path's conversation,
 // oldest first. It leaves out the lines of sub-agents. A file that doesn't
 // exist yet is no entries. The slice returned is never changed: entries read
 // later go after it.
 func (r *Reader) Claude(path string) ([]Entry, error) {
-	return r.read(path, parser{})
+	return r.read(path, formatClaude)
 }
 
 // ClaudeAgent reads a sub-agent's transcript, as Claude.
 func (r *Reader) ClaudeAgent(path string) ([]Entry, error) {
-	return r.read(path, parser{sidechain: true})
+	return r.read(path, formatClaudeAgent)
 }
 
-func (r *Reader) read(path string, p parser) ([]Entry, error) {
+// Antigravity reads Antigravity's (agy's) transcript, as Claude. path is the
+// one its hooks give; the fuller file beside it is read when it's there.
+func (r *Reader) Antigravity(path string) ([]Entry, error) {
+	return r.read(AntigravityFull(path), formatAntigravity)
+}
+
+func (r *Reader) read(path string, p format) ([]Entry, error) {
 	f := r.file(filepath.Clean(path))
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -126,7 +142,7 @@ func (r *Reader) file(path string) *file {
 
 // update reads what was added to path since the last read. A file that was
 // replaced or got shorter is read again from the start.
-func (f *file) update(path string, p parser) error {
+func (f *file) update(path string, p format) error {
 	info, err := os.Stat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		f.read = read{}
@@ -135,8 +151,8 @@ func (f *file) update(path string, p parser) error {
 	if err != nil {
 		return err
 	}
-	if f.info == nil || !os.SameFile(f.info, info) || info.Size() < f.off || f.parse != p {
-		f.read = read{parse: p}
+	if f.info == nil || !os.SameFile(f.info, info) || info.Size() < f.off || f.format != p {
+		f.read = read{format: p}
 	}
 	f.info = info
 	if info.Size() == f.off {
@@ -159,7 +175,13 @@ func (f *file) update(path string, p parser) error {
 		if i < 0 {
 			break // a line still being written: it's read once it ends
 		}
-		for _, e := range f.parse.line(data[:i]) {
+		var es []Entry
+		if f.format == formatAntigravity {
+			es = f.agy.line(data[:i])
+		} else {
+			es = parser{sidechain: f.format == formatClaudeAgent}.line(data[:i])
+		}
+		for _, e := range es {
 			e.Seq = len(f.entries)
 			f.entries = append(f.entries, e)
 		}

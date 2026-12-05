@@ -31,7 +31,7 @@ func newTranscriptCmd() *cobra.Command {
 			"each tool it ran. --full adds each tool's input and what it returned. --lines keeps the last\n" +
 			"entries only. --follow keeps printing as the session runs, until you stop it. With --json, it\n" +
 			"prints the daemon's answer, all of each entry, on one line; --follow adds one line for each answer\n" +
-			"with new entries. Claude sessions only, for now, here or on a Remote host.\n\n" +
+			"with new entries. Claude and Antigravity sessions, here or on a Remote host.\n\n" +
 			"A tool line that started a sub-agent (Claude's Agent tool) ends with the sub-agent's id. --agent\n" +
 			"prints that sub-agent's transcript instead. acmd find --agents finds one by what it was asked.",
 		Example: "  acmd transcript <id>\n  acmd transcript <id> --lines 20 --follow\n  acmd transcript <id> --full --json\n" +
@@ -199,7 +199,10 @@ func (p transcriptPrinter) entry(e transcript.Entry) error {
 	case transcript.KindReply:
 		s = "\n" + p.agent + ": " + e.Text + "\n"
 	case transcript.KindTool:
-		s = "  › " + strings.TrimSpace(e.Tool+": "+e.Summary)
+		s = "  › " + e.Tool
+		if e.Summary != "" {
+			s += ": " + e.Summary
+		}
 		if a, ok := p.subagents[e.ToolID]; ok {
 			s += "  [sub-agent " + a.ID + ", " + a.Status + "]"
 		}

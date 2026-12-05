@@ -46,7 +46,7 @@ func TestParseAntigravityHook(t *testing.T) {
 	} {
 		e := agyHook(t, tc.event, tc.extra)
 		if e.Kind != tc.kind || e.SessionID != "conv-1" || e.Cwd != "/w" || e.Agent != "Antigravity" || !e.Time.Equal(at(1)) ||
-			e.TranscriptPath != "" || !tc.check(e) {
+			e.TranscriptPath != "/w/.gemini/antigravity-cli/t.jsonl" || !tc.check(e) {
 			t.Errorf("%s %s: %+v", tc.event, tc.extra, e)
 		}
 	}
@@ -103,7 +103,7 @@ func TestAntigravityLifecycle(t *testing.T) {
 			t.Fatalf("%s: status %s, want %s", st.event, s.Status, st.want)
 		}
 	}
-	if s.ClaudeSessionID != "conv-1" || s.Cwd != "/w" || s.TranscriptPath != "" || s.StatusDetail != "boom" {
+	if s.ClaudeSessionID != "conv-1" || s.Cwd != "/w" || s.TranscriptPath != "/w/.gemini/antigravity-cli/t.jsonl" || s.StatusDetail != "boom" {
 		t.Errorf("session: %+v", s)
 	}
 	if s.Name != NameFromPrompt("Fix the failing test") || s.Name == "" {

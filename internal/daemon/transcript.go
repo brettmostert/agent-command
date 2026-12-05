@@ -32,18 +32,23 @@ func (d *Daemon) transcript(ctx context.Context, r ipc.TranscriptRequest) (ipc.T
 	out := ipc.Transcript{ID: s.ID, Entries: []transcript.Entry{}}
 	switch {
 	case s.TranscriptPath != "":
-	case s.IsAntigravity():
-		return out, &codedError{code: ipc.CodeNotSupported, err: invalid("%s runs Antigravity, which acmd can't read the transcript of yet", nameOf(s))}
 	case s.IsTerminal():
 		return out, &codedError{code: ipc.CodeNotSupported, err: invalid("%s is a terminal: it has no agent, so no transcript", nameOf(s))}
 	default:
 		return out, nil // its agent hasn't started a conversation yet
 	}
 	var all []transcript.Entry
-	if r.Agent == "" {
+	switch {
+	case transcript.IsAntigravity(s.TranscriptPath):
+		if r.Agent != "" {
+			return ipc.Transcript{}, &codedError{code: ipc.CodeNotFound, err: invalid("%s has no sub-agent %s", nameOf(s), r.Agent)}
+		}
+		out.Conversation = transcript.AntigravityConversation(s.TranscriptPath)
+		all, err = d.transcripts.Antigravity(s.TranscriptPath)
+	case r.Agent == "":
 		out.Conversation, out.Subagents = strings.TrimSuffix(filepath.Base(s.TranscriptPath), ".jsonl"), s.Subagents
 		all, err = d.transcripts.Claude(s.TranscriptPath)
-	} else {
+	default:
 		if !slices.ContainsFunc(s.Subagents, func(a core.Subagent) bool { return a.ID == r.Agent }) {
 			return ipc.Transcript{}, &codedError{code: ipc.CodeNotFound, err: invalid("%s has no sub-agent %s", nameOf(s), r.Agent)}
 		}
@@ -56,6 +61,9 @@ func (d *Daemon) transcript(ctx context.Context, r ipc.TranscriptRequest) (ipc.T
 	}
 	if err != nil {
 		return ipc.Transcript{}, err
+	}
+	if all == nil {
+		all = []transcript.Entry{} // [] on the wire, as for a transcript with nothing in it yet
 	}
 	out.End = len(all)
 	if r.After != nil { // following: what came after
