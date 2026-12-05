@@ -152,6 +152,21 @@ final class TranscriptModel {
         var id: Int { entry.seq }
     }
 
+    /// A prompt and what the agent did after it, until the next prompt: its
+    /// tools, which the window folds into one line, and its replies and notes,
+    /// in order. Entries before the first prompt shown make a turn with none.
+    struct Turn: Identifiable, Equatable {
+        /// The prompt's seq, or the first entry's.
+        let id: Int
+        var prompt: TranscriptEntry?
+        var tools: [Row] = []
+        var said: [Row] = []
+
+        /// Tools that failed, and ones with no result yet.
+        var failed: Int { tools.count { $0.result?.error == true } }
+        var running: Int { tools.count { $0.result == nil } }
+    }
+
     /// The kinds of entry the window shows by themselves. A result goes with
     /// its tool, and a kind from a newer acmd isn't shown.
     static let shown: Set<String> = ["prompt", "reply", "tool", "note"]
@@ -176,6 +191,10 @@ final class TranscriptModel {
     private(set) var problem: String?
     /// The tools whose input and result are open.
     var expanded: Set<Int> = []
+    /// The rows as turns, for the window.
+    private(set) var turns: [Turn] = []
+    /// The turns whose tools are listed, by id.
+    var openTurns: Set<Int> = []
     /// Bumped when entries are added at the end, so the view can follow them.
     private(set) var grew = 0
     /// The session's sub-agents, as its own transcript last said.
@@ -226,6 +245,7 @@ final class TranscriptModel {
         guard let page = await read(r) else { return }
         entries = [:]
         expanded = []
+        openTurns = []
         conversation = page.conversation
         older = page.nextCursor
         end = page.end
@@ -271,6 +291,10 @@ final class TranscriptModel {
         return subagents.first { $0.toolID == row.entry.toolID }
     }
 
+    func toggle(_ turn: Turn) {
+        if openTurns.contains(turn.id) { openTurns.remove(turn.id) } else { openTurns.insert(turn.id) }
+    }
+
     func toggle(_ row: Row) {
         if expanded.contains(row.id) { expanded.remove(row.id) } else { expanded.insert(row.id) }
     }
@@ -294,5 +318,15 @@ final class TranscriptModel {
             .filter { Self.shown.contains($0.kind) }
             .sorted { $0.seq < $1.seq }
             .map { Row(entry: $0, result: $0.kind == "tool" ? results[$0.toolID] : nil) }
+        var turns: [Turn] = []
+        for row in rows {
+            if row.entry.kind == "prompt" {
+                turns.append(Turn(id: row.id, prompt: row.entry))
+                continue
+            }
+            if turns.isEmpty { turns.append(Turn(id: row.id)) }
+            if row.entry.kind == "tool" { turns[turns.count - 1].tools.append(row) } else { turns[turns.count - 1].said.append(row) }
+        }
+        self.turns = turns
     }
 }

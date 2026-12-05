@@ -37,8 +37,8 @@ struct TranscriptView: View {
                                 .foregroundStyle(theme.dim)
                                 .onAppear { Task { await model.loadOlder() } }
                         }
-                        ForEach(model.rows) { row in
-                            self.row(row).id(row.id)
+                        ForEach(lines) { line in
+                            self.line(line).id(line.id)
                         }
                         if model.loaded && model.rows.isEmpty {
                             Text("Nothing yet: the agent hasn't started a conversation.").foregroundStyle(theme.dim)
@@ -97,6 +97,63 @@ struct TranscriptView: View {
         }
         .padding(.horizontal, 16)
         .frame(height: 34)
+    }
+
+    /// One thing in the list: a turn's prompt, the line for its tools, a tool
+    /// when that line is open, or a reply or note. Each is the list's own
+    /// child, so scrolling keeps its place by it.
+    enum Line: Identifiable {
+        case group(TranscriptModel.Turn)
+        case row(TranscriptModel.Row)
+
+        var id: Int {
+            switch self {
+            case .group(let turn): -2 - turn.id // apart from the seqs, and the end's -1
+            case .row(let row): row.id
+            }
+        }
+    }
+
+    private var lines: [Line] {
+        model.turns.flatMap { turn -> [Line] in
+            var out: [Line] = []
+            if let prompt = turn.prompt { out.append(.row(TranscriptModel.Row(entry: prompt))) }
+            if !turn.tools.isEmpty {
+                out.append(.group(turn))
+                if model.openTurns.contains(turn.id) { out += turn.tools.map(Line.row) }
+            }
+            return out + turn.said.map(Line.row)
+        }
+    }
+
+    @ViewBuilder private func line(_ line: Line) -> some View {
+        switch line {
+        case .group(let turn): toolGroup(turn)
+        case .row(let row): self.row(row)
+        }
+    }
+
+    /// A turn's tools on one line: how many, and how many failed or haven't
+    /// finished. It opens to list them.
+    private func toolGroup(_ turn: TranscriptModel.Turn) -> some View {
+        let open = model.openTurns.contains(turn.id)
+        return Button { model.toggle(turn) } label: {
+            HStack(spacing: 6) {
+                Text(open ? "▾" : "▸").foregroundStyle(theme.dim).frame(width: 10)
+                Text(turn.tools.count == 1 ? "1 tool" : "\(turn.tools.count) tools").foregroundStyle(theme.magenta)
+                if turn.failed > 0 { Text("· \(turn.failed) failed").foregroundStyle(theme.red) }
+                // Only the last turn can still be running: an earlier tool with
+                // no result was interrupted.
+                if turn.running > 0 && turn.id == model.turns.last?.id {
+                    Text("· \(turn.running) running").foregroundStyle(theme.dim)
+                }
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.leading, 12)
+        .help(open ? "Hide the tools it ran" : "Show the tools it ran")
     }
 
     @ViewBuilder private func row(_ row: TranscriptModel.Row) -> some View {
@@ -160,7 +217,7 @@ struct TranscriptView: View {
                 }
             }
         }
-        .padding(.leading, 12)
+        .padding(.leading, 28) // under its turn's line
     }
 
     private func block(_ label: String, _ text: String, key: String, cut: Bool, color: Color? = nil) -> some View {
