@@ -597,7 +597,7 @@ private struct JobForm: View {
 
     private func settingsField(_ draft: Binding<JobDraft>) -> some View {
         let agent = draft.wrappedValue.harness
-        return field("\(agent.productName) settings", hint: "Empty ones use \(agent.title)'s own settings.", error: model.problem("settings")) {
+        return field("\(agent.productName) settings", hint: "Empty ones use the \(agent.title) harness's settings.", error: model.problem("settings")) {
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
                 ForEach(model.settings) { setting in
                     GridRow(alignment: .top) {
@@ -618,9 +618,9 @@ private struct JobForm: View {
     @ViewBuilder
     private func settingInput(_ setting: AgentSetting, _ value: Binding<String>, draft: Binding<JobDraft>) -> some View {
         switch setting.kind {
-        case "choice":
+        case "choice", "switch":
             Picker("", selection: value) {
-                Text("\(draft.wrappedValue.harness.title)'s default").tag("")
+                Text(SettingValues.inherited(setting, from: draft.wrappedValue.harness)).tag("")
                 ForEach(setting.choices, id: \.self) { Text($0).tag($0) }
             }
             .labelsHidden().fixedSize()
@@ -631,10 +631,10 @@ private struct JobForm: View {
                 .frame(height: setting.kind == "long" ? 70 : 52)
                 .overlay { outline(false) }
             if setting.isList {
-                Text("One a line.").font(AppFont.ui(11)).foregroundStyle(theme.dim)
+                Text("One a line. Empty: \(SettingValues.inherited(setting, from: draft.wrappedValue.harness)).").font(AppFont.ui(11)).foregroundStyle(theme.dim)
             }
         default:
-            let fallback = "\(draft.wrappedValue.harness.title)'s default"
+            let fallback = SettingValues.inherited(setting, from: draft.wrappedValue.harness)
             TextField("", text: value, prompt: hint(setting.choices.isEmpty ? fallback : fallback + ", or " + setting.choices.joined(separator: ", ")))
                 .textFieldStyle(.plain)
                 .padding(6).overlay { outline(false) }

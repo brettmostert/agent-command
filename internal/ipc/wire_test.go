@@ -79,7 +79,8 @@ func sampleSnapshot() Snapshot {
 		Harnesses: []Harness{
 			{Type: EntityHarness, ID: "h-claude", Name: "Claude", Kind: core.HarnessClaude, Title: "Claude", Icon: "claude", Order: 1, Installed: true, Folder: "/Users/me/.claude"},
 			{Type: EntityHarness, ID: "h-work", Name: "Work", Kind: core.HarnessClaude, Title: "Claude", Icon: "claude", Order: 2, Installed: true,
-				Args: []string{"--model", "opus"}, ConfigDir: "~/.claude-work", Folder: "/Users/me/.claude-work"},
+				Settings: map[string][]string{"model": {"opus"}, "add-dir": {"~/docs"}, "skip-permissions": {"on"}},
+				Args:     []string{"--chrome"}, ConfigDir: "~/.claude-work", Folder: "/Users/me/.claude-work"},
 			{Type: EntityHarness, ID: "h-agy", Name: "Antigravity", Kind: core.HarnessAntigravity, Title: "Antigravity", Icon: "antigravity", Order: 3},
 		},
 		Settings: map[string]any{"speech.enabled": true, "remote.port": 7443},

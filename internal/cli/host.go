@@ -227,6 +227,20 @@ func (h execHosts) Start(_ context.Context, r daemon.HostRequest) error {
 		return err
 	}
 	defer logf.Close()
+	c := exec.Command(exe, hostServeArgs(r)...) // #nosec G204 -- our own binary
+	c.Env = procenv.Scrub(os.Environ())
+	c.Stdout, c.Stderr = logf, logf
+	proc.Detach(c)
+	if err := c.Start(); err != nil {
+		return err
+	}
+	return c.Process.Release()
+}
+
+// hostServeArgs is `acmd host serve`'s arguments for r. After `--` come its
+// harness's settings as flags, then its harness's other arguments, then the
+// session's own.
+func hostServeArgs(r daemon.HostRequest) []string {
 	args := []string{"host", "serve", "--session", r.ID, "--dir", r.Dir}
 	if r.Kind != "" {
 		args = append(args, "--harness", r.Kind)
@@ -240,7 +254,7 @@ func (h execHosts) Start(_ context.Context, r daemon.HostRequest) error {
 			home, _ := os.UserHomeDir()
 			args = append(args, "--config-dir", core.ExpandHome(hr.ConfigDir, home))
 		}
-		sessionArgs = append(slices.Clone(hr.Args), r.Args...)
+		sessionArgs = slices.Concat(harness.SettingsArgs(harness.SettingsFor(hr.Kind), hr.Settings), hr.Args, r.Args)
 	}
 	if r.Name != "" {
 		args = append(args, "--name", r.Name)
@@ -256,14 +270,7 @@ func (h execHosts) Start(_ context.Context, r daemon.HostRequest) error {
 	}
 	args = append(args, "--")
 	args = append(args, sessionArgs...)
-	c := exec.Command(exe, args...) // #nosec G204 -- our own binary
-	c.Env = procenv.Scrub(os.Environ())
-	c.Stdout, c.Stderr = logf, logf
-	proc.Detach(c)
-	if err := c.Start(); err != nil {
-		return err
-	}
-	return c.Process.Release()
+	return args
 }
 
 // newHostAttachCmd shows a session's host in this terminal until it is

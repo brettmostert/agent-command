@@ -79,14 +79,16 @@ import Testing
     fake.replies["harnesses"] = ["harnesses": [
         ["id": "HC", "name": "Claude", "kind": "claude", "title": "Claude", "icon": "claude", "installed": true],
         ["id": "HW", "name": "Work", "kind": "claude", "title": "Claude", "installed": true, "config_dir": "~/.claude-work",
-         "folder": "/Users/me/.claude-work", "command": "/bin/claude", "args": ["--x"]],
+         "folder": "/Users/me/.claude-work", "command": "/bin/claude", "args": ["--x"],
+         "settings": ["model": ["opus"], "add-dir": ["/a", "/b"]]],
         ["id": "HP", "name": "Pilot", "kind": "copilot", "title": "Copilot", "installed": false],
     ], "default": "HW"]
     var loaded = false
     list.load { loaded = true }
     #expect(loaded && list.harnesses.map(\.name) == ["Claude", "Work", "Pilot"] && list.defaultHarness?.name == "Work")
     let work = list.harnesses[1]
-    #expect(work.isClaude && work.kindTitle == "Claude" && work.configDir == "~/.claude-work" && work.args == ["--x"] && work.request == ("HW", "claude"))
+    #expect(work.isClaude && work.kindTitle == "Claude" && work.configDir == "~/.claude-work" && work.args == ["--x"] && work.request == ("HW", "claude")
+            && work.settings == ["model": ["opus"], "add-dir": ["/a", "/b"]])
     let pilot = list.harnesses[2]
     #expect(pilot.isAgent && !pilot.installed && pilot.title == "Pilot" && pilot.panelPrompt == "Start Session")
     let running = try? makeSession(id: "s", harness: "copilot", agent: "copilot")
@@ -123,6 +125,39 @@ import Testing
     fake.failures["harness.remove"] = "Work runs scheduled jobs"
     list.remove(list.harnesses[0]) { why = $0 }
     #expect(why == "Work runs scheduled jobs" && fake.asked.last?.input["id"] as? String == "HW")
+}
+
+/// A harness's settings: the daemon lists each kind's once, the form edits
+/// them as text, a list one a line, and saving sends them all.
+@MainActor @Test func harnessSettingsAreSavedThroughTheDaemon() {
+    let fake = FakeCalls()
+    let list = HarnessList()
+    list.calls = fake
+    fake.replies["harness.settings"] = [
+        ["key": "model", "label": "Model", "kind": "text", "choices": ["opus"]],
+        ["key": "add-dir", "label": "Extra folders", "kind": "paths"],
+        ["key": "skip-permissions", "label": "Skip permissions", "kind": "switch", "choices": ["on", "off"]],
+    ]
+    list.loadSettings(kind: "claude")
+    list.loadSettings(kind: "claude")
+    let settings = list.settingsByKind["claude"] ?? []
+    #expect(settings.map(\.key) == ["model", "add-dir", "skip-permissions"] && settings[2].isSwitch && settings[1].isList)
+    #expect(fake.ops == ["harness.settings"] && fake.asked[0].input["kind"] as? String == "claude", "asked once")
+
+    let text = SettingValues.text(["model": ["opus"], "add-dir": ["/a", "/b"]])
+    #expect(text == ["model": "opus", "add-dir": "/a\n/b"])
+    #expect(SettingValues.values(["model": " sonnet ", "add-dir": "/a\n\n /b", "effort": " "]) == ["model": ["sonnet"], "add-dir": ["/a", "/b"]])
+
+    fake.replies["harness.update"] = ["id": "HW", "name": "Work", "kind": "claude"]
+    list.update(HarnessList.Save(id: "HW", settings: ["skip-permissions": ["on"]])) { _ in }
+    let sent = fake.asked.first { $0.op == "harness.update" }?.input
+    #expect(sent?["settings"] as? [String: [String]] == ["skip-permissions": ["on"]] && sent?["args"] == nil)
+
+    // A job's empty setting says what it uses: its harness's value, or the default.
+    var work = Harness(id: "HW", kind: "claude", name: "Work")
+    work.settings = ["model": ["opus"]]
+    #expect(SettingValues.inherited(settings[0], from: work) == "Work's: opus")
+    #expect(SettingValues.inherited(settings[2], from: work) == "Work's default")
 }
 
 /// The name rules the daemon checks, shown as you type.

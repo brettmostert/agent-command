@@ -345,3 +345,27 @@ func TestPickHarness(t *testing.T) {
 		t.Errorf("unknown: %v", err)
 	}
 }
+
+// A session runs with its harness's settings as flags, then the harness's
+// other arguments, then its own.
+func TestHostServeArgs(t *testing.T) {
+	h := &core.Harness{Kind: core.HarnessClaude, Command: "/bin/claude", Args: []string{"--chrome"},
+		Settings: map[string][]string{"model": {"opus"}, "add-dir": {"/a"}, "skip-permissions": {"on"}}}
+	got := hostServeArgs(daemon.HostRequest{ID: "s1", Kind: core.HarnessClaude, Harness: h, Dir: "/w", Name: "n",
+		Resume: "c1", Args: []string{"--worktree", "t"}})
+	want := []string{"host", "serve", "--session", "s1", "--dir", "/w", "--harness", "claude", "--command", "/bin/claude",
+		"--name", "n", "--resume", "c1", "--",
+		"--model", "opus", "--add-dir", "/a", "--dangerously-skip-permissions", "--chrome", "--worktree", "t"}
+	if !slices.Equal(got, want) {
+		t.Errorf("got  %q\nwant %q", got, want)
+	}
+	agy := &core.Harness{Kind: core.HarnessAntigravity, Settings: map[string][]string{"sandbox": {"on"}, "mode": {"plan"}}}
+	got = hostServeArgs(daemon.HostRequest{ID: "s2", Kind: core.HarnessAntigravity, Harness: agy, Dir: "/w", Prompt: "go"})
+	if want := []string{"host", "serve", "--session", "s2", "--dir", "/w", "--harness", "antigravity", "--prompt", "go", "--",
+		"--mode", "plan", "--sandbox"}; !slices.Equal(got, want) {
+		t.Errorf("agy: got  %q\nwant %q", got, want)
+	}
+	if got := hostServeArgs(daemon.HostRequest{ID: "t", Kind: core.HarnessTerminal, Dir: "/w"}); got[len(got)-1] != "--" {
+		t.Errorf("a terminal has no harness: %q", got)
+	}
+}

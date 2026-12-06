@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,6 +17,7 @@ import (
 	"github.com/brettmostert/agent-command/internal/claudecli"
 	"github.com/brettmostert/agent-command/internal/core"
 	"github.com/brettmostert/agent-command/internal/errcode"
+	"github.com/brettmostert/agent-command/internal/harness"
 	"github.com/brettmostert/agent-command/internal/ipc"
 	"github.com/brettmostert/agent-command/internal/paths"
 	"github.com/brettmostert/agent-command/internal/term"
@@ -52,6 +54,16 @@ func (f *fakeHosts) requests() []HostRequest {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]HostRequest(nil), f.reqs...)
+}
+
+// sessionArgs is the flags r's session runs with: its harness's settings,
+// then its harness's other arguments, then its own (as `acmd host serve`
+// puts them together).
+func sessionArgs(r HostRequest) []string {
+	if r.Harness == nil {
+		return r.Args
+	}
+	return slices.Concat(harness.SettingsArgs(harness.SettingsFor(r.Harness.Kind), r.Harness.Settings), r.Harness.Args, r.Args)
 }
 
 var uuidRe = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)

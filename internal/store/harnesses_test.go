@@ -18,14 +18,16 @@ func TestHarnesses(t *testing.T) {
 		hs[1].Name != "Antigravity" || hs[1].Order != 2 {
 		t.Fatalf("harnesses = %+v", hs)
 	}
-	work := &core.Harness{Kind: core.HarnessClaude, Name: " My Work ", ConfigDir: "~/.claude-my_work", Args: []string{"--model", "opus"}}
+	work := &core.Harness{Kind: core.HarnessClaude, Name: " My Work ", ConfigDir: "~/.claude-my_work", Args: []string{"--chrome", "--agent", "x"},
+		Settings: map[string][]string{"model": {"opus"}, "add-dir": {"/a", "/b"}}}
 	must(t, s.SaveHarness(ctx, work))
 	if work.ID == "" || work.Order != 3 || work.Name != "My Work" {
 		t.Errorf("added = %+v", work)
 	}
 	got, err := s.Harness(ctx, work.ID)
 	must(t, err)
-	if got.ConfigDir != "~/.claude-my_work" || len(got.Args) != 2 || got.Args[1] != "opus" || got.CreatedAt.IsZero() {
+	if got.ConfigDir != "~/.claude-my_work" || len(got.Args) != 3 || got.Args[2] != "x" || got.CreatedAt.IsZero() ||
+		len(got.Settings) != 2 || got.Settings["model"][0] != "opus" || len(got.Settings["add-dir"]) != 2 {
 		t.Errorf("read back = %+v", got)
 	}
 	for _, taken := range []string{"my work", "MY_WORK", "claude"} {
@@ -33,10 +35,10 @@ func TestHarnesses(t *testing.T) {
 			t.Errorf("%q: %v", taken, err)
 		}
 	}
-	got.Name, got.Args, got.Command = "Job", nil, "/bin/claude"
+	got.Name, got.Args, got.Settings, got.Command = "Job", nil, nil, "/bin/claude"
 	must(t, s.SaveHarness(ctx, got))
 	again, _ := s.Harness(ctx, work.ID)
-	if again.Name != "Job" || again.Args != nil || again.Command != "/bin/claude" || again.Order != 3 {
+	if again.Name != "Job" || again.Args != nil || again.Settings != nil || again.Command != "/bin/claude" || again.Order != 3 {
 		t.Errorf("changed = %+v", again)
 	}
 	must(t, s.SaveHarness(ctx, again)) // its own name is fine

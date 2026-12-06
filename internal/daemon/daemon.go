@@ -95,7 +95,7 @@ type Config struct {
 	// Location the time zone their schedules are in (the host's).
 	ScheduleEvery time.Duration
 	Location      *time.Location
-	// AgentHelp is a harness's program's --help, to check a job's settings
+	// AgentHelp is a harness's program's --help, to check a harness's or a job's settings
 	// against the installed version ("" or nil: don't check).
 	AgentHelp func(core.Harness) string
 	// Waker sets the Mac's wakes for jobs (wake.Mac); nil: jobs don't wake it.
@@ -274,6 +274,7 @@ func Run(ctx context.Context, cfg Config) error {
 	sweepHosts(cfg.Paths)
 	_ = os.Remove(cfg.Paths.OldPopupLock())
 	d.moveHarnessSettings(ctx)
+	d.moveHarnessArgs(ctx)
 	if cfg.Notify != nil {
 		d.notify = newNotifier(*cfg.Notify)
 	}

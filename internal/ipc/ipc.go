@@ -476,9 +476,11 @@ type NewRequest struct {
 	// SetWith is a session to put it in a set with: that session's set, right
 	// after it, or a new set of the two. It goes in that session's group.
 	SetWith string `json:"set_with,omitempty"`
-	// JobID is the scheduled job starting it. The daemon sets it for its own
-	// runs; it isn't taken from clients.
-	JobID string `json:"-"`
+	// JobID is the scheduled job starting it, and Settings the job's
+	// settings, in place of its harness's. The daemon sets them for its own
+	// runs; they aren't taken from clients.
+	JobID    string              `json:"-"`
+	Settings map[string][]string `json:"-"`
 }
 
 // Layout is the app's pane layout. It belongs to the app: the daemon only keeps

@@ -162,7 +162,7 @@ func (d *Daemon) runJob(ctx context.Context, j *core.Job, due time.Time) core.Jo
 	if err != nil {
 		return fail("%s", sentence(err))
 	}
-	args := harness.SettingsArgs(harness.SettingsFor(h.Kind), j.Settings)
+	var args []string
 	switch j.Where {
 	case core.WhereFolder, core.WhereWorktree:
 	default:
@@ -184,7 +184,7 @@ func (d *Daemon) runJob(ctx context.Context, j *core.Job, due time.Time) core.Jo
 		return fail("Couldn't make its schedule group: %s", sentence(err))
 	}
 	s, err := d.hostSession(ctx, ipc.NewRequest{GroupID: g.ID, Cwd: j.Cwd, HarnessID: h.ID,
-		Name: j.Name, Description: j.Description, Prompt: prompt, Args: args, JobID: j.ID})
+		Name: j.Name, Description: j.Description, Prompt: prompt, Args: args, JobID: j.ID, Settings: j.Settings})
 	if err != nil {
 		return fail("Couldn't start the session: %s.", err)
 	}
@@ -362,10 +362,12 @@ func (d *Daemon) checkJob(ctx context.Context, j *core.Job) ipc.JobCheck {
 	settings := harness.SettingsFor(kind)
 	if err := harness.CheckSettings(settings, j.Settings); err != nil {
 		errs["settings"] = sentence(err)
-	} else if msg := d.checkHarnessFlags(ctx, j.HarnessID, settings, j.Settings); msg != "" {
-		errs["settings"] = msg
+	} else if h, err := d.newHarness(ctx, j.HarnessID, ""); err == nil && h != nil {
+		if msg := d.checkHarnessFlags(*h, settings, j.Settings); msg != "" {
+			errs["settings"] = msg
+		}
 	}
-	j.Settings = tidySettings(j.Settings)
+	j.Settings = harness.Tidy(j.Settings)
 
 	if j.Wake && d.cfg.Waker == nil {
 		errs["wake"] = "The host can't wake for scheduled jobs: turn off waking for this job."
@@ -398,22 +400,18 @@ func (d *Daemon) checkJob(ctx context.Context, j *core.Job) ipc.JobCheck {
 	return check
 }
 
-// checkAgentFlags checks the installed agent takes the flags the settings
-// need, so a typo or an old Claude Code or agy fails now rather than at 08:00.
-func (d *Daemon) checkHarnessFlags(ctx context.Context, harnessID string, settings []harness.Setting, values map[string][]string) string {
+// checkHarnessFlags checks h's installed agent takes the flags the settings
+// need, so an old Claude Code or agy fails now rather than at 08:00.
+func (d *Daemon) checkHarnessFlags(h core.Harness, settings []harness.Setting, values map[string][]string) string {
 	if d.cfg.AgentHelp == nil {
 		return ""
 	}
-	h, err := d.newHarness(ctx, harnessID, "")
-	if err != nil || h == nil {
-		return ""
-	}
-	help := d.cfg.AgentHelp(*h)
+	help := d.cfg.AgentHelp(h)
 	if help == "" {
 		return ""
 	}
 	for _, s := range settings {
-		if len(tidySettings(map[string][]string{"x": values[s.Key]})) == 0 {
+		if len(harness.Tidy(map[string][]string{"x": values[s.Key]})) == 0 {
 			continue
 		}
 		if !hasFlag(help, s.Flag) {
@@ -441,26 +439,6 @@ func hasFlag(help, flag string) bool {
 
 func isFlagChar(c byte) bool {
 	return c == '-' || c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
-}
-
-// tidySettings drops empty values and settings.
-func tidySettings(in map[string][]string) map[string][]string {
-	out := map[string][]string{}
-	for k, vs := range in {
-		var keep []string
-		for _, v := range vs {
-			if v = strings.TrimSpace(v); v != "" {
-				keep = append(keep, v)
-			}
-		}
-		if len(keep) > 0 {
-			out[k] = keep
-		}
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
 }
 
 // sentence makes an error read as a sentence, for the app.

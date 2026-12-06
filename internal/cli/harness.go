@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/brettmostert/agent-command/internal/core"
+	"github.com/brettmostert/agent-command/internal/harness"
 	"github.com/brettmostert/agent-command/internal/ipc"
 	"github.com/brettmostert/agent-command/internal/remote/api"
 	"github.com/brettmostert/agent-command/internal/setup"
@@ -85,10 +86,15 @@ func newHarnessCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "harness",
 		Short: "List, add, rename, change and remove harnesses: what sessions and jobs run in",
-		Long: `A harness is Claude or Antigravity, with its own name, program, extra arguments and,
-for Claude, its own folder (CLAUDE_CONFIG_DIR), so one kind can be set up more than once:
+		Long: `A harness is Claude or Antigravity, with its own name, program, settings, other arguments
+and, for Claude, its own folder (CLAUDE_CONFIG_DIR), so one kind can be set up more than once:
 two Claude accounts, each signed in on its own folder. Sessions and jobs keep their harness
 through a rename. A terminal isn't a harness.
+
+Its settings are the flags used every day, or that change the most: the model, the effort,
+the permission mode, extra folders, skipping permissions and, for Antigravity, its sandbox.
+acmd harness settings lists them; --set key=value sets one. Any other flag goes in its
+arguments (--arg). A job's own settings replace its harness's for its runs.
 
 A name is letters, with single spaces between words, and unique ignoring case. A new Claude
 harness's folder is ~/.claude-<name> (lower case, "_" for spaces) unless --folder says
@@ -96,7 +102,8 @@ otherwise; --folder "" is Claude's standard folder (~/.claude, or $CLAUDE_CONFIG
 Its first session there asks you to sign in.`,
 		Args: cobra.NoArgs,
 	}
-	cmd.AddCommand(newHarnessListCmd(), newHarnessAddCmd(), newHarnessRenameCmd(), newHarnessSetCmd(), newHarnessRemoveCmd())
+	cmd.AddCommand(newHarnessListCmd(), newHarnessAddCmd(), newHarnessRenameCmd(), newHarnessSetCmd(), newHarnessRemoveCmd(),
+		newSettingsCmd())
 	return cmd
 }
 
@@ -130,7 +137,7 @@ func printHarnesses(w io.Writer, hs ipc.Harnesses) {
 		return
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "NAME\tKIND\tFOLDER\tCOMMAND\tARGS\t")
+	fmt.Fprintln(tw, "NAME\tKIND\tFOLDER\tCOMMAND\tSETTINGS\tARGS\t")
 	home := homeDir()
 	for _, h := range hs.Harnesses {
 		name := h.Name
@@ -151,26 +158,54 @@ func printHarnesses(w io.Writer, hs ipc.Harnesses) {
 		if command == "" {
 			command = core.KindCommand(h.Kind)
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t\n", name, h.Title, folder, command, strings.Join(h.Args, " "))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t\n", name, h.Title, folder, command, settingsText(h.Kind, h.Settings), strings.Join(h.Args, " "))
 	}
 	_ = tw.Flush()
+}
+
+// settingsText is settings as key=value words, in their table's order.
+func settingsText(kind string, values map[string][]string) string {
+	var words []string
+	for _, s := range harness.SettingsFor(kind) {
+		if vs := values[s.Key]; len(vs) > 0 {
+			words = append(words, s.Key+"="+strings.Join(vs, ","))
+		}
+	}
+	if len(words) == 0 {
+		return "-"
+	}
+	return strings.Join(words, " ")
 }
 
 // harnessFlags are add's and set's: the settings a harness has.
 type harnessFlags struct {
 	command, folder string
-	args            []string
+	args, set       []string
+	unset           []string
 }
 
 func (f *harnessFlags) add(cmd *cobra.Command) {
 	fl := cmd.Flags()
 	fl.StringVar(&f.command, "command", "", `its program (default: claude or agy, found on your shell's PATH)`)
-	fl.StringArrayVar(&f.args, "arg", nil, "an extra argument for each session it starts (repeat it; --arg= clears them)")
+	fl.StringArrayVar(&f.set, "set", nil, "a setting, key=value (repeat for lists); see `acmd harness settings`")
+	fl.StringArrayVar(&f.unset, "unset", nil, "clear a setting, by key")
+	fl.StringArrayVar(&f.args, "arg", nil, "any other argument for each session it starts (repeat it; --arg= clears them)")
 	fl.StringVar(&f.folder, "folder", "", `a Claude harness's folder, CLAUDE_CONFIG_DIR ("" is Claude's standard folder)`)
 }
 
-// into sets what the command line changed.
-func (f *harnessFlags) into(cmd *cobra.Command, r *ipc.HarnessSave) {
+// into sets what the command line changed. old is the harness's settings
+// now, which --set and --unset change.
+func (f *harnessFlags) into(cmd *cobra.Command, old map[string][]string, r *ipc.HarnessSave) error {
+	if cmd.Flags().Changed("set") || cmd.Flags().Changed("unset") {
+		settings, err := applySettings(old, f.set, f.unset)
+		if err != nil {
+			return err
+		}
+		if settings == nil {
+			settings = map[string][]string{}
+		}
+		r.Settings = &settings
+	}
 	if cmd.Flags().Changed("command") {
 		r.Command = &f.command
 	}
@@ -186,6 +221,7 @@ func (f *harnessFlags) into(cmd *cobra.Command, r *ipc.HarnessSave) {
 	if cmd.Flags().Changed("folder") {
 		r.ConfigDir = &f.folder
 	}
+	return nil
 }
 
 func newHarnessAddCmd() *cobra.Command {
@@ -193,11 +229,13 @@ func newHarnessAddCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "add <claude|antigravity> <name>",
 		Short:   "Add a harness: a kind, and a name",
-		Example: "  acmd harness add claude Work\n  acmd harness add claude \"My Work\" --folder ~/work/.claude\n  acmd harness add antigravity Gemini --arg=--model --arg=gemini-3",
+		Example: "  acmd harness add claude Work --set model=opus --set effort=high\n  acmd harness add claude \"My Work\" --folder ~/work/.claude\n  acmd harness add antigravity Gemini --set model=gemini-3 --set sandbox=on --arg=--agent --arg=reviewer",
 		Args:    cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			r := ipc.HarnessSave{Kind: strings.ToLower(args[0]), Name: strings.Join(args[1:], " ")}
-			f.into(cmd, &r)
+			if err := f.into(cmd, nil, &r); err != nil {
+				return err
+			}
 			return withDaemon(cmd, func(c *client) error {
 				var h ipc.Harness
 				if err := c.call(ipc.OpHarnessAdd, r, &h); err != nil {
@@ -215,8 +253,9 @@ func newHarnessAddCmd() *cobra.Command {
 	return cmd
 }
 
-// changeHarness runs harness.update on the harness sel names.
-func changeHarness(cmd *cobra.Command, sel string, r ipc.HarnessSave, done string) error {
+// changeHarness runs harness.update on the harness sel names, with what f
+// (when there is one) changes.
+func changeHarness(cmd *cobra.Command, sel string, f *harnessFlags, r ipc.HarnessSave, done string) error {
 	return withDaemon(cmd, func(c *client) error {
 		hs, err := listHarnesses(c)
 		if err != nil {
@@ -227,6 +266,14 @@ func changeHarness(cmd *cobra.Command, sel string, r ipc.HarnessSave, done strin
 			return err
 		}
 		r.ID = old.ID
+		if f != nil {
+			if err := f.into(cmd, old.Settings, &r); err != nil {
+				return err
+			}
+			if r.Command == nil && r.Settings == nil && r.Args == nil && r.ConfigDir == nil {
+				return errors.New("give --set, --unset, --arg, --command or --folder")
+			}
+		}
 		var h ipc.Harness
 		if err := c.call(ipc.OpHarnessUpdate, r, &h); err != nil {
 			return err
@@ -242,7 +289,7 @@ func newHarnessRenameCmd() *cobra.Command {
 		Short: "Rename a harness (its sessions, jobs and folder stay with it)",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return changeHarness(cmd, args[0], ipc.HarnessSave{Name: args[1]}, "Renamed %s to %s.")
+			return changeHarness(cmd, args[0], nil, ipc.HarnessSave{Name: args[1]}, "Renamed %s to %s.")
 		},
 	}
 }
@@ -250,17 +297,12 @@ func newHarnessRenameCmd() *cobra.Command {
 func newHarnessSetCmd() *cobra.Command {
 	var f harnessFlags
 	cmd := &cobra.Command{
-		Use:     "set <name> [--command C] [--arg A]... [--folder F]",
-		Short:   "Change a harness's program, extra arguments or folder",
-		Example: "  acmd harness set Work --arg=--model --arg=opus\n  acmd harness set Work --arg=\n  acmd harness set Claude --folder \"\"",
+		Use:     "set <name> [--set key=value]... [--unset key]... [--arg A]... [--command C] [--folder F]",
+		Short:   "Change a harness's settings, other arguments, program or folder",
+		Example: "  acmd harness set Work --set model=opus --set add-dir=~/docs --set add-dir=~/notes\n  acmd harness set Work --unset effort --arg=--chrome\n  acmd harness set Work --arg=\n  acmd harness set Claude --folder \"\"",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			var r ipc.HarnessSave
-			f.into(cmd, &r)
-			if r.Command == nil && r.Args == nil && r.ConfigDir == nil {
-				return errors.New("give --command, --arg or --folder")
-			}
-			return changeHarness(cmd, args[0], r, "Changed %[2]s.")
+			return changeHarness(cmd, args[0], &f, ipc.HarnessSave{}, "Changed %[2]s.")
 		},
 	}
 	f.add(cmd)
@@ -299,5 +341,46 @@ func newHarnessRemoveCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "don't ask first")
+	return cmd
+}
+
+// newSettingsCmd lists the settings a harness and its jobs take, for a kind.
+func newSettingsCmd() *cobra.Command {
+	var sel string
+	cmd := &cobra.Command{
+		Use:   "settings [--harness <name|kind>]",
+		Short: "List the settings a harness, and a job, can --set, for a harness's kind",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			kind := strings.ToLower(sel)
+			if kind == core.HarnessTerminal {
+				return errors.New("a terminal has no settings: --harness is a harness's name, or claude or antigravity")
+			}
+			if !core.IsHarnessKind(kind) {
+				err := withClient(cmd.Context(), func(_ *client, snap snapshot) error {
+					h, err := resolveHarness(snap.Harnesses, sel)
+					kind = h.Kind
+					return err
+				})
+				if err != nil {
+					return err
+				}
+			}
+			tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
+			fmt.Fprintf(tw, "KEY\t%s FLAG\tVALUES\n", strings.ToUpper(core.KindTitle(kind)))
+			for _, s := range harness.SettingsFor(kind) {
+				values := s.Help
+				switch s.Kind {
+				case harness.KindChoice, harness.KindSwitch:
+					values = strings.Join(s.Choices, ", ")
+				case harness.KindPaths, harness.KindList:
+					values += " Repeat --set for more."
+				}
+				fmt.Fprintf(tw, "%s\t%s\t%s\n", s.Key, s.Flag, values)
+			}
+			return tw.Flush()
+		},
+	}
+	cmd.Flags().StringVar(&sel, "harness", core.HarnessClaude, "a harness by name, or a kind (claude, antigravity)")
 	return cmd
 }

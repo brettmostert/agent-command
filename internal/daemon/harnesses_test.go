@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +15,7 @@ import (
 	"github.com/brettmostert/agent-command/internal/errcode"
 	"github.com/brettmostert/agent-command/internal/ipc"
 	"github.com/brettmostert/agent-command/internal/reconcile"
+	"github.com/brettmostert/agent-command/internal/store"
 )
 
 func harnessesOf(t *testing.T, c *ipc.Conn) ipc.Harnesses {
@@ -64,9 +66,37 @@ func TestHarnessOps(t *testing.T) {
 
 	// A rename keeps its folder (its sign-in is there) and its id.
 	var renamed ipc.Harness
-	must(t, c.Call(ipc.OpHarnessUpdate, ipc.HarnessSave{ID: work.ID, Name: "Job", Args: &[]string{"--model", " ", "opus"}}, &renamed))
-	if renamed.ID != work.ID || renamed.Name != "Job" || renamed.ConfigDir != "~/.claude-my_work" || !slices.Equal(renamed.Args, []string{"--model", "opus"}) {
+	must(t, c.Call(ipc.OpHarnessUpdate, ipc.HarnessSave{ID: work.ID, Name: "Job", Args: &[]string{"--agent", " ", "reviewer"}}, &renamed))
+	if renamed.ID != work.ID || renamed.Name != "Job" || renamed.ConfigDir != "~/.claude-my_work" || !slices.Equal(renamed.Args, []string{"--agent", "reviewer"}) {
 		t.Errorf("renamed = %+v", renamed)
+	}
+
+	// Its settings replace what it had; empty values go.
+	var set ipc.Harness
+	must(t, c.Call(ipc.OpHarnessUpdate, ipc.HarnessSave{ID: work.ID, Settings: &map[string][]string{
+		"model": {"opus"}, "effort": {""}, "add-dir": {"/a", " "}, "skip-permissions": {"on"}}}, &set))
+	if !maps.EqualFunc(set.Settings, map[string][]string{"model": {"opus"}, "add-dir": {"/a"}, "skip-permissions": {"on"}}, slices.Equal) ||
+		!slices.Equal(set.Args, []string{"--agent", "reviewer"}) {
+		t.Errorf("settings = %+v", set)
+	}
+	for what, r := range map[string]ipc.HarnessSave{
+		"no such setting":       {ID: work.ID, Settings: &map[string][]string{"sandbox": {"on"}}},
+		"not a choice":          {ID: work.ID, Settings: &map[string][]string{"permission-mode": {"yolo"}}},
+		"a setting in its args": {ID: work.ID, Args: &[]string{"--model=opus"}},
+		"a flag acmd sets":      {ID: work.ID, Args: &[]string{"--session-id", "u"}},
+		"agy's --conversation":  {Kind: core.HarnessAntigravity, Name: "Gem", Args: &[]string{"--conversation", "c"}},
+	} {
+		if err := c.Call(ipc.OpHarnessUpdate, r, nil); r.ID != "" && codeOf(err) != errcode.Invalid {
+			t.Errorf("%s: %v", what, err)
+		}
+		if err := c.Call(ipc.OpHarnessAdd, r, nil); r.ID == "" && codeOf(err) != errcode.Invalid {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	var cleared ipc.Harness
+	must(t, c.Call(ipc.OpHarnessUpdate, ipc.HarnessSave{ID: work.ID, Settings: &map[string][]string{}}, &cleared))
+	if cleared.Settings != nil {
+		t.Errorf("cleared = %+v", cleared)
 	}
 	if err := c.Call(ipc.OpHarnessUpdate, ipc.HarnessSave{ID: work.ID, Kind: core.HarnessAntigravity}, nil); codeOf(err) != errcode.Invalid {
 		t.Errorf("a kind change: %v", err)
@@ -85,7 +115,7 @@ func TestHarnessOps(t *testing.T) {
 		t.Errorf("snapshot = %+v", snap.Harnesses)
 	}
 	mu.Lock()
-	if len(told) != 3 || len(told[0]) != 3 {
+	if len(told) != 5 || len(told[0]) != 3 {
 		t.Errorf("told %d times", len(told))
 	}
 	mu.Unlock()
@@ -209,17 +239,18 @@ func TestHarnessFoldersHistoryAndAgents(t *testing.T) {
 	}
 }
 
-// What config.toml had moves into the harnesses, once.
+// What config.toml had moves into the harnesses, once, and the flags a
+// setting has go on into their settings.
 func TestHarnessSettingsMoveOutOfConfig(t *testing.T) {
 	p := settingsPaths(t)
 	must(t, os.MkdirAll(p.ConfigDir, 0o700))
-	must(t, os.WriteFile(p.Config(), []byte("# Absolute path of the claude binary.\nclaude_command = \"/opt/homebrew/bin/claude\"\nclaude_args = [\"--model\", \"opus\"]\nagy_command = \"agy\"\nagy_args = [\"--mode\", \"plan\"]\ndefault_harness = \"antigravity\"\n\n[notify]\ncooldown = \"1m\"\n"), 0o600))
+	must(t, os.WriteFile(p.Config(), []byte("# Absolute path of the claude binary.\nclaude_command = \"/opt/homebrew/bin/claude\"\nclaude_args = [\"--model\", \"opus\", \"--chrome\"]\nagy_command = \"agy\"\nagy_args = [\"--mode\", \"plan\"]\ndefault_harness = \"antigravity\"\n\n[notify]\ncooldown = \"1m\"\n"), 0o600))
 	start(t, p, withConfig(p))
 	c := dial(t, p)
 	hs := harnessesOf(t, c)
 	claude, agy := hs.Harnesses[0], hs.Harnesses[1]
-	if claude.Command != "/opt/homebrew/bin/claude" || !slices.Equal(claude.Args, []string{"--model", "opus"}) ||
-		agy.Command != "" || !slices.Equal(agy.Args, []string{"--mode", "plan"}) || hs.Default != agy.ID {
+	if claude.Command != "/opt/homebrew/bin/claude" || !slices.Equal(claude.Args, []string{"--chrome"}) || claude.Settings["model"][0] != "opus" ||
+		agy.Command != "" || len(agy.Args) != 0 || agy.Settings["mode"][0] != "plan" || hs.Default != agy.ID {
 		t.Errorf("harnesses = %+v", hs)
 	}
 	text, err := os.ReadFile(p.Config())
@@ -227,5 +258,41 @@ func TestHarnessSettingsMoveOutOfConfig(t *testing.T) {
 	if strings.Contains(string(text), "claude_") || strings.Contains(string(text), "agy_") || strings.Contains(string(text), "Absolute path") ||
 		!strings.Contains(string(text), `default_harness = "`+agy.ID+`"`) || !strings.Contains(string(text), `cooldown = "1m"`) {
 		t.Errorf("config.toml:\n%s", text)
+	}
+}
+
+// Each harness's args lose the flags a setting has, into its settings (one
+// already set keeps its value), and the flags acmd sets itself. It's done
+// each time the daemon starts, and changes nothing the second time.
+func TestHarnessArgsMoveIntoSettings(t *testing.T) {
+	p := testPaths(t)
+	must(t, p.Ensure())
+	st, err := store.Open(context.Background(), p.DB())
+	must(t, err)
+	hs, err := st.Harnesses(context.Background())
+	must(t, err)
+	claude, agy := hs[0], hs[1]
+	claude.Args = []string{"--model", "opus", "--add-dir", "/a", "/b", "--chrome", "-n", "x", "--effort=low"}
+	claude.Settings = map[string][]string{"effort": {"max"}}
+	agy.Args = []string{"--sandbox", "-i=go", "--agent", "r"}
+	must(t, st.SaveHarness(context.Background(), &claude))
+	must(t, st.SaveHarness(context.Background(), &agy))
+	must(t, st.Close())
+
+	for range 2 {
+		r := start(t, p)
+		c, err := ipc.Dial(context.Background(), p.Socket(), ipc.Hello{Proto: ipc.Proto, Version: testVersion})
+		must(t, err)
+		hs := harnessesOf(t, c).Harnesses
+		c.Close()
+		if !slices.Equal(hs[0].Args, []string{"--chrome"}) ||
+			!maps.EqualFunc(hs[0].Settings, map[string][]string{"model": {"opus"}, "add-dir": {"/a", "/b"}, "effort": {"max"}}, slices.Equal) {
+			t.Errorf("claude = %+v", hs[0])
+		}
+		if !slices.Equal(hs[1].Args, []string{"--agent", "r"}) || !maps.EqualFunc(hs[1].Settings, map[string][]string{"sandbox": {"on"}}, slices.Equal) {
+			t.Errorf("agy = %+v", hs[1])
+		}
+		r.cancel()
+		<-r.Done
 	}
 }

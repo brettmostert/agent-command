@@ -287,9 +287,19 @@
       "icon": "claude",
       "order": 2,
       "installed": true,
+      "settings": {
+        "add-dir": [
+          "~/docs"
+        ],
+        "model": [
+          "opus"
+        ],
+        "skip-permissions": [
+          "on"
+        ]
+      },
       "args": [
-        "--model",
-        "opus"
+        "--chrome"
       ],
       "config_dir": "~/.claude-work",
       "folder": "/Users/me/.claude-work"
