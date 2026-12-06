@@ -817,3 +817,26 @@ var undoWorkspaces = []string{
 	`CREATE UNIQUE INDEX groups_live_name ON groups (lower(name)) WHERE archived_at = 0 AND job_id = ''`,
 	`ALTER TABLE groups DROP COLUMN workspace_id`, `ALTER TABLE sessions DROP COLUMN workspace_id`,
 }
+
+// An answer given in the session goes on the session's latest question, when
+// it's the question asked: even one already closed as stale.
+func TestAnswerQuestion(t *testing.T) {
+	st, _ := open(t)
+	ctx := context.Background()
+	s := &core.Session{Kind: core.KindHosted}
+	must(t, st.CreateSession(ctx, s))
+	must(t, st.AddInboxItem(ctx, core.InboxItem{SessionID: s.ID, Kind: core.InboxQuestion, Text: "Color?\n\n1. Red", At: st.now()}))
+	must(t, st.CloseInboxItems(ctx, s.ID))
+	must(t, st.AnswerQuestion(ctx, s.ID, "Size?", "Big"))
+	it, err := st.LastInboxItem(ctx, s.ID)
+	must(t, err)
+	if it.Answer != "" || it.State != core.InboxStale {
+		t.Errorf("another question's answer: %+v", it)
+	}
+	must(t, st.AnswerQuestion(ctx, s.ID, "Color?", "Red"))
+	it, err = st.LastInboxItem(ctx, s.ID)
+	must(t, err)
+	if it.Answer != "Red" || it.State != core.InboxResponded || !it.Read || it.HandledAt.IsZero() {
+		t.Errorf("answered: %+v", it)
+	}
+}

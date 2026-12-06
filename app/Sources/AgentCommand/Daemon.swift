@@ -316,8 +316,9 @@ nonisolated struct InboxItem: Decodable, Identifiable, Equatable {
 
     var stateLabel: String {
         // Picking moves the session on, which can close the item before it's
-        // marked as answered: the pick says what happened.
-        if !answer.isEmpty { return "You picked \(answer)" }
+        // marked as answered: the pick says what happened. A question's answer
+        // may have been typed in the session, so it isn't a pick.
+        if !answer.isEmpty { return kind == "question" ? "You answered: \(answer)" : "You picked \(answer)" }
         return switch state {
         case "responded": "Responded"
         case "dismissed": "Dismissed"

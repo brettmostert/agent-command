@@ -25,6 +25,13 @@ const pasteEnterDelay = 300 * time.Millisecond
 // the transaction its caller applies the event in.
 func applyInbox(ctx context.Context, st *store.Store, s *core.Session, e core.Event) error {
 	item, drop := core.InboxEffect(s, e)
+	if e.Answer != "" {
+		// Answered in the session: the question keeps its answer, rather
+		// than going stale with what else was waiting.
+		if err := st.AnswerQuestion(ctx, s.ID, e.Asked, e.Answer); err != nil {
+			return err
+		}
+	}
 	if drop {
 		if err := st.CloseInboxItems(ctx, s.ID); err != nil {
 			return err
