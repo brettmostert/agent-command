@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.113.0](https://github.com/brettmostert/agent-command/compare/v0.112.0...v0.113.0) (2026-12-06)
+
+
+### Features
+
+* a harness's everyday flags are settings: model, effort, permission mode, extra folders, skip permissions and sandbox ([#275](https://github.com/brettmostert/agent-command/issues/275)) ([e3b2e1a](https://github.com/brettmostert/agent-command/commit/e3b2e1aa8ca85635dd1a3aaa01e5f55ce35d1ca2))
+
+
+### Bug Fixes
+
+* a question answered in the session shows your answer in the Inbox ([#276](https://github.com/brettmostert/agent-command/issues/276)) ([caf7e9d](https://github.com/brettmostert/agent-command/commit/caf7e9d4709ab5169de1c6a75b043715d7ae6d92))
+
 ## [0.112.0](https://github.com/brettmostert/agent-command/compare/v0.111.0...v0.112.0) (2026-12-05)
 
 
