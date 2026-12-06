@@ -219,7 +219,7 @@ const (
 	OpHarnessAdd      = "harness.add"      // HarnessSave (no ID) → Harness
 	OpHarnessUpdate   = "harness.update"   // HarnessSave → Harness
 	OpHarnessRemove   = "harness.remove"   // HarnessRef; refused while a job uses it
-	OpHarnessSettings = "harness.settings" // a harness's settings for jobs (HarnessRef) → []harness.Setting
+	OpHarnessSettings = "harness.settings" // the settings a harness and its jobs take (HarnessRef) → []harness.Setting
 )
 
 // Harness is a harness, as clients list and pick it.
@@ -234,10 +234,12 @@ type Harness struct {
 	Order int    `json:"order"`
 	// Installed: its program is found here, so it can start sessions.
 	Installed bool `json:"installed"`
-	// Command is the program it runs ("" is the kind's own: claude or agy),
-	// and Args extra arguments for each session it starts.
-	Command string   `json:"command,omitempty"`
-	Args    []string `json:"args,omitempty"`
+	// Command is the program it runs ("" is the kind's own: claude or agy).
+	// Settings are the flags each session it starts or resumes runs with,
+	// by key (harness.settings lists them), and Args any other arguments.
+	Command  string              `json:"command,omitempty"`
+	Settings map[string][]string `json:"settings,omitempty"`
+	Args     []string            `json:"args,omitempty"`
 	// ConfigDir is a Claude harness's CLAUDE_CONFIG_DIR, as set ("" is
 	// Claude's standard folder), and Folder the folder that means, in full.
 	ConfigDir string `json:"config_dir,omitempty"`
@@ -254,16 +256,18 @@ type Harnesses struct {
 }
 
 // HarnessSave adds a harness (no ID) or changes one. On a change, a field
-// left out stays as it is, and Kind can't change. A Claude harness added
-// with no ConfigDir gets its own folder, ~/.claude-<name> (core.DefaultConfigDir);
-// "" is Claude's standard folder.
+// left out stays as it is, and Kind can't change. Settings replace all its
+// settings. Args can't have a flag a setting has, or one acmd sets itself.
+// A Claude harness added with no ConfigDir gets its own folder,
+// ~/.claude-<name> (core.DefaultConfigDir); "" is Claude's standard folder.
 type HarnessSave struct {
-	ID        string    `json:"id,omitempty"`
-	Kind      string    `json:"kind,omitempty"`
-	Name      string    `json:"name,omitempty"`
-	Command   *string   `json:"command,omitempty"`
-	Args      *[]string `json:"args,omitempty"`
-	ConfigDir *string   `json:"config_dir,omitempty"`
+	ID        string               `json:"id,omitempty"`
+	Kind      string               `json:"kind,omitempty"`
+	Name      string               `json:"name,omitempty"`
+	Command   *string              `json:"command,omitempty"`
+	Settings  *map[string][]string `json:"settings,omitempty"`
+	Args      *[]string            `json:"args,omitempty"`
+	ConfigDir *string              `json:"config_dir,omitempty"`
 }
 
 // HarnessRef names a harness. harness.settings also takes a kind instead,

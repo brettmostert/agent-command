@@ -24,7 +24,11 @@ type Harness struct {
 	// Command is the program it runs; "" is the kind's own (claude or agy),
 	// found on the login shell's PATH.
 	Command string
-	// Args are extra arguments for every session it starts.
+	// Settings are the flags every session it starts or resumes runs with,
+	// by key (internal/harness.Setting), each with its values. A job's own
+	// replace them for its runs.
+	Settings map[string][]string
+	// Args are any other arguments for every session it starts or resumes.
 	Args []string
 	// ConfigDir is Claude's CLAUDE_CONFIG_DIR for it ("~/" allowed). "" is
 	// Claude's standard folder: CLAUDE_CONFIG_DIR is left as it is, so Claude

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/brettmostert/agent-command/internal/core"
+	"github.com/brettmostert/agent-command/internal/harness"
 	"github.com/brettmostert/agent-command/internal/ipc"
 	"github.com/brettmostert/agent-command/internal/paths"
 	"github.com/brettmostert/agent-command/internal/term"
@@ -57,6 +58,11 @@ func (d *Daemon) hostSession(ctx context.Context, req ipc.NewRequest) (*core.Ses
 	kind, harnessID := core.HarnessTerminal, ""
 	if h != nil {
 		kind, harnessID = h.Kind, h.ID
+		if req.Settings != nil { // a job's, in place of its harness's
+			job := *h
+			job.Settings = harness.Merge(h.Settings, req.Settings)
+			h = &job
+		}
 	}
 	remote := d.newSessionsRemote(req.Remote)
 	// Only a job's runs go in its schedule group: anything else started

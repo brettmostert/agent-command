@@ -15,7 +15,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/brettmostert/agent-command/internal/core"
-	"github.com/brettmostert/agent-command/internal/harness"
 	"github.com/brettmostert/agent-command/internal/ipc"
 	"github.com/brettmostert/agent-command/internal/schedule"
 )
@@ -116,8 +115,8 @@ func (f *jobFlags) bind(cmd *cobra.Command) {
 	fl.StringVar(&f.harness, "harness", "", "the harness that runs it, by name, or a kind for its default (default: the default harness)")
 	fl.StringVar(&f.group, "group", "", `the id of the top-level group or folder its schedule group goes in ("" at the top)`)
 	fl.StringVar(&f.workspace, "workspace", "", "the workspace its schedule group is in, at the top, by id (default: the default workspace; a --group's own)")
-	fl.StringArrayVar(&f.set, "set", nil, "an agent setting, key=value (repeat for lists); see `acmd schedule settings`")
-	fl.StringArrayVar(&f.unset, "unset", nil, "clear an agent setting, by key")
+	fl.StringArrayVar(&f.set, "set", nil, "an agent setting, key=value (repeat for lists), in place of its harness's; see `acmd harness settings`")
+	fl.StringArrayVar(&f.unset, "unset", nil, "clear an agent setting, by key, so its harness's is used")
 	fl.BoolVar(&f.autoArchive, "auto-archive", false, "archive a run that finishes without needing you (never waiting or in error)")
 	fl.BoolVar(&f.runMissed, "run-missed", false, "run a run the host slept through when it wakes")
 	fl.BoolVar(&f.wake, "wake", false, "wake the host shortly before each run (see `acmd schedule wake`)")
@@ -198,19 +197,21 @@ func (f *jobFlags) apply(cmd *cobra.Command, snap snapshot, j *core.Job) error {
 		}
 		j.Cwd = p
 	}
-	return applySettings(j, f.set, f.unset)
+	var err error
+	j.Settings, err = applySettings(j.Settings, f.set, f.unset)
+	return err
 }
 
-// applySettings sets key=value settings, replacing what a key had, and
-// clears the unset keys.
-func applySettings(j *core.Job, set, unset []string) error {
+// applySettings sets key=value settings in values, replacing what a key had,
+// and clears the unset keys. A key given more than once is a list.
+func applySettings(values map[string][]string, set, unset []string) (map[string][]string, error) {
 	given := map[string][]string{}
 	var order []string
 	for _, kv := range set {
 		k, v, ok := strings.Cut(kv, "=")
 		k = strings.TrimSpace(k)
 		if !ok || k == "" {
-			return fmt.Errorf("--set %q: give it as key=value", kv)
+			return values, fmt.Errorf("--set %q: give it as key=value", kv)
 		}
 		if _, seen := given[k]; !seen {
 			order = append(order, k)
@@ -218,18 +219,16 @@ func applySettings(j *core.Job, set, unset []string) error {
 		given[k] = append(given[k], v)
 	}
 	if len(given) == 0 && len(unset) == 0 {
-		return nil
+		return values, nil
 	}
-	if j.Settings == nil {
-		j.Settings = map[string][]string{}
-	}
+	out := cloneSettings(values)
 	for _, k := range order {
-		j.Settings[k] = given[k]
+		out[k] = given[k]
 	}
 	for _, k := range unset {
-		delete(j.Settings, strings.TrimSpace(k))
+		delete(out, strings.TrimSpace(k))
 	}
-	return nil
+	return out, nil
 }
 
 func newScheduleAddCmd() *cobra.Command {
@@ -282,7 +281,7 @@ func newScheduleEditCmd() *cobra.Command {
 					return err
 				}
 				j := *found
-				j.Settings = maps(found.Settings)
+				j.Settings = cloneSettings(found.Settings)
 				// The daemon keeps a schedule's words; send it back as cron or
 				// a one-off, which is what this command takes.
 				if j.Cron != "" {
@@ -303,7 +302,7 @@ func newScheduleEditCmd() *cobra.Command {
 	return cmd
 }
 
-func maps(in map[string][]string) map[string][]string {
+func cloneSettings(in map[string][]string) map[string][]string {
 	out := make(map[string][]string, len(in))
 	for k, v := range in {
 		out[k] = slices.Clone(v)
@@ -457,43 +456,7 @@ func newScheduleExplainCmd() *cobra.Command {
 	return cmd
 }
 
-func newScheduleSettingsCmd() *cobra.Command {
-	var sel string
-	cmd := &cobra.Command{
-		Use:   "settings [--harness <name|kind>]",
-		Short: "List the settings a job can --set, for its harness's kind",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			kind := strings.ToLower(sel)
-			if kind == core.HarnessTerminal {
-				return errors.New("a terminal runs no jobs: --harness is a harness's name, or claude or antigravity")
-			}
-			if !core.IsHarnessKind(kind) {
-				err := withClient(cmd.Context(), func(_ *client, snap snapshot) error {
-					h, err := resolveHarness(snap.Harnesses, sel)
-					kind = h.Kind
-					return err
-				})
-				if err != nil {
-					return err
-				}
-			}
-			settings := harness.SettingsFor(kind)
-			tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
-			fmt.Fprintf(tw, "KEY\t%s FLAG\tVALUES\n", strings.ToUpper(core.KindTitle(kind)))
-			for _, s := range settings {
-				values := s.Help
-				if s.Kind == harness.KindChoice {
-					values = strings.Join(s.Choices, ", ")
-				}
-				fmt.Fprintf(tw, "%s\t%s\t%s\n", s.Key, s.Flag, values)
-			}
-			return tw.Flush()
-		},
-	}
-	cmd.Flags().StringVar(&sel, "harness", core.HarnessClaude, "a harness by name, or a kind (claude, antigravity)")
-	return cmd
-}
+func newScheduleSettingsCmd() *cobra.Command { return newSettingsCmd() }
 
 // resolveJob finds a job by id, or by name: exact, then a unique prefix,
 // ignoring case.

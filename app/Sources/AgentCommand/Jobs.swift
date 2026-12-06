@@ -234,6 +234,8 @@ nonisolated struct AgentSetting: Decodable, Identifiable, Equatable {
     var id: String { key }
     /// Several values, one a line.
     var isList: Bool { kind == "list" || kind == "paths" }
+    /// On ("on") or off ("off"); none set is its harness's, or off.
+    var isSwitch: Bool { kind == "switch" }
 
     enum CodingKeys: String, CodingKey { case key, label, help, kind, choices }
 
@@ -248,6 +250,29 @@ nonisolated struct AgentSetting: Decodable, Identifiable, Equatable {
         help = try c.decodeIfPresent(String.self, forKey: .help) ?? ""
         kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? "text"
         choices = try c.decodeIfPresent([String].self, forKey: .choices) ?? []
+    }
+}
+
+/// Settings as a form edits them: one text each, a list's values one a line.
+nonisolated enum SettingValues {
+    static func text(_ values: [String: [String]]) -> [String: String] {
+        values.mapValues { $0.joined(separator: "\n") }
+    }
+
+    /// The values the texts hold; a key with none goes.
+    static func values(_ text: [String: String]) -> [String: [String]] {
+        text.compactMapValues { text in
+            let values = text.split(whereSeparator: \.isNewline)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+            return values.isEmpty ? nil : values
+        }
+    }
+
+    /// What a setting left empty means: the harness's value, or its kind's default.
+    static func inherited(_ setting: AgentSetting, from harness: Harness) -> String {
+        let values = harness.settings[setting.key] ?? []
+        return values.isEmpty ? "\(harness.title)'s default" : "\(harness.title)'s: \(values.joined(separator: ", "))"
     }
 }
 
@@ -342,7 +367,7 @@ struct JobDraft: Equatable {
         place = JobPlace(rawValue: job.place) ?? .folder
         cwd = job.cwd
         autoArchive = job.autoArchive
-        settings = job.settings.mapValues { $0.joined(separator: "\n") }
+        settings = SettingValues.text(job.settings)
         runMissed = job.runMissed
         wake = job.wake
     }
@@ -408,12 +433,7 @@ struct JobDraft: Equatable {
         j.place = place.rawValue
         j.cwd = cwd
         j.autoArchive = autoArchive
-        j.settings = settings.compactMapValues { text in
-            let values = text.split(whereSeparator: \.isNewline)
-                .map { $0.trimmingCharacters(in: .whitespaces) }
-                .filter { !$0.isEmpty }
-            return values.isEmpty ? nil : values
-        }
+        j.settings = SettingValues.values(settings)
         j.runMissed = runMissed
         j.wake = wake
         return j

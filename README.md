@@ -18,7 +18,7 @@ Run Claude Code and Antigravity sessions, and terminals, side by side, in a nati
 - **Live status** for every session, even an agent you start by typing `claude` in a terminal.
 - **Panes and sets:** split sessions to any depth. Sessions made from splits stay together as a set.
 - **Terminals** sit beside agent sessions, and last the same way.
-- **Harnesses:** run agents in Claude or Antigravity. Each harness has its own program, arguments and, for Claude, its own config folder, so two can use different accounts.
+- **Harnesses:** run agents in Claude or Antigravity. Each harness has its own program, settings, other arguments and, for Claude, its own config folder, so two can use different accounts. Its settings are the flags used every day: the model, the effort, the permission mode, extra folders, skipping permissions and, for Antigravity, its sandbox. Any other flag goes in its other arguments.
 - **Resume** a stopped or archived session, here or on a Remote host, or a Claude or Antigravity session acmd never ran.
 - **Agent Remote Control:** start sessions with `--remote-control`, to use them from claude.ai, the Claude app or Antigravity.
 
@@ -41,7 +41,7 @@ Run Claude Code and Antigravity sessions, and terminals, side by side, in a nati
 **Scheduled jobs** (⇧⌘J)
 
 - Run a prompt on a schedule, chosen in a form or as cron, and shown in plain English with its next runs.
-- Each run is a new session, in a folder or a new git worktree, with the job's model, effort and permission mode.
+- Each run is a new session, in a folder or a new git worktree, with its harness's settings. A job can set its own model, effort, permission mode, extra folders and permission skipping instead.
 - A job's runs go in a schedule group of their own. Runs that finish without needing you can be archived for you.
 - Missed runs are shown, or run on wake. acmd can wake the Mac before a run.
 

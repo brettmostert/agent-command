@@ -14,7 +14,7 @@ import (
 // "_" for a space.
 var ErrHarnessTaken = errors.New("another harness has that name")
 
-const harnessCols = `id, kind, name, position, command, args, config_dir, created_at`
+const harnessCols = `id, kind, name, position, command, args, settings, config_dir, created_at`
 
 // Harnesses lists the harnesses, in list order.
 func (s *Store) Harnesses(ctx context.Context) ([]core.Harness, error) {
@@ -47,6 +47,12 @@ func (s *Store) SaveHarness(ctx context.Context, h *core.Harness) error {
 	if err != nil {
 		return err
 	}
+	settings := []byte("{}")
+	if len(h.Settings) > 0 {
+		if settings, err = json.Marshal(h.Settings); err != nil {
+			return err
+		}
+	}
 	h.Name = strings.TrimSpace(h.Name)
 	slug := core.HarnessSlug(h.Name)
 	return s.inTx(ctx, func(tx *sql.Tx) error {
@@ -63,12 +69,12 @@ func (s *Store) SaveHarness(ctx context.Context, h *core.Harness) error {
 			if err := tx.QueryRowContext(ctx, `SELECT coalesce(max(position), 0) + 1 FROM harnesses`).Scan(&h.Order); err != nil {
 				return err
 			}
-			_, err = tx.ExecContext(ctx, `INSERT INTO harnesses (`+harnessCols+`, slug) VALUES (?,?,?,?,?,?,?,?,?)`,
-				h.ID, h.Kind, h.Name, h.Order, h.Command, string(args), h.ConfigDir, ms(h.CreatedAt), slug)
+			_, err = tx.ExecContext(ctx, `INSERT INTO harnesses (`+harnessCols+`, slug) VALUES (?,?,?,?,?,?,?,?,?,?)`,
+				h.ID, h.Kind, h.Name, h.Order, h.Command, string(args), string(settings), h.ConfigDir, ms(h.CreatedAt), slug)
 			return err
 		}
-		res, err := tx.ExecContext(ctx, `UPDATE harnesses SET name = ?, slug = ?, command = ?, args = ?, config_dir = ? WHERE id = ?`,
-			h.Name, slug, h.Command, string(args), h.ConfigDir, h.ID)
+		res, err := tx.ExecContext(ctx, `UPDATE harnesses SET name = ?, slug = ?, command = ?, args = ?, settings = ?, config_dir = ? WHERE id = ?`,
+			h.Name, slug, h.Command, string(args), string(settings), h.ConfigDir, h.ID)
 		if err != nil {
 			return err
 		}
@@ -94,11 +100,11 @@ func (s *Store) RemoveHarness(ctx context.Context, id string) error {
 
 func scanHarness(row scanner) (*core.Harness, error) {
 	var (
-		h       core.Harness
-		args    string
-		created int64
+		h              core.Harness
+		args, settings string
+		created        int64
 	)
-	err := row.Scan(&h.ID, &h.Kind, &h.Name, &h.Order, &h.Command, &args, &h.ConfigDir, &created)
+	err := row.Scan(&h.ID, &h.Kind, &h.Name, &h.Order, &h.Command, &args, &settings, &h.ConfigDir, &created)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -110,6 +116,9 @@ func scanHarness(row scanner) (*core.Harness, error) {
 	}
 	if len(h.Args) == 0 {
 		h.Args = nil
+	}
+	if err := json.Unmarshal([]byte(settings), &h.Settings); err != nil || len(h.Settings) == 0 {
+		h.Settings = nil
 	}
 	h.CreatedAt = fromMS(created)
 	return &h, nil

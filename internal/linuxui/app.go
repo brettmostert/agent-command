@@ -20,6 +20,7 @@ import (
 	"github.com/oklog/ulid/v2"
 
 	"github.com/brettmostert/agent-command/internal/core"
+	"github.com/brettmostert/agent-command/internal/harness"
 	"github.com/brettmostert/agent-command/internal/ipc"
 )
 
@@ -698,8 +699,13 @@ func (u *uiApp) showHarnessView(ctx context.Context, h ipc.Harness) {
 		cmd = core.KindCommand(h.Kind)
 	}
 	group.Add(&makeInfoRow("Command", cmd).Widget)
+	for _, st := range harness.SettingsFor(h.Kind) {
+		if vs := h.Settings[st.Key]; len(vs) > 0 {
+			group.Add(&makeInfoRow(st.Label, strings.Join(vs, ", ")).Widget)
+		}
+	}
 	if len(h.Args) > 0 {
-		group.Add(&makeInfoRow("Args", strings.Join(h.Args, " ")).Widget)
+		group.Add(&makeInfoRow("Other Arguments", strings.Join(h.Args, " ")).Widget)
 	}
 	if h.Folder != "" {
 		group.Add(&makeInfoRow("Config Folder", h.Folder).Widget)

@@ -364,7 +364,7 @@
     },
     {
       "name": "harness.settings",
-      "description": "Lists a harness's settings for jobs.",
+      "description": "Lists the settings a harness and its jobs take.",
       "scope": "read",
       "kind": "read",
       "grant": "host",
@@ -2690,6 +2690,15 @@
         "command": {
           "type": "string"
         },
+        "settings": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": "object"
+        },
         "args": {
           "items": {
             "type": "string"
@@ -2742,6 +2751,15 @@
         },
         "command": {
           "type": "string"
+        },
+        "settings": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": "object"
         },
         "args": {
           "items": {

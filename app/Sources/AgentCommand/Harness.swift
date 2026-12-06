@@ -18,9 +18,11 @@ nonisolated struct Harness: Hashable, Identifiable {
     /// Its program is found, so it can start sessions.
     var installed = true
     var order = 0
-    /// Its program ("" is its kind's own), extra arguments, and, for Claude,
-    /// its folder as set ("" is Claude's standard folder) and in full.
+    /// Its program ("" is its kind's own), its settings (the flags its
+    /// sessions run with, by key: AgentSetting), any other arguments, and,
+    /// for Claude, its folder as set ("" is Claude's standard folder) and in full.
     var command = ""
+    var settings: [String: [String]] = [:]
     var args: [String] = []
     var configDir = ""
     var folder = ""
@@ -100,7 +102,7 @@ nonisolated struct Harness: Hashable, Identifiable {
 
 extension Harness: Decodable {
     enum CodingKeys: String, CodingKey {
-        case id, kind, name, title, icon, installed, order, command, args, folder
+        case id, kind, name, title, icon, installed, order, command, settings, args, folder
         case configDir = "config_dir"
     }
 
@@ -114,6 +116,7 @@ extension Harness: Decodable {
         installed = try c.decodeIfPresent(Bool.self, forKey: .installed) ?? true
         order = try c.decodeIfPresent(Int.self, forKey: .order) ?? 0
         command = try c.decodeIfPresent(String.self, forKey: .command) ?? ""
+        settings = try c.decodeIfPresent([String: [String]].self, forKey: .settings) ?? [:]
         args = try c.decodeIfPresent([String].self, forKey: .args) ?? []
         configDir = try c.decodeIfPresent(String.self, forKey: .configDir) ?? ""
         folder = try c.decodeIfPresent(String.self, forKey: .folder) ?? ""
@@ -128,6 +131,9 @@ extension Harness: Decodable {
     private(set) var harnesses: [Harness] = Harness.known
     /// The harness a plain new session runs in; nil when none is installed.
     private(set) var defaultID: String?
+
+    /// The settings each kind takes, as the daemon lists them (loadSettings).
+    private(set) var settingsByKind: [String: [AgentSetting]] = [:]
 
     @ObservationIgnored var calls: DaemonCalls = DaemonSocketCalls()
 
@@ -153,7 +159,7 @@ extension Harness: Decodable {
     /// when it names an installed one, else the first installed.
     func set(_ list: [Harness], default chosen: String? = nil) {
         if list != harnesses || zip(list, harnesses).contains(where: { $0.name != $1.name || $0.installed != $1.installed
-            || $0.command != $1.command || $0.args != $1.args || $0.configDir != $1.configDir || $0.folder != $1.folder }) {
+            || $0.command != $1.command || $0.settings != $1.settings || $0.args != $1.args || $0.configDir != $1.configDir || $0.folder != $1.folder }) {
             harnesses = list
         }
         let setting = chosen ?? HostSettings.shared.string("default_harness")
@@ -161,12 +167,25 @@ extension Harness: Decodable {
         if def?.harnessID != defaultID { defaultID = def?.harnessID }
     }
 
-    /// A harness to save (internal/ipc.HarnessSave): a field left nil stays as it is.
+    /// Asks the daemon for the settings a kind takes, once it has them.
+    func loadSettings(kind: String) {
+        guard settingsByKind[kind] == nil else { return }
+        let body = (try? JSONEncoder().encode(["kind": kind])) ?? Data()
+        calls.call("harness.settings", body) { [weak self] result in
+            if case .success(let data) = result, let settings = try? JSONDecoder().decode([AgentSetting].self, from: data) {
+                self?.settingsByKind[kind] = settings
+            }
+        }
+    }
+
+    /// A harness to save (internal/ipc.HarnessSave): a field left nil stays as
+    /// it is. Settings replace all it has.
     nonisolated struct Save: Encodable, Equatable {
         var id: String? = nil
         var kind: String? = nil
         var name: String? = nil
         var command: String? = nil
+        var settings: [String: [String]]? = nil
         var args: [String]? = nil
         var config_dir: String? = nil
     }

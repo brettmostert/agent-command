@@ -85,7 +85,7 @@ struct HarnessSettings: View {
                  : "Its sessions keep running.")
         }
         if let h = selected {
-            HarnessForm(harness: h, others: list.harnesses.filter { $0 != h })
+            HarnessForm(harness: h, others: list.harnesses.filter { $0 != h }, list: list)
                 .id(h.id)
         }
     }
@@ -154,22 +154,26 @@ private struct FolderField: View {
     }
 }
 
-/// The selected harness's settings: its name, program, extra arguments and,
-/// for Claude, its folder.
+/// The selected harness's settings: its name, program, settings (the flags
+/// used every day), other arguments and, for Claude, its folder.
 private struct HarnessForm: View {
     let harness: Harness
     let others: [Harness]
+    var list = HarnessList.shared
     @State private var name = ""
     @State private var command = ""
+    @State private var values: [String: String] = [:]
     @State private var args = ""
     @State private var folder = ""
     @State private var saving = false
     @State private var problem: String?
 
     private var nameProblem: String? { HarnessName.problem(name, others: others) }
+    private var settings: [AgentSetting] { list.settingsByKind[harness.kind] ?? [] }
 
     private var changed: Bool {
         name.trimmingCharacters(in: .whitespaces) != harness.name || command.trimmingCharacters(in: .whitespaces) != harness.command
+            || SettingValues.values(values) != harness.settings
             || ShellWords.split(args) != harness.args || (harness.isClaude && folder != harness.configDir)
     }
 
@@ -184,10 +188,17 @@ private struct HarnessForm: View {
             }
             Text("The program it runs. Empty: \(harness.isClaude ? "claude" : "agy") on your shell's PATH.")
                 .font(.caption).foregroundStyle(.secondary)
-            LabeledContent("Extra arguments") {
-                TextField(harness.isClaude ? "--model opus" : "agy's own flags", text: $args).labelsHidden()
+            ForEach(settings) { setting in
+                settingRow(setting)
+                if !setting.help.isEmpty || setting.isList {
+                    Text(setting.isList ? [setting.help, "One a line."].filter { !$0.isEmpty }.joined(separator: " ") : setting.help)
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
-            Text("Added to every session it starts or resumes, after the change. Quote an argument with spaces.")
+            LabeledContent("Other arguments") {
+                TextField(harness.isClaude ? "--chrome" : "--agent reviewer", text: $args).labelsHidden()
+            }
+            Text("Any other flags: not the settings above, nor the flags acmd sets itself. Quote an argument with spaces. Every session it starts or resumes, after the change, runs with these settings and arguments. A scheduled job can set its own settings instead.")
                 .font(.caption).foregroundStyle(.secondary)
             if harness.isClaude {
                 LabeledContent("Folder") {
@@ -212,13 +223,46 @@ private struct HarnessForm: View {
                     .disabled(!changed || saving || (name != harness.name && nameProblem != nil))
             }
         }
-        .onAppear(perform: fill)
+        .onAppear {
+            list.loadSettings(kind: harness.kind)
+            fill()
+        }
         .onChange(of: harness.args) { fill() }
+        .onChange(of: harness.settings) { fill() }
+    }
+
+    @ViewBuilder
+    private func settingRow(_ setting: AgentSetting) -> some View {
+        let value = Binding(get: { values[setting.key] ?? "" }, set: { values[setting.key] = $0 })
+        let fallback = "\(harness.kindTitle)'s default"
+        switch setting.kind {
+        case "switch":
+            Toggle(setting.label, isOn: Binding(get: { value.wrappedValue == "on" }, set: { value.wrappedValue = $0 ? "on" : "" }))
+        case "choice":
+            Picker(setting.label, selection: value) {
+                Text(fallback).tag("")
+                ForEach(setting.choices, id: \.self) { Text($0).tag($0) }
+            }
+        case "long", "list", "paths":
+            LabeledContent(setting.label) {
+                TextEditor(text: value)
+                    .font(.system(size: 12, design: .monospaced))
+                    .multilineTextAlignment(.leading)
+                    .frame(height: 44)
+            }
+        default:
+            LabeledContent(setting.label) {
+                TextField(setting.label, text: value,
+                          prompt: Text(setting.choices.isEmpty ? fallback : fallback + ", or " + setting.choices.joined(separator: ", ")))
+                    .labelsHidden()
+            }
+        }
     }
 
     private func fill() {
         name = harness.name
         command = harness.command
+        values = SettingValues.text(harness.settings)
         args = ShellWords.join(harness.args)
         folder = harness.configDir
         problem = nil
@@ -230,6 +274,8 @@ private struct HarnessForm: View {
         if trimmed != harness.name { s.name = trimmed }
         let cmd = command.trimmingCharacters(in: .whitespaces)
         if cmd != harness.command { s.command = cmd }
+        let settings = SettingValues.values(values)
+        if settings != harness.settings { s.settings = settings }
         if ShellWords.split(args) != harness.args { s.args = ShellWords.split(args) }
         if harness.isClaude && folder != harness.configDir { s.config_dir = folder.trimmingCharacters(in: .whitespaces) }
         saving = true

@@ -78,8 +78,8 @@ func (d *Daemon) harnessOf(ctx context.Context, id string) *core.Harness {
 
 func (d *Daemon) wireHarness(h core.Harness) ipc.Harness {
 	w := ipc.Harness{Type: ipc.EntityHarness, ID: h.ID, Name: h.Name, Kind: h.Kind, Title: core.KindTitle(h.Kind),
-		Icon: harnessIcon(h.Kind), Order: h.Order, Installed: d.installed(h), Command: h.Command, Args: h.Args,
-		ConfigDir: h.ConfigDir}
+		Icon: harnessIcon(h.Kind), Order: h.Order, Installed: d.installed(h), Command: h.Command, Settings: h.Settings,
+		Args: h.Args, ConfigDir: h.ConfigDir}
 	if h.Kind == core.HarnessClaude {
 		w.Folder = d.claudeDir(h)
 	}
@@ -208,8 +208,22 @@ func (d *Daemon) saveHarness(ctx context.Context, data json.RawMessage, add bool
 	if r.Command != nil {
 		h.Command = strings.TrimSpace(*r.Command)
 	}
+	if r.Settings != nil {
+		settings := harness.SettingsFor(h.Kind)
+		if err := harness.CheckSettings(settings, *r.Settings); err != nil {
+			return nil, coded(errcode.Invalid, "%v", err)
+		}
+		if msg := d.checkHarnessFlags(h, settings, *r.Settings); msg != "" {
+			return nil, coded(errcode.Invalid, "%s", strings.TrimSuffix(msg, "."))
+		}
+		h.Settings = harness.Tidy(*r.Settings)
+	}
 	if r.Args != nil {
-		h.Args = slices.DeleteFunc(slices.Clone(*r.Args), func(a string) bool { return strings.TrimSpace(a) == "" })
+		args := slices.DeleteFunc(slices.Clone(*r.Args), func(a string) bool { return strings.TrimSpace(a) == "" })
+		if err := harness.CheckArgs(h.Kind, args); err != nil {
+			return nil, coded(errcode.Invalid, "%v", err)
+		}
+		h.Args = args
 	}
 	if r.ConfigDir != nil {
 		if h.Kind != core.HarnessClaude && *r.ConfigDir != "" {
@@ -259,7 +273,8 @@ func (d *Daemon) removeHarness(ctx context.Context, data json.RawMessage) (any, 
 	return nil, nil
 }
 
-// harnessSettings lists a harness's settings for jobs (harness.settings).
+// harnessSettings lists the settings a harness and its jobs take
+// (harness.settings).
 func (d *Daemon) harnessSettings(ctx context.Context, data json.RawMessage) (any, error) {
 	var r ipc.HarnessRef
 	if len(data) > 0 {
@@ -349,6 +364,24 @@ func (d *Daemon) moveHarnessSettings(ctx context.Context) {
 	}
 	d.followSettings()
 	d.cfg.Log.Printf("harnesses: moved claude_command, claude_args, agy_command and agy_args into the harnesses")
+}
+
+// moveHarnessArgs moves the flags a setting has out of each harness's args
+// and into its settings, and drops the flags acmd sets itself, which args
+// can't have now. A setting already set keeps its value.
+func (d *Daemon) moveHarnessArgs(ctx context.Context) {
+	for _, h := range d.harnessList(ctx) {
+		moved, rest := harness.MoveArgs(h.Kind, h.Args)
+		if len(rest) == len(h.Args) {
+			continue
+		}
+		h.Settings, h.Args = harness.Merge(moved, h.Settings), rest
+		if err := d.store.SaveHarness(ctx, &h); err != nil {
+			d.cfg.Log.Printf("harnesses: moving %s's arguments into its settings: %v", h.Name, err)
+			continue
+		}
+		d.cfg.Log.Printf("harnesses: moved %s's arguments into its settings, and dropped any acmd sets itself", h.Name)
+	}
 }
 
 type harnessesKey struct{}

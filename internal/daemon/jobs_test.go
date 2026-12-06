@@ -216,8 +216,14 @@ func TestScheduledRuns(t *testing.T) {
 	dir := t.TempDir()
 	g, err := d.store.CreateGroup(ctx, "", "Scheduled", "")
 	must(t, err)
+	// Its harness's settings, with the job's in their place.
+	claude := d.harnessOf(ctx, kindID(t, d, core.HarnessClaude))
+	claude.Settings = map[string][]string{"model": {"sonnet"}, "effort": {"high"}, "skip-permissions": {"on"}}
+	claude.Args = []string{"--chrome"}
+	must(t, d.store.SaveHarness(ctx, claude))
 	j := folderJob(dir)
 	j.GroupID, j.Description = g.ID, "every morning"
+	j.Settings["skip-permissions"] = []string{"off"}
 	job := mustSave(t, d, j)
 	if !job.NextRun.Equal(time.Date(2026, 11, 12, 8, 0, 0, 0, time.UTC)) || job.Words != "every day at 08:00" || job.Summary != job.Words {
 		t.Errorf("saved: next %s, words %q", job.NextRun, job.Words)
@@ -237,8 +243,11 @@ func TestScheduledRuns(t *testing.T) {
 	}
 	reqs := fh.requests()
 	if len(reqs) != 1 || reqs[0].Prompt != j.Prompt || reqs[0].Dir != dir || reqs[0].Name != "Morning brief" ||
-		!slices.Equal(reqs[0].Args, []string{"--model", "opus"}) {
-		t.Errorf("host: %+v", reqs)
+		!slices.Equal(sessionArgs(reqs[0]), []string{"--model", "opus", "--effort", "high", "--chrome"}) {
+		t.Errorf("host: %+v, args %q", reqs, sessionArgs(reqs[0]))
+	}
+	if h := d.harnessOf(ctx, claude.ID); h.Settings["model"][0] != "sonnet" {
+		t.Errorf("a run changed its harness: %+v", h)
 	}
 	s, err := d.store.Session(ctx, run.SessionID)
 	must(t, err)
@@ -362,7 +371,7 @@ func TestWorktreeRun(t *testing.T) {
 	if run := lastRun(t, d, job.ID); run.Result != core.RunStarted {
 		t.Fatalf("run: %+v", run)
 	}
-	args := fh.requests()[0].Args
+	args := sessionArgs(fh.requests()[0])
 	if !slices.Equal(args, []string{"--model", "opus", "--worktree", "review-dependabot-prs-20261112-0800"}) {
 		t.Errorf("args: %q", args)
 	}
@@ -559,7 +568,7 @@ func TestRunAntigravityJob(t *testing.T) {
 	}
 	r := fh.requests()
 	if len(r) != 1 || r[0].Kind != core.HarnessAntigravity || r[0].Prompt != job.Prompt || r[0].ClaudeSession != "" ||
-		!slices.Equal(r[0].Args, []string{"--effort", "high", "--mode", "accept-edits"}) {
+		!slices.Equal(sessionArgs(r[0]), []string{"--effort", "high", "--mode", "accept-edits"}) {
 		t.Errorf("host: %+v", r)
 	}
 	if s, err := d.store.Session(ctx, run.SessionID); err != nil || !s.IsAntigravity() {
