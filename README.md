@@ -30,7 +30,7 @@ Run Claude Code and Antigravity sessions, and terminals, side by side, in a nati
 
 **Attention**
 
-- **Inbox** (⇧⌘I): finished turns, questions, permissions and errors from every agent. Read, reply, answer or go to the session. A session's messages read as a thread, with your prompts and the options you picked.
+- **Inbox** (⇧⌘I): finished turns, questions, permissions and errors from every agent. Read, reply, answer or go to the session. A session's messages read as a thread, with your prompts and your answers.
 - **Transcripts:** right-click a Claude or Antigravity session and choose View Transcript to read what its agent did, in its own window: your prompts, its replies, and each tool it ran with what it returned. It follows the session as it runs, and lists the sub-agents Claude started, each with a transcript of its own; the sidebar shows them under their session. `acmd transcript <id>` prints it in a terminal.
 - **Reply popup:** messages open over other apps without taking your typing. Answer or reply from there.
 - **Notifications** when a session needs you, fails or finishes a long turn, including background work Claude started.

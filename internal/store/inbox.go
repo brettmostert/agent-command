@@ -180,6 +180,18 @@ func (s *Store) SetInboxAnswer(ctx context.Context, id int64, answer string) err
 	return nil
 }
 
+// AnswerQuestion records the answer given in the session to its latest
+// question, when that question starts with asked, and marks it responded and
+// read. Anything else changes nothing.
+func (s *Store) AnswerQuestion(ctx context.Context, sessionID, asked, answer string) error {
+	_, err := s.q.ExecContext(ctx, `UPDATE inbox_items SET answer = ?, state = ?, read = 1,
+			handled_at = CASE WHEN state = ? THEN ? ELSE handled_at END
+		WHERE id = (SELECT id FROM inbox_items WHERE session_id = ? AND kind = ? ORDER BY id DESC LIMIT 1)
+			AND substr(text, 1, length(?)) = ?`,
+		answer, core.InboxResponded, core.InboxOpen, ms(s.now()), sessionID, core.InboxQuestion, asked, asked)
+	return err
+}
+
 // PruneInbox deletes items handled before the given time. Open items stay.
 func (s *Store) PruneInbox(ctx context.Context, before time.Time) error {
 	_, err := s.q.ExecContext(ctx, `DELETE FROM inbox_items WHERE state <> ? AND handled_at < ?`, core.InboxOpen, ms(before))

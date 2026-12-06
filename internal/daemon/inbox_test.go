@@ -192,6 +192,29 @@ func TestInboxMultipartQuestionsGoToTheSession(t *testing.T) {
 	}
 }
 
+// A question answered in the session keeps its answer, and is responded
+// rather than stale. An answer to another question changes nothing.
+func TestInboxKeepsAnswersGivenInTheSession(t *testing.T) {
+	c, _, a, _, send := inboxSetup(t)
+	ask := `"tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Color?","options":[{"label":"Red"},{"label":"Blue"}]}]}`
+	send(a, "PermissionRequest", ask)
+	send(a, "PostToolUse", `"tool_name":"AskUserQuestion","tool_response":{"questions":[{"question":"Color?"}],"answers":{"Color?":"Green, please"}}`)
+	h := inboxOf(t, c, ipc.InboxRequest{SessionID: a.ID})
+	if len(h) != 1 || h[0].State != core.InboxResponded || h[0].Answer != "Green, please" || !h[0].Read || h[0].HandledAt.IsZero() {
+		t.Errorf("answered in the session: %+v", h)
+	}
+	if q := snapshot(t, c).Inbox; len(q) != 0 {
+		t.Errorf("queue: %+v", q)
+	}
+
+	send(a, "PermissionRequest", ask)
+	send(a, "PostToolUse", `"tool_name":"AskUserQuestion","tool_response":{"questions":[{"question":"Size?"}],"answers":{"Size?":"Big"}}`)
+	h = inboxOf(t, c, ipc.InboxRequest{SessionID: a.ID})
+	if h[0].State != core.InboxStale || h[0].Answer != "" {
+		t.Errorf("another question's answer: %+v", h[0])
+	}
+}
+
 // Archiving a session closes its items, which stay in the history.
 func TestInboxArchiveClosesItems(t *testing.T) {
 	c, _, a, _, send := inboxSetup(t)

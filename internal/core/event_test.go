@@ -139,3 +139,31 @@ func TestWakeupDoesNotNameASession(t *testing.T) {
 		t.Errorf("named %q, %s", s.Name, s.Status)
 	}
 }
+
+// AskUserQuestion's result says what you answered: one question's answer,
+// or a line each, with any notes. Other tools, and other events, have none.
+func TestParseHookQuestionAnswer(t *testing.T) {
+	at := time.Now()
+	one := `{"session_id":"s","tool_name":"AskUserQuestion","tool_response":{"questions":[{"question":"Where?","header":"Scope"}],` +
+		`"answers":{"Where?":"Harness + job"},"annotations":{}}}`
+	two := `{"session_id":"s","tool_name":"AskUserQuestion","tool_response":{"questions":[{"question":"Color?","header":"Color"},` +
+		`{"question":"Shape?"}],"answers":{"Color?":"Red","Shape?":"Round, but small"},"annotations":{"Color?":{"notes":"dark"}}}}`
+	for _, c := range []struct {
+		name, payload, answer, asked string
+	}{
+		{"PostToolUse", one, "Harness + job", "Where?"},
+		{"PostToolUse", two, "Color: Red (dark)\nShape?: Round, but small", "Color?"},
+		{"PostToolUse", `{"session_id":"s","tool_name":"AskUserQuestion","tool_response":{"questions":[{"question":"Where?"}],"answers":{}}}`, "", ""},
+		{"PostToolUse", `{"session_id":"s","tool_name":"AskUserQuestion","tool_response":"declined"}`, "", ""},
+		{"PostToolUse", `{"session_id":"s","tool_name":"Bash","tool_response":{"questions":[{"question":"Where?"}],"answers":{"Where?":"x"}}}`, "", ""},
+		{"PreToolUse", one, "", ""},
+	} {
+		e, err := ParseHook(c.name, []byte(c.payload), at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if e.Answer != c.answer || e.Asked != c.asked {
+			t.Errorf("%s %s: answer %q asked %q", c.name, c.payload, e.Answer, e.Asked)
+		}
+	}
+}

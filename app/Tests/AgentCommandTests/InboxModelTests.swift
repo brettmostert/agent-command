@@ -221,6 +221,12 @@ struct InboxModelTests {
         #expect(items.map(\.id) == [3, 4, 5])
         #expect(items[1].isPrompt && items[1].kindLabel == "Your prompt" && items[1].stateIcon == nil && !items[1].isMarkdown)
         #expect(items[0].stateLabel == "You picked Yes" && items[0].stateIcon != nil)
+        var asked = raw(6)
+        asked["kind"] = "question"
+        asked["state"] = "responded"
+        asked["answer"] = "Green, please"
+        let question = try JSONDecoder().decode(InboxItem.self, from: JSONSerialization.data(withJSONObject: asked))
+        #expect(question.stateLabel == "You answered: Green, please", "typed in the session, so not a pick")
 
         func loads() -> Int { daemon.received("inbox").filter { $0["session_id"] as? String == "a" }.count }
         let before = loads()

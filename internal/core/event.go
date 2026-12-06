@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -101,6 +102,10 @@ type Event struct {
 	// BackgroundTask is the id of work a tool started in the background
 	// (PostToolUse): a command, or an agent. Claude wakes up when it finishes.
 	BackgroundTask string
+	// Answer is what you answered AskUserQuestion with (PostToolUse): the
+	// answer, or a line each for several questions. Asked is its first
+	// question, which says which Inbox item it answers.
+	Answer, Asked string
 	// Wakeup is a UserPromptSubmit that Claude sent itself, because background
 	// work finished, rather than a prompt someone typed. TaskDone is that
 	// work's id ("" when it doesn't say).
@@ -168,6 +173,7 @@ func ParseHook(name string, raw []byte, at time.Time) (Event, error) {
 		return Event{}, errors.New("hook payload: no session_id")
 	}
 	wakeup, taskDone := finishedTask(kind, p.Prompt)
+	answer, asked := questionAnswer(kind, p.ToolName, p.ToolResponse)
 	return Event{
 		Kind:             kind,
 		Time:             at,
@@ -184,6 +190,8 @@ func ParseHook(name string, raw []byte, at time.Time) (Event, error) {
 		LastMessage:      cleanText(p.LastMessage, maxLastMessage),
 		ToolInput:        capJSON(p.ToolInput, maxToolInput),
 		BackgroundTask:   backgroundTask(kind, p.ToolResponse),
+		Answer:           answer,
+		Asked:            asked,
 		Wakeup:           wakeup,
 		TaskDone:         taskDone,
 	}, nil
@@ -281,6 +289,54 @@ func backgroundTask(kind EventKind, raw json.RawMessage) string {
 		return clean(r.AgentID, 128)
 	}
 	return ""
+}
+
+// maxAsked caps a question kept to find its Inbox item, in bytes.
+const maxAsked = 4 << 10
+
+// questionAnswer is what AskUserQuestion was answered with, from its result
+// (PostToolUse), and its first question. One question's answer is the
+// answer; several are a line each, "header: answer". Notes you added follow
+// in brackets.
+func questionAnswer(kind EventKind, tool string, raw json.RawMessage) (answer, asked string) {
+	if kind != HookPostToolUse || tool != "AskUserQuestion" || len(raw) == 0 {
+		return "", ""
+	}
+	var r struct {
+		Questions []struct {
+			Question string `json:"question"`
+			Header   string `json:"header"`
+		} `json:"questions"`
+		Answers     map[string]string `json:"answers"`
+		Annotations map[string]struct {
+			Notes string `json:"notes"`
+		} `json:"annotations"`
+	}
+	if json.Unmarshal(raw, &r) != nil || len(r.Questions) == 0 {
+		return "", ""
+	}
+	var lines []string
+	for _, q := range r.Questions {
+		a := strings.TrimSpace(r.Answers[q.Question])
+		if a == "" {
+			continue
+		}
+		if n := strings.TrimSpace(r.Annotations[q.Question].Notes); n != "" {
+			a += " (" + n + ")"
+		}
+		if len(r.Questions) > 1 {
+			a = cmp.Or(strings.TrimSpace(q.Header), q.Question) + ": " + a
+		}
+		lines = append(lines, a)
+	}
+	asked = r.Questions[0].Question
+	if len(lines) == 0 || asked == "" {
+		return "", ""
+	}
+	if len(asked) > maxAsked {
+		asked = strings.ToValidUTF8(asked[:maxAsked], "")
+	}
+	return cleanText(strings.Join(lines, "\n"), maxLastMessage), asked
 }
 
 // finishedTask reports whether a UserPromptSubmit is Claude waking up for
