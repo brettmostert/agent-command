@@ -336,7 +336,6 @@ func TestIdentityOps(t *testing.T) {
 
 func TestHarnessesOp(t *testing.T) {
 	p := settingsPaths(t)
-	must(t, writeSetting(p.Config(), "", "default_harness", "antigravity"))
 	start(t, p, withConfig(p, func(c *Config) {
 		c.Installed = func(core.Harness) bool { return true }
 	}))
@@ -347,13 +346,14 @@ func TestHarnessesOp(t *testing.T) {
 	for _, e := range h.Harnesses {
 		names = append(names, e.Name+":"+e.Kind+":"+e.Icon)
 	}
-	// default_harness named a kind: it's moved to that harness's id.
-	if strings.Join(names, ",") != "Claude:claude:claude,Antigravity:antigravity:antigravity" || h.Default != h.Harnesses[1].ID || !h.Terminal {
+	// With no default_harness, the default is the first installed harness.
+	if strings.Join(names, ",") != "Claude:claude:claude,Antigravity:antigravity:antigravity" || h.Default != h.Harnesses[0].ID || !h.Terminal {
 		t.Errorf("harnesses = %+v", h)
 	}
-	var cs ipc.ConfigState
-	must(t, c.Call(ipc.OpConfigGet, nil, &cs))
-	if cs.Values["default_harness"] != h.Harnesses[1].ID {
-		t.Errorf("default_harness = %v", cs.Values["default_harness"])
+	// default_harness names a harness by its id.
+	must(t, c.Call(ipc.OpConfigSet, ipc.ConfigSet{Values: map[string]any{"default_harness": h.Harnesses[1].ID}}, nil))
+	must(t, c.Call(ipc.OpHarnesses, nil, &h))
+	if h.Default != h.Harnesses[1].ID {
+		t.Errorf("default = %q, want %q", h.Default, h.Harnesses[1].ID)
 	}
 }

@@ -81,12 +81,6 @@ var Voices = []string{
 	"am_puck", "am_santa",
 }
 
-// Harnesses that can be the default.
-const (
-	HarnessClaude      = "claude"
-	HarnessAntigravity = "antigravity"
-)
-
 func num(f float64) *float64 { return &f }
 
 func orEmpty(list []string) []string {

@@ -239,25 +239,33 @@ func TestHarnessFoldersHistoryAndAgents(t *testing.T) {
 	}
 }
 
-// What config.toml had moves into the harnesses, once, and the flags a
-// setting has go on into their settings.
-func TestHarnessSettingsMoveOutOfConfig(t *testing.T) {
+// The settings config.toml had before harnesses are ignored: the daemon
+// starts, its harnesses keep their own settings, the default falls back to
+// the first installed harness, and config.toml is left as it is.
+func TestOldHarnessSettingsAreIgnored(t *testing.T) {
 	p := settingsPaths(t)
 	must(t, os.MkdirAll(p.ConfigDir, 0o700))
-	must(t, os.WriteFile(p.Config(), []byte("# Absolute path of the claude binary.\nclaude_command = \"/opt/homebrew/bin/claude\"\nclaude_args = [\"--model\", \"opus\", \"--chrome\"]\nagy_command = \"agy\"\nagy_args = [\"--mode\", \"plan\"]\ndefault_harness = \"antigravity\"\n\n[notify]\ncooldown = \"1m\"\n"), 0o600))
-	start(t, p, withConfig(p))
+	const old = "claude_command = \"/opt/homebrew/bin/claude\"\nclaude_args = [\"--model\", \"opus\"]\n" +
+		"agy_command = \"/opt/agy\"\nagy_args = [\"--mode\", \"plan\"]\ndefault_harness = \"claude\"\n\n[notify]\ncooldown = \"1m\"\n"
+	must(t, os.WriteFile(p.Config(), []byte(old), 0o600))
+	start(t, p, withConfig(p, func(c *Config) {
+		c.Installed = func(h core.Harness) bool { return h.Kind == core.HarnessAntigravity }
+	}))
 	c := dial(t, p)
 	hs := harnessesOf(t, c)
 	claude, agy := hs.Harnesses[0], hs.Harnesses[1]
-	if claude.Command != "/opt/homebrew/bin/claude" || !slices.Equal(claude.Args, []string{"--chrome"}) || claude.Settings["model"][0] != "opus" ||
-		agy.Command != "" || len(agy.Args) != 0 || agy.Settings["mode"][0] != "plan" || hs.Default != agy.ID {
-		t.Errorf("harnesses = %+v", hs)
+	for _, h := range []ipc.Harness{claude, agy} {
+		if h.Command != "" || len(h.Args) != 0 || len(h.Settings) != 0 {
+			t.Errorf("%s took the old settings: %+v", h.Name, h)
+		}
+	}
+	if hs.Default != agy.ID {
+		t.Errorf("default = %q, want the first installed harness %q", hs.Default, agy.ID)
 	}
 	text, err := os.ReadFile(p.Config())
 	must(t, err)
-	if strings.Contains(string(text), "claude_") || strings.Contains(string(text), "agy_") || strings.Contains(string(text), "Absolute path") ||
-		!strings.Contains(string(text), `default_harness = "`+agy.ID+`"`) || !strings.Contains(string(text), `cooldown = "1m"`) {
-		t.Errorf("config.toml:\n%s", text)
+	if string(text) != old {
+		t.Errorf("config.toml changed:\n%s", text)
 	}
 }
 
