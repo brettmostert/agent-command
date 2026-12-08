@@ -33,11 +33,7 @@ func speechEngine() (*speech.Engine, error) {
 
 // installQuestion asks to set up e.
 func installQuestion(e *speech.Engine) string {
-	q := fmt.Sprintf("Set up speech in %s? It downloads Kokoro with its voices (about 360 MB). Nothing else on your Mac changes.", tilde(e.Dir))
-	if e.HasLegacy() {
-		q += fmt.Sprintf(" The old speech engine there (%s) is removed.", speech.Size(e.LegacySize()))
-	}
-	return q
+	return fmt.Sprintf("Set up speech in %s? It downloads Kokoro with its voices (about 360 MB). Nothing else on your Mac changes.", tilde(e.Dir))
 }
 
 func newSpeechCmd() *cobra.Command {
@@ -47,8 +43,7 @@ func newSpeechCmd() *cobra.Command {
 		Long: `acmd can read sessions' responses aloud with Kokoro, a text-to-speech model
 that runs on this Mac (Apple Silicon, MLX) in acmd-speech, a helper that
 ships with acmd. The voice is [speech] voice in config.toml.
-` + "`acmd speech install`" + ` downloads the model into acmd's own folder (and removes the
-engines older versions used); ` + "`acmd speech bench`" + ` times it.`,
+` + "`acmd speech install`" + ` downloads the model into acmd's own folder; ` + "`acmd speech bench`" + ` times it.`,
 	}
 	cmd.AddCommand(newSpeechInstallCmd(), newSpeechUninstallCmd(), newSpeechStatusCmd(), newSpeechSayCmd(), newSpeechStopCmd(), newSpeechBenchCmd())
 	return cmd
@@ -58,7 +53,7 @@ func newSpeechInstallCmd() *cobra.Command {
 	var yes, progress bool
 	cmd := &cobra.Command{
 		Use:   "install",
-		Short: "Set up speech: download the model (about 360 MB); removes older speech engines",
+		Short: "Set up speech: download the model (about 360 MB)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			e, err := speechEngine()
@@ -91,7 +86,7 @@ func newSpeechUninstallCmd() *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{
 		Use:   "uninstall",
-		Short: "Remove speech (the model, and older engines if they're still there)",
+		Short: "Remove speech and its model",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			e, err := speechEngine()
@@ -134,10 +129,6 @@ func newSpeechStatusCmd() *cobra.Command {
 				fmt.Fprintln(cmd.OutOrStdout(), "Engine: running")
 			default:
 				fmt.Fprintln(cmd.OutOrStdout(), "Engine: not running (starts when needed)")
-			}
-			if e.HasLegacy() {
-				fmt.Fprintf(cmd.OutOrStdout(), "Old speech engine: %s in %s, no longer used (`acmd speech install` or `acmd speech uninstall` removes it)\n",
-					speech.Size(e.LegacySize()), tilde(e.Dir))
 			}
 			return nil
 		},

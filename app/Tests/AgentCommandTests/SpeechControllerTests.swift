@@ -6,13 +6,11 @@ import Testing
 /// The speech controller with the daemon played by the test: nothing plays and
 /// nothing downloads.
 @MainActor
-private func controller(_ fake: FakeCalls, defaults: UserDefaults? = nil) throws -> (SpeechController, UserDefaults) {
-    let name = "acmd-test-speech-\(UUID().uuidString)"
-    let d = try #require(defaults ?? UserDefaults(suiteName: name))
+private func controller(_ fake: FakeCalls) -> SpeechController {
     let settings = HostSettings()
     settings.client = SettingsClient(calls: fake)
     fake.replies["config.set"] = ["values": [String: Any]()]
-    return (SpeechController(calls: fake, settings: settings, defaults: d), d)
+    return SpeechController(calls: fake, settings: settings)
 }
 
 private func item(_ id: Int64, _ text: String = "hello") throws -> InboxItem {
@@ -23,48 +21,40 @@ private func item(_ id: Int64, _ text: String = "hello") throws -> InboxItem {
 
 @MainActor @Test func speechFollowsTheDaemon() throws {
     let fake = FakeCalls()
-    let (s, _) = try controller(fake)
+    let s = controller(fake)
     #expect(!s.isSupported && !s.isEnabled)
     s.apply(SpeechState(supported: true, enabled: true, installed: true))
     #expect(s.isSupported && s.isEnabled && s.isInstalled && !s.isSettingUp && fake.ops.isEmpty, "set up and on: nothing to do")
     s.apply(SpeechState(supported: true, enabled: true, installing: true, progress: 40))
     #expect(s.isSettingUp && s.setupProgress == 0.4)
-    s.apply(SpeechState(supported: true, enabled: true, older: true, failure: "no network"))
-    #expect(s.isUpgrading && s.setupFailure == "no network" && s.setupProgress == nil)
+    s.apply(SpeechState(supported: true, enabled: true, failure: "no network"))
+    #expect(s.setupFailure == "no network" && s.setupProgress == nil)
     s.apply(nil)
-    #expect(s.isUpgrading, "no word keeps what was")
+    #expect(s.setupFailure == "no network", "no word keeps what was")
     s.apply(SpeechState(supported: false, enabled: true))
     #expect(!s.isEnabled, "where it isn't supported, it's off")
 }
 
-/// The app kept speech on or off in its defaults: the first snapshot moves it to
-/// the device setting, and sets speech up if it's on.
-@MainActor @Test func theOldSettingMovesToTheDaemon() throws {
+/// The first snapshot sets speech up if it's on but isn't installed.
+@MainActor @Test func speechThatsOnIsSetUp() throws {
+    // On, but not set up: it sets up, once.
     let fake = FakeCalls()
-    let (s, d) = try controller(fake)
-    d.set(true, forKey: SpeechController.oldEnabledKey)
+    let s = controller(fake)
     fake.replies["speech.install"] = ["supported": true, "enabled": true, "installing": true]
-    s.apply(SpeechState(supported: true, enabled: false))
-    #expect(d.object(forKey: SpeechController.oldEnabledKey) == nil)
-    #expect(fake.ops == ["config.set", "speech.install"] && s.isEnabled && s.isSettingUp)
     s.apply(SpeechState(supported: true, enabled: true))
-    #expect(fake.ops.count == 2, "only once")
-
-    // On, but not set up: it sets up.
-    let fake2 = FakeCalls()
-    let (s2, _) = try controller(fake2)
-    s2.apply(SpeechState(supported: true, enabled: true))
-    #expect(fake2.ops == ["speech.install"])
+    #expect(fake.ops == ["speech.install"] && s.isSettingUp)
+    s.apply(SpeechState(supported: true, enabled: true))
+    #expect(fake.ops.count == 1, "only once")
     // Never on: nothing downloads.
     let fake3 = FakeCalls()
-    let (s3, _) = try controller(fake3)
+    let s3 = controller(fake3)
     s3.apply(SpeechState(supported: true))
     #expect(fake3.ops.isEmpty && !s3.isEnabled)
 }
 
 @MainActor @Test func turningItOnAndOff() throws {
     let fake = FakeCalls()
-    let (s, _) = try controller(fake)
+    let s = controller(fake)
     s.apply(SpeechState(supported: true))
     fake.replies["speech.install"] = ["supported": true, "enabled": true, "installing": true, "progress": 10]
     s.setEnabled(true)
@@ -87,7 +77,7 @@ private func item(_ id: Int64, _ text: String = "hello") throws -> InboxItem {
 
 @MainActor @Test func readingGoesThroughTheDaemon() throws {
     let fake = FakeCalls()
-    let (s, _) = try controller(fake)
+    let s = controller(fake)
     s.speak(try item(1))
     #expect(s.failure?.hasPrefix("Speech is off") == true && fake.ops.isEmpty)
     s.apply(SpeechState(supported: true, enabled: true, installing: true))

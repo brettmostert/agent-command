@@ -140,24 +140,20 @@ struct StatusBarView: View {
     private var speechSetup: some View {
         HStack(spacing: 6) {
             if let progress = speech.setupProgress, progress < 1 {
-                Text(setupLabel).fixedSize()
+                Text("Setting up speech").fixedSize()
                 ProgressView(value: progress)
                     .progressViewStyle(.linear)
                     .frame(width: 100)
                 Text("\(Int(progress * 100))%").monospacedDigit().fixedSize()
             } else {
                 ProgressView().controlSize(.mini)
-                Text(speech.setupProgress == nil ? "\(setupLabel)…" : "Finishing speech setup…").fixedSize()
+                Text(speech.setupProgress == nil ? "Setting up speech…" : "Finishing speech setup…").fixedSize()
             }
         }
         .font(AppFont.ui(11))
         .foregroundStyle(theme.dim)
         .lineLimit(1)
         .help("Downloading the speech model, about 360 MB. You can keep working.")
-    }
-
-    private var setupLabel: String {
-        speech.isUpgrading ? "Upgrading speech" : "Setting up speech"
     }
 
     /// Yellow while any warning is waiting on you, grey once you've dismissed them all.

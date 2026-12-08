@@ -291,7 +291,6 @@ type fakeSpeaker struct {
 	mu        sync.Mutex
 	supported bool
 	installed bool
-	legacy    bool
 	said      []string
 	stopped   int
 	installs  int
@@ -308,7 +307,6 @@ func (f *fakeSpeaker) Status() string {
 	}
 	return "not installed"
 }
-func (f *fakeSpeaker) HasLegacy() bool { return f.legacy }
 func (f *fakeSpeaker) Say(ctx context.Context, text string) error {
 	f.mu.Lock()
 	f.said = append(f.said, text)

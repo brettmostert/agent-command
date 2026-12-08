@@ -92,8 +92,6 @@ var Retired = struct {
 }
 
 // Speech is the [speech] section: text to speech.
-// (Older configs may still have engine and model, from the Python engine;
-// they're ignored.)
 type Speech struct {
 	// Enabled is reading aloud on or off, on this machine.
 	Enabled bool    `toml:"enabled"`

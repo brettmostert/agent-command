@@ -30,12 +30,11 @@ func TestSpeechEngineOldConfig(t *testing.T) {
 	if err != nil || e.Voice != "af_sky" {
 		t.Errorf("old config: %+v %v", e, err)
 	}
-	if strings.Contains(installQuestion(e), "old speech engine") {
-		t.Error("asks about removing an old engine that isn't there")
-	}
 }
 
-func TestSpeechStatusShowsOldPythonEngine(t *testing.T) {
+// Old engines' files in the speech folder are not an install, and
+// uninstall removes them with the rest.
+func TestSpeechStatusWithOldEngines(t *testing.T) {
 	sessionsHere(t)
 	dir := speechSandbox(t, "")
 	t.Setenv("ACMD_SPEECH_HELPER", "/bin/sh")
@@ -43,7 +42,7 @@ func TestSpeechStatusShowsOldPythonEngine(t *testing.T) {
 	if err := os.MkdirAll(venv, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(venv, "python"), make([]byte, 3<<20), 0o700); err != nil {
+	if err := os.WriteFile(filepath.Join(venv, "python"), nil, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	cmd := newSpeechStatusCmd()
@@ -52,16 +51,10 @@ func TestSpeechStatusShowsOldPythonEngine(t *testing.T) {
 	if err := cmd.Execute(); err != nil {
 		t.Fatal(err)
 	}
-	s := out.String()
-	if !strings.Contains(s, "Speech: set up for an older engine") || !strings.Contains(s, "Old speech engine: 3 MB") {
+	if s := out.String(); !strings.Contains(s, "Speech: not installed") || strings.Contains(s, "older engine") {
 		t.Errorf("%s", s)
 	}
-	e, _ := speechEngine()
-	if !strings.Contains(installQuestion(e), "old speech engine there (3 MB) is removed") {
-		t.Errorf("install question: %s", installQuestion(e))
-	}
 
-	// uninstall removes it
 	un := newSpeechUninstallCmd()
 	un.SetOut(&out)
 	un.SetArgs([]string{"--yes"})
