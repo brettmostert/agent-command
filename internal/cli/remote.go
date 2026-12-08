@@ -9,21 +9,11 @@ import (
 )
 
 // `acmd agent-remote-control [on|off]`: whether agent sessions start with
-// --remote-control. `acmd remote-control` is its old name, hidden, for one
-// release. (`acmd remote` is left for Remote sessions, a different feature.)
-
+// --remote-control. (`acmd remote` is left for Remote sessions, a different
+// feature.)
 func newAgentRemoteControlCmd() *cobra.Command {
-	return agentRemoteControlCmd("agent-remote-control", false)
-}
-
-// newRemoteControlCmd is the old name: it still works, and says to use the new one.
-func newRemoteControlCmd() *cobra.Command {
-	return agentRemoteControlCmd("remote-control", true)
-}
-
-func agentRemoteControlCmd(name string, deprecated bool) *cobra.Command {
 	return &cobra.Command{
-		Use:   name + " [on|off]",
+		Use:   "agent-remote-control [on|off]",
 		Short: "Show or set whether agent sessions start with Agent Remote Control (off by default)",
 		Long: "With Agent Remote Control on, agent sessions start with --remote-control, so you can use\n" +
 			"them remotely: Claude sessions from claude.ai and the Claude app, Antigravity sessions from\n" +
@@ -31,14 +21,7 @@ func agentRemoteControlCmd(name string, deprecated bool) *cobra.Command {
 			"the change; running sessions keep what they started with.",
 		Args:      cobra.MaximumNArgs(1),
 		ValidArgs: []string{"on", "off"},
-		Hidden:    deprecated,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if deprecated {
-				if _, err := fmt.Fprintln(cmd.ErrOrStderr(),
-					"Note: acmd remote-control is now acmd agent-remote-control; the old name goes in a later release."); err != nil {
-					return err
-				}
-			}
 			out := cmd.OutOrStdout()
 			if len(args) == 0 {
 				st, err := configCall(cmd.Context(), ipc.OpConfigGet, nil)

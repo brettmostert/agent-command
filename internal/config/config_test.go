@@ -143,13 +143,9 @@ func must(t *testing.T, err error) {
 	}
 }
 
-func TestRetireTakesOutV1Settings(t *testing.T) {
-	const v1 = `# mine
-claude_command = "/bin/claude"
+// acmd v1's settings: nothing reads them any more, and they stay in the file.
+const v1Config = `# mine
 sidebar_width = 32
-claude_args = [
-  "--x",
-]
 
 [editor]
 preset = "zed"
@@ -163,39 +159,25 @@ enabled = false
 
 [popup.keys]
 prev = "cmd+ctrl+left"
-
-[speech]
-sidebar_width = 1 # not top level: kept
-voice = "af_heart"
 `
-	got, err := Retire(v1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const want = `# mine
-claude_command = "/bin/claude"
-claude_args = [
-  "--x",
-]
 
-[editor]
-preset = "zed"
+// A config.toml with acmd v1's settings loads with the defaults for the rest.
+func TestV1SettingsAreIgnored(t *testing.T) {
+	c, err := Parse([]byte(v1Config))
+	must(t, err)
+	want := Default()
+	want.Editor.Preset = "zed"
+	if !reflect.DeepEqual(c, want) {
+		t.Errorf("got %+v\nwant %+v", c, want)
+	}
+}
 
-[speech]
-sidebar_width = 1 # not top level: kept
-voice = "af_heart"
-`
-	if got != want {
-		t.Errorf("got:\n%s\nwant:\n%s", got, want)
-	}
-	if again, err := Retire(got); err != nil || again != got {
-		t.Errorf("a second time changed it: %v\n%s", err, again)
-	}
-	if same, err := Retire(Template); err != nil || same != Template {
-		t.Errorf("the template has nothing to retire: %v", err)
-	}
-	if out, err := Retire("[keys]\na = 1\n"); err != nil || out != "" {
-		t.Errorf("only retired: %q %v", out, err)
+// A config.toml with only the old remote_control leaves Agent Remote Control off.
+func TestOldRemoteControlKeyIsIgnored(t *testing.T) {
+	c, err := Parse([]byte("remote_control = true\n"))
+	must(t, err)
+	if c.AgentRemoteControl {
+		t.Error("remote_control turned Agent Remote Control on")
 	}
 }
 
@@ -241,8 +223,5 @@ preset = "zed"
 	}
 	if _, ok := ReadOldHarnesses(`default_harness = "01ABC"` + "\n"); ok {
 		t.Error("a harness id is nothing to move")
-	}
-	if same, err := Retire(old); err != nil || !strings.Contains(same, "claude_command") {
-		t.Errorf("acmd init's Retire leaves them for the daemon: %v", err)
 	}
 }

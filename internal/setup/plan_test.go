@@ -360,58 +360,20 @@ func must(t *testing.T, err error) {
 	}
 }
 
-// An existing config.toml loses acmd v1's settings, and keeps the rest.
-func TestInitRetiresV1Settings(t *testing.T) {
+// acmd init leaves acmd v1's settings in an existing config.toml.
+func TestInitLeavesV1Settings(t *testing.T) {
+	const v1 = "# mine\nsidebar_width = 30\n\n[keys]\ntoggle = \"cmd+b\"\n\n[popup]\nenabled = false\n\n[popup.keys]\nprev = \"cmd+ctrl+left\"\n\n[speech]\nspeed = 1.5\n"
 	in, _ := fakeHome(t)
 	must(t, os.MkdirAll(filepath.Dir(in.ConfigFile), 0o755))
-	must(t, os.WriteFile(in.ConfigFile, []byte("# mine\nsidebar_width = 30\n\n[keys]\ntoggle = \"cmd+b\"\n\n[speech]\nspeed = 1.5\n"), 0o600))
+	must(t, os.WriteFile(in.ConfigFile, []byte(v1), 0o600))
 	plan, err := PlanInit(in)
 	must(t, err)
-	for _, c := range plan.Changes {
-		if filepath.Base(c.Path) != "config.toml" {
-			continue
-		}
-		got := string(c.New)
-		if strings.Contains(got, "[keys]") || strings.Contains(got, "sidebar_width") ||
-			!strings.Contains(got, "# mine") || !strings.Contains(got, "speed = 1.5") {
-			t.Errorf("config.toml:\n%s", got)
-		}
-		return
-	}
-	t.Error("config.toml isn't changed")
-}
-
-// acmd init and the daemon rename remote_control to agent_remote_control,
-// keeping its value and the file's comments.
-func TestInitAndSaveMigrateAgentRemoteControl(t *testing.T) {
-	const old = "# mine\nremote_control = true # on\n\n[speech]\nspeed = 1.5\n"
-	const want = "# mine\nagent_remote_control = true # on\n\n[speech]\nspeed = 1.5\n"
-
-	in, _ := fakeHome(t)
-	must(t, os.MkdirAll(filepath.Dir(in.ConfigFile), 0o755))
-	must(t, os.WriteFile(in.ConfigFile, []byte(old), 0o600))
-	plan, err := PlanInit(in)
-	must(t, err)
-	found := false
 	for _, c := range plan.Changes {
 		if filepath.Base(c.Path) == "config.toml" {
-			found = true
-			if got := string(c.New); !strings.Contains(got, "agent_remote_control = true # on") ||
-				strings.Contains(got, "\nremote_control") || !strings.Contains(got, "# mine") {
-				t.Errorf("init:\n%s", got)
+			if !strings.HasPrefix(string(c.New), v1) {
+				t.Errorf("config.toml:\n%s", c.New)
 			}
 		}
-	}
-	if !found {
-		t.Error("init doesn't change config.toml")
-	}
-
-	// The daemon, opening it, does the same.
-	file := filepath.Join(t.TempDir(), "config.toml")
-	must(t, os.WriteFile(file, []byte(old), 0o600))
-	config.OpenFile(file)
-	if b, _ := os.ReadFile(file); string(b) != want {
-		t.Errorf("open:\n%s\nwant:\n%s", b, want)
 	}
 }
 

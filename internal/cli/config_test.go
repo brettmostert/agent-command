@@ -63,7 +63,7 @@ func TestConfigShowAndSet(t *testing.T) {
 		}
 	}
 	// Several at once: all, or none.
-	if out := mustRun(t, "config", "set", "notify.on_done", "off", "remote_control", "off"); out != "notify.on_done = false\nagent_remote_control = false\n" {
+	if out := mustRun(t, "config", "set", "notify.on_done", "off", "agent_remote_control", "off"); out != "notify.on_done = false\nagent_remote_control = false\n" {
 		t.Errorf("two: %q", out)
 	}
 	if _, err := acmd(t, "config", "set", "notify.on_done", "on", "notify.cooldown", "soon"); err == nil {

@@ -81,7 +81,6 @@ func TestCheckTakesJSONAndTypedText(t *testing.T) {
 		{"default_harness", "", ""},
 		{"default_harness", " 01HARNESS ", "01HARNESS"},
 		{"speech.voice", "af_bella:0.5,am_adam:0.5", "af_bella:0.5,am_adam:0.5"},
-		{"remote_control", "true", true}, // its old name
 	}
 	for _, c := range cases {
 		got, err := mustFind(t, c.key).Check(c.in)

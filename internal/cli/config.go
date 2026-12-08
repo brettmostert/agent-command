@@ -99,9 +99,6 @@ func newConfigCmd() *cobra.Command {
 				return err
 			}
 			for _, k := range keys {
-				if k == "remote_control" { // its old name
-					k = "agent_remote_control"
-				}
 				b, _ := json.Marshal(st.Values[k])
 				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s = %s\n", k, b); err != nil {
 					return err

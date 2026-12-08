@@ -10,7 +10,6 @@ import (
 	"os"
 	"reflect"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
@@ -18,12 +17,12 @@ import (
 )
 
 // Config holds the settings acmd reads; unknown keys are ignored (the file may
-// carry settings of later versions, or of earlier ones: see Retired).
+// carry settings of later versions, or of earlier ones, such as acmd v1's
+// [keys] and [popup]).
 type Config struct {
 	// AgentRemoteControl starts agent sessions with --remote-control, so they
 	// can be used remotely: Claude's from claude.ai and the Claude app,
-	// Antigravity's from its Remote Control browser view. Off by default. It was
-	// remote_control, which is still read when agent_remote_control is missing.
+	// Antigravity's from its Remote Control browser view. Off by default.
 	AgentRemoteControl bool `toml:"agent_remote_control"`
 	// DefaultHarness is the harness a plain new session runs in (⌘N, `acmd
 	// new` without --harness), by id. "" (or one that's gone) is the first
@@ -77,18 +76,6 @@ type Updates struct {
 	// Check looks for newer releases of acmd, every few hours. Off makes no
 	// request at all.
 	Check bool `toml:"check"`
-}
-
-// Retired are what config.toml may still have and nothing reads any more: acmd
-// v1's terminal shortcuts and popup (the app keeps its own) and the sidebar's
-// width, and remote_control once it's renamed (see Migrate). `acmd init` takes
-// them out.
-var Retired = struct {
-	Sections []string
-	Keys     []string // top-level keys
-}{
-	Sections: []string{"keys", "popup", "popup.keys"},
-	Keys:     []string{"sidebar_width", oldAgentRemoteControlKey},
 }
 
 // Speech is the [speech] section: text to speech.
@@ -176,22 +163,11 @@ func Default() Config {
 	}
 }
 
-// Parse decodes config.toml over the defaults. The old remote_control counts
-// when agent_remote_control is missing.
+// Parse decodes config.toml over the defaults.
 func Parse(b []byte) (Config, error) {
 	c := Default()
-	md, err := toml.Decode(string(b), &c)
-	if err != nil {
+	if _, err := toml.Decode(string(b), &c); err != nil {
 		return Config{}, fmt.Errorf("config.toml: %w", err)
-	}
-	if !md.IsDefined(agentRemoteControlKey) && md.IsDefined(oldAgentRemoteControlKey) {
-		var old struct {
-			On bool `toml:"remote_control"`
-		}
-		if _, err := toml.Decode(string(b), &old); err != nil {
-			return Config{}, fmt.Errorf("config.toml: %w", err)
-		}
-		c.AgentRemoteControl = old.On
 	}
 	return c, nil
 }
@@ -217,7 +193,7 @@ const Template = `# agent-command (acmd) configuration. See: acmd help. The app'
 # Agent Remote Control: start agent sessions with --remote-control, so you can
 # use them remotely: Claude's from claude.ai and the Claude app, Antigravity's
 # from its Remote Control in a browser. Applies to sessions started or resumed
-# after a change. (It was remote_control.)
+# after a change.
 agent_remote_control = false
 # The harness a new session runs in (⌘N, and acmd new without --harness), by
 # its id: acmd harness list shows them. "" is the first one installed.
@@ -443,15 +419,6 @@ func renderValue(v any) (string, error) {
 	return strings.TrimSpace(strings.TrimPrefix(s, "v =")), nil
 }
 
-var retiredKeyRe = regexp.MustCompile(`^\s*(` + strings.Join(Retired.Keys, "|") + `)\s*=`)
-
-// Retire migrates text (Migrate), then takes the Retired sections and top-level
-// keys out of it, and keeps the rest as it is. A text without them comes back unchanged. The result is checked
-// to parse.
-func Retire(text string) (string, error) {
-	return retire(Migrate(text), retiredKeyRe, Retired.Sections, false)
-}
-
 // HarnessKeys are the top-level keys harnesses replaced. Only the daemon
 // takes them out (RetireHarnessKeys), once it has moved them into the
 // harnesses (ReadOldHarnesses): acmd init leaves them.
@@ -462,30 +429,29 @@ var harnessKeyRe = regexp.MustCompile(`^\s*(` + strings.Join(HarnessKeys, "|") +
 // RetireHarnessKeys takes HarnessKeys out of text, with the comment lines
 // right above each.
 func RetireHarnessKeys(text string) (string, error) {
-	return retire(text, harnessKeyRe, nil, true)
+	return retire(text, harnessKeyRe)
 }
 
-func retire(text string, keyRe *regexp.Regexp, sections []string, comments bool) (string, error) {
+// retire takes the top-level keys keyRe matches out of text, with the comment
+// lines right above each, and keeps the rest as it is. A text without them
+// comes back unchanged. The result is checked to parse.
+func retire(text string, keyRe *regexp.Regexp) (string, error) {
 	lines := strings.SplitAfter(text, "\n")
 	if lines[len(lines)-1] == "" {
 		lines = lines[:len(lines)-1]
 	}
 	var out []string
-	removed, topLevel, inRetired := false, true, false
+	removed, topLevel := false, true
 	for i := 0; i < len(lines); i++ {
 		l := lines[i]
-		m := sectionRe.FindStringSubmatch(strings.TrimRight(l, "\r\n"))
-		if m != nil || strings.HasPrefix(strings.TrimSpace(l), "[[") {
+		if sectionRe.MatchString(strings.TrimRight(l, "\r\n")) || strings.HasPrefix(strings.TrimSpace(l), "[[") {
 			topLevel = false
-			inRetired = m != nil && slices.Contains(sections, m[1])
 		}
 		switch {
-		case inRetired:
-			removed = true
 		case topLevel && keyRe.MatchString(l):
 			removed = true
 			i += valueExtent(lines[i:]) - 1
-			for comments && len(out) > 0 && strings.HasPrefix(strings.TrimSpace(out[len(out)-1]), "#") {
+			for len(out) > 0 && strings.HasPrefix(strings.TrimSpace(out[len(out)-1]), "#") {
 				out = out[:len(out)-1]
 			}
 		default:
@@ -513,43 +479,9 @@ func retire(text string, keyRe *regexp.Regexp, sections []string, comments bool)
 	}
 	var doc map[string]any
 	if _, err := toml.Decode(result, &doc); err != nil {
-		return "", fmt.Errorf("config.toml: retiring v1 settings: %w", err)
+		return "", fmt.Errorf("config.toml: taking out old harness settings: %w", err)
 	}
 	return result, nil
-}
-
-const (
-	agentRemoteControlKey    = "agent_remote_control"
-	oldAgentRemoteControlKey = "remote_control"
-)
-
-var (
-	agentRemoteControlRe    = regexp.MustCompile(`^\s*` + agentRemoteControlKey + `\s*=`)
-	oldAgentRemoteControlRe = regexp.MustCompile(`^(\s*)` + oldAgentRemoteControlKey + `(\s*=)`)
-)
-
-// Migrate renames the top-level remote_control to agent_remote_control in
-// place, keeping its value and comments, when agent_remote_control isn't there
-// yet. With both, it leaves the text alone: Retire then drops the old key.
-func Migrate(text string) string {
-	lines := strings.SplitAfter(text, "\n")
-	old := -1
-	for i, l := range lines {
-		if sectionRe.MatchString(strings.TrimRight(l, "\r\n")) || strings.HasPrefix(strings.TrimSpace(l), "[[") {
-			break // past the top level
-		}
-		if agentRemoteControlRe.MatchString(l) {
-			return text
-		}
-		if old < 0 && oldAgentRemoteControlRe.MatchString(l) {
-			old = i
-		}
-	}
-	if old < 0 {
-		return text
-	}
-	lines[old] = oldAgentRemoteControlRe.ReplaceAllString(lines[old], "${1}"+agentRemoteControlKey+"${2}")
-	return strings.Join(lines, "")
 }
 
 // OldHarnesses are the harness settings config.toml had before harnesses:

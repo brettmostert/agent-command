@@ -226,15 +226,20 @@ func TestReadOnlySettings(t *testing.T) {
 	}
 }
 
-func TestOpenRetiresV1Settings(t *testing.T) {
+// Opening a config.toml with acmd v1's settings leaves the file as it is, with
+// no problem.
+func TestOpenLeavesV1Settings(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
-	writeFile(t, path, "remote_control = true\nsidebar_width = 30\n\n[keys]\nx = \"y\"\n")
+	writeFile(t, path, v1Config)
 	f := OpenFile(path)
-	if !f.Config().AgentRemoteControl {
-		t.Fatal("the old name isn't read")
+	if err := f.Problem(); err != nil {
+		t.Fatalf("problem: %v", err)
 	}
-	if text := readFile(t, path); text != "agent_remote_control = true\n" {
-		t.Fatalf("file:\n%q", text)
+	if f.Config().Editor.Preset != "zed" {
+		t.Error("the rest isn't read")
+	}
+	if text := readFile(t, path); text != v1Config {
+		t.Fatalf("file:\n%s", text)
 	}
 }
 

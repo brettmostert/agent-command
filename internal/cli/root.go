@@ -28,7 +28,7 @@ func NewRootCmd(name string, stdout, stderr io.Writer) *cobra.Command {
 	root.AddCommand(newReportCmd(), newVersionCmd(), newPathsCmd(), newDaemonCmd(), newServiceCmd(), newHookCmd(),
 		newListCmd(), newScreenCmd(), newTranscriptCmd(), newRenameCmd(), newDescribeCmd(), newFinishCmd(), newArchiveCmd(), newUnarchiveCmd(), newMoveCmd(),
 		newGroupCmd(), newWorkspaceCmd(), newFindCmd(),
-		newInitCmd(), newUninstallCmd(), newEditorCmd(), newAgentRemoteControlCmd(), newRemoteControlCmd(), newConfigCmd(), newKeysCmd(), newDoctorCmd(),
+		newInitCmd(), newUninstallCmd(), newEditorCmd(), newAgentRemoteControlCmd(), newConfigCmd(), newKeysCmd(), newDoctorCmd(),
 		newNewCmd(), newResumeCmd(), newAttachCmd(), newInboxCmd(), newWatchCmd(), newClientsCmd(), newEventsCmd(), newSpeechCmd(), newHostCmd(), newOpenCmd(), newEditCmd(), newPurgeCmd(), newScheduleCmd(), newHarnessCmd(), newReleaseNotesCmd())
 	root.AddCommand(newRemoteCmd())
 	completeIDs(root)

@@ -196,14 +196,8 @@ var Specs = []Spec{
 		Description: "The key of remote.client.cert.", get: func(c Config) any { return c.Remote.Client.Key }},
 }
 
-// oldKeys are settings' earlier names.
-var oldKeys = map[string]string{oldAgentRemoteControlKey: agentRemoteControlKey}
-
-// Find finds a setting by its key, or its earlier name.
+// Find finds a setting by its key.
 func Find(key string) (Spec, bool) {
-	if k, ok := oldKeys[key]; ok {
-		key = k
-	}
 	i := slices.IndexFunc(Specs, func(s Spec) bool { return s.Key == key })
 	if i < 0 {
 		return Spec{}, false
