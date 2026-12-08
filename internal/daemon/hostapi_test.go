@@ -14,6 +14,7 @@ import (
 	"github.com/brettmostert/agent-command/internal/remote/api"
 	"github.com/brettmostert/agent-command/internal/remote/identity"
 	"github.com/brettmostert/agent-command/internal/remote/wire"
+	"github.com/brettmostert/agent-command/internal/store"
 )
 
 // TestHostAPI runs the host API against a real daemon: clients see and use
@@ -31,7 +32,14 @@ func TestHostAPI(t *testing.T) {
 	_ = ln.Close()
 	must(t, writeSetting(p.Config(), "remote.host", "port", port))
 	must(t, writeSetting(p.Config(), "remote.host", "enabled", true))
-	must(t, writeSetting(p.Config(), "", "claude_args", []string{"--own"}))
+	must(t, p.Ensure())
+	db, err := store.Open(context.Background(), p.DB())
+	must(t, err)
+	hs, err := db.Harnesses(context.Background())
+	must(t, err)
+	hs[0].Args = []string{"--own"}
+	must(t, db.SaveHarness(context.Background(), &hs[0]))
+	must(t, db.Close())
 	fh := &fakeHosts{paths: p}
 	start(t, p, func(c *Config) {
 		c.ConfigFile, c.Hosts, c.Home = p.Config(), fh, home
@@ -67,7 +75,7 @@ func TestHostAPI(t *testing.T) {
 	}
 
 	// A session started by the client is Remote, in the host's Claude
-	// harness, with its own args (claude_args, moved into it) first.
+	// harness, with its own args first.
 	var s api.Session
 	must(t, conn.Call(ctx, api.OpSessionNew, api.NewSession{Dir: "~/proj", HarnessKind: core.HarnessClaude, Args: []string{"--theirs"}}, &s))
 	if s.Dir != filepath.Join(home, "proj") || s.HarnessKind != core.HarnessClaude {

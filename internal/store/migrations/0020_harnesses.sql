@@ -3,8 +3,7 @@
 -- accounts, each with its own CLAUDE_CONFIG_DIR). Sessions and jobs link to
 -- theirs by id. The one Claude and one Antigravity there were become two
 -- harnesses named after their kind; Claude's keeps Claude's standard folder
--- (config_dir ''). The daemon moves claude_command, claude_args, agy_command,
--- agy_args and default_harness out of config.toml into them.
+-- (config_dir '').
 
 CREATE TABLE harnesses (
     id         TEXT PRIMARY KEY,

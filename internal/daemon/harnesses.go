@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/brettmostert/agent-command/internal/config"
 	"github.com/brettmostert/agent-command/internal/core"
 	"github.com/brettmostert/agent-command/internal/errcode"
 	"github.com/brettmostert/agent-command/internal/harness"
@@ -303,67 +302,6 @@ func (d *Daemon) harnessesChanged(ctx context.Context) {
 // coded is an error with its code.
 func coded(code, format string, a ...any) error {
 	return &codedError{code: code, err: fmt.Errorf(format, a...)}
-}
-
-// moveHarnessSettings moves claude_command, claude_args, agy_command and
-// agy_args out of config.toml into the first Claude and Antigravity
-// harnesses, and turns a default_harness that names a kind into that
-// harness's id: once, the first time this daemon meets them.
-func (d *Daemon) moveHarnessSettings(ctx context.Context) {
-	if d.cfg.ConfigFile == "" {
-		return
-	}
-	f := d.settings()
-	old, ok := config.ReadOldHarnesses(f.Text())
-	if !ok {
-		return
-	}
-	hs := d.harnessList(ctx)
-	first := func(kind string) *core.Harness {
-		for i := range hs {
-			if hs[i].Kind == kind {
-				return &hs[i]
-			}
-		}
-		return nil
-	}
-	move := func(kind, command string, args []string) {
-		h := first(kind)
-		if h == nil {
-			return
-		}
-		if c := strings.TrimSpace(command); c != "" && c != core.KindCommand(kind) {
-			h.Command = c
-		}
-		if len(args) > 0 {
-			h.Args = args
-		}
-		if err := d.store.SaveHarness(ctx, h); err != nil {
-			d.cfg.Log.Printf("harnesses: moving %s's settings: %v", h.Name, err)
-		}
-	}
-	move(core.HarnessClaude, old.ClaudeCommand, old.ClaudeArgs)
-	move(core.HarnessAntigravity, old.AgyCommand, old.AgyArgs)
-	err := f.Edit(func(text string) (string, error) {
-		text, err := config.RetireHarnessKeys(text)
-		if err != nil {
-			return text, err
-		}
-		if old.DefaultHarness != "" {
-			id := ""
-			if h := first(old.DefaultHarness); h != nil {
-				id = h.ID
-			}
-			return config.Set(text, "", "default_harness", id)
-		}
-		return text, nil
-	})
-	if err != nil {
-		d.cfg.Log.Printf("harnesses: taking the old settings out of config.toml: %v", err)
-		return
-	}
-	d.followSettings()
-	d.cfg.Log.Printf("harnesses: moved claude_command, claude_args, agy_command and agy_args into the harnesses")
 }
 
 // moveHarnessArgs moves the flags a setting has out of each harness's args

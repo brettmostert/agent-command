@@ -96,7 +96,7 @@ func TestSetMakesTheFileFromTheTemplate(t *testing.T) {
 	if !strings.Contains(text, "# agent-command (acmd) configuration.") || !strings.Contains(text, `default_harness = "antigravity"`) {
 		t.Fatalf("file:\n%s", text)
 	}
-	if f.Config().DefaultHarness != HarnessAntigravity {
+	if f.Config().DefaultHarness != "antigravity" {
 		t.Fatal("not in effect")
 	}
 }
@@ -258,7 +258,7 @@ func TestWatchFollowsHandEdits(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("the edit wasn't seen")
 	}
-	if f.Config().DefaultHarness != HarnessClaude {
+	if f.Config().DefaultHarness != "claude" {
 		t.Fatal("not in effect")
 	}
 }
