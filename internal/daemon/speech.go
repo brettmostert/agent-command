@@ -22,8 +22,6 @@ type Speaker interface {
 	Supported() bool
 	// Status is "" when the model is set up for the voice, else what's missing.
 	Status() string
-	// HasLegacy says an older engine is set up.
-	HasLegacy() bool
 	Say(ctx context.Context, text string) error
 	Stop(ctx context.Context) error
 	// Install downloads the model, telling progress each percent.
@@ -35,7 +33,6 @@ type engineSpeaker struct{ e *speech.Engine }
 
 func (s engineSpeaker) Supported() bool                            { return s.e.Supported() }
 func (s engineSpeaker) Status() string                             { return s.e.Status() }
-func (s engineSpeaker) HasLegacy() bool                            { return s.e.HasLegacy() }
 func (s engineSpeaker) Say(ctx context.Context, text string) error { return s.e.Say(ctx, text) }
 func (s engineSpeaker) Stop(ctx context.Context) error             { return s.e.Stop(ctx) }
 func (s engineSpeaker) Install(ctx context.Context, progress func(int)) error {
@@ -68,9 +65,7 @@ func (d *Daemon) speechStatus() *ipc.SpeechState {
 	c := d.config()
 	st := &ipc.SpeechState{Supported: sp.Supported(), Enabled: c.Speech.Enabled, Voice: c.Speech.Voice}
 	if st.Supported {
-		status := sp.Status()
-		st.Installed = status == ""
-		st.Older = !st.Installed && sp.HasLegacy()
+		st.Installed = sp.Status() == ""
 	}
 	s := &d.speaking
 	s.mu.Lock()

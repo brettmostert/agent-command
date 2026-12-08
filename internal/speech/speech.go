@@ -4,8 +4,6 @@
 // next to acmd that runs Kokoro on MLX through mlx-audio-swift
 // (helpers/acmd-speech) and answers on a unix socket. This package
 // installs it, starts it when needed, prepares text and asks it to speak.
-// It also removes the engines acmd used before: Python (mlx-audio in
-// a uv environment) and Core ML.
 package speech
 
 import (
@@ -17,7 +15,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"net"
 	"os"
 	"os/exec"
@@ -86,9 +83,6 @@ func (e *Engine) Status() string {
 	b, err := os.ReadFile(e.marker())
 	var r record
 	if err != nil || json.Unmarshal(b, &r) != nil {
-		if e.HasLegacy() {
-			return "set up for an older engine, which acmd no longer uses: run `acmd speech install` (it also removes the old engine)"
-		}
 		return "not installed"
 	}
 	if !sameVoices(r.Voice, e.Voice) {
@@ -135,8 +129,7 @@ func CheckVoice(spec string) error {
 }
 
 // Install downloads the model and its voices into e.home() (the helper's
-// --prefetch), then removes older engines if they're there. It writes
-// progress to out.
+// --prefetch). It writes progress to out.
 func (e *Engine) Install(ctx context.Context, out io.Writer) error {
 	helper, err := e.helper()
 	if err != nil {
@@ -159,81 +152,23 @@ func (e *Engine) Install(ctx context.Context, out io.Writer) error {
 		return fmt.Errorf("setting up speech: %w\n%s", err, lastLines(buf.String(), 15))
 	}
 	b, _ := json.MarshalIndent(record{Voice: e.Voice, At: time.Now().UTC().Format(time.RFC3339)}, "", "  ")
-	if err := os.WriteFile(e.marker(), b, 0o600); err != nil {
-		return err
-	}
-	if e.HasLegacy() {
-		freed, err := e.RemoveLegacy()
-		if err != nil {
-			return fmt.Errorf("removing the old speech engine: %w", err)
-		}
-		fmt.Fprintf(out, "Removed the old speech engine (%s).\n", Size(freed))
-	}
-	return nil
+	return os.WriteFile(e.marker(), b, 0o600)
 }
 
-// legacy is what older engines kept in e.Dir: Python (before v0.32), then Core ML.
-var legacy = []string{"venv", "hf", "engine.py", "requirements.txt", "installed.json", "engine.pid", "engine.log", "swift"}
-
-// HasLegacy says whether an older engine's files are there.
-func (e *Engine) HasLegacy() bool {
-	for _, n := range legacy {
-		if _, err := os.Lstat(filepath.Join(e.Dir, n)); err == nil {
-			return true
-		}
-	}
-	return false
-}
-
-// LegacySize is how much older engines' files take.
-func (e *Engine) LegacySize() int64 {
-	var n int64
-	for _, name := range legacy {
-		n += du(filepath.Join(e.Dir, name))
-	}
-	return n
-}
-
-// RemoveLegacy stops older engines if they run and removes their files
-// (only those: the model in e.home() stays). uv's own cache and Python
-// download aren't acmd's and are left alone.
-func (e *Engine) RemoveLegacy() (int64, error) {
-	stopPID(filepath.Join(e.Dir, "engine.pid"), "engine.py")
-	stopPID(filepath.Join(e.Dir, "swift", "engine.pid"), HelperName)
-	// Their sockets are named after a model acmd no longer knows: remove
-	// every one but the current engine's (they stop at their idle check).
-	socks, _ := filepath.Glob(filepath.Join(e.Runtime, "tts-*.sock"))
-	for _, s := range socks {
-		if s != e.Socket() {
-			_ = os.Remove(s)
-		}
-	}
-	freed := e.LegacySize()
-	for _, n := range legacy {
-		if err := os.RemoveAll(filepath.Join(e.Dir, n)); err != nil {
-			return 0, err
-		}
-	}
-	return freed, nil
-}
-
-// Uninstall stops the engines and removes everything in e.Dir (the
-// model, and older engines if they're still there).
+// Uninstall stops the engine and removes everything in e.Dir.
 func (e *Engine) Uninstall() error {
 	e.stopEngines()
 	return os.RemoveAll(e.Dir)
 }
 
 // stopEngines asks running engines to stop by removing their sockets
-// (they stop at their next idle check) and stops their processes.
+// (they stop at their next idle check) and stops the engine's process.
 func (e *Engine) stopEngines() {
 	socks, _ := filepath.Glob(filepath.Join(e.Runtime, "tts-*.sock"))
 	for _, s := range socks {
 		_ = os.Remove(s)
 	}
 	stopPID(e.pidFile(), HelperName)
-	stopPID(filepath.Join(e.Dir, "engine.pid"), "engine.py")
-	stopPID(filepath.Join(e.Dir, "swift", "engine.pid"), HelperName)
 }
 
 // processCommand is the command line of a process ("" if gone);
@@ -258,32 +193,6 @@ func stopPID(file, want string) {
 		return
 	}
 	_ = proc.Terminate(pid)
-}
-
-// du is the size of the files under p.
-func du(p string) int64 {
-	var n int64
-	_ = filepath.WalkDir(p, func(_ string, d fs.DirEntry, err error) error {
-		if err == nil && d.Type().IsRegular() {
-			if info, err := d.Info(); err == nil {
-				n += info.Size()
-			}
-		}
-		return nil
-	})
-	return n
-}
-
-// Size formats a byte count for people.
-func Size(n int64) string {
-	switch {
-	case n >= 1<<30:
-		return fmt.Sprintf("%.1f GB", float64(n)/(1<<30))
-	case n >= 1<<20:
-		return fmt.Sprintf("%d MB", n>>20)
-	default:
-		return fmt.Sprintf("%d KB", n>>10)
-	}
 }
 
 func lastLines(s string, n int) string {

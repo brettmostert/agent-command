@@ -109,10 +109,9 @@ type SpeechSay struct {
 
 // SpeechState is how speech stands on this machine.
 type SpeechState struct {
-	Supported  bool   `json:"supported"`       // the helper is here
-	Enabled    bool   `json:"enabled"`         // speech.enabled
-	Installed  bool   `json:"installed"`       // set up for the voice
-	Older      bool   `json:"older,omitempty"` // an older engine is set up instead
+	Supported  bool   `json:"supported"` // the helper is here
+	Enabled    bool   `json:"enabled"`   // speech.enabled
+	Installed  bool   `json:"installed"` // set up for the voice
 	Installing bool   `json:"installing,omitempty"`
 	Progress   *int   `json:"progress,omitempty"` // percent downloaded, while installing
 	Failure    string `json:"failure,omitempty"`  // why setting up failed

@@ -4443,9 +4443,6 @@
         "installed": {
           "type": "boolean"
         },
-        "older": {
-          "type": "boolean"
-        },
         "installing": {
           "type": "boolean"
         },

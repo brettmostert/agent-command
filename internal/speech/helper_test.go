@@ -88,7 +88,7 @@ func TestInstallAndStatus(t *testing.T) {
 	if got := strings.TrimSpace(string(b)); got != "--prefetch --dir "+filepath.Join(e.Dir, "mlx")+" --voice af_heart:0.6,af_bella:0.4" {
 		t.Errorf("helper args %q", got)
 	}
-	if e.Status() != "" || strings.Contains(out.String(), "old speech engine") {
+	if e.Status() != "" {
 		t.Errorf("after install: %q, %s", e.Status(), out.String())
 	}
 	other := *e
@@ -106,24 +106,6 @@ func TestInstallAndStatus(t *testing.T) {
 	}
 }
 
-// pythonInstall lays out what acmd before v0.32 left in the speech folder.
-func pythonInstall(t *testing.T, e *Engine) {
-	t.Helper()
-	for _, d := range []string{"venv/bin", "venv/lib/python3.12", "hf/hub/models--mlx-community--Kokoro-82M-bf16"} {
-		must(t, os.MkdirAll(filepath.Join(e.Dir, d), 0o700))
-	}
-	files := map[string]string{
-		"venv/bin/python": "", "venv/lib/python3.12/big.so": strings.Repeat("x", 3<<20),
-		"hf/hub/models--mlx-community--Kokoro-82M-bf16/model.safetensors": strings.Repeat("y", 2<<20),
-		"engine.py": "#", "requirements.txt": "mlx", "engine.log": "log", "engine.pid": "4242",
-		"installed.json": `{"requirements":"abc","model":"mlx-community/Kokoro-82M-bf16","voice":"af_heart"}`,
-	}
-	for name, body := range files {
-		must(t, os.WriteFile(filepath.Join(e.Dir, name), []byte(body), 0o600))
-	}
-	_ = os.Symlink("/usr/bin/python3", filepath.Join(e.Dir, "venv", "bin", "python3"))
-}
-
 func must(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
@@ -131,65 +113,44 @@ func must(t *testing.T, err error) {
 	}
 }
 
-func TestPythonInstallIsSuperseded(t *testing.T) {
+// oldEngines lays out what the engines before MLX (Python, then Core ML)
+// left in the speech folder.
+func oldEngines(t *testing.T, e *Engine) []string {
+	t.Helper()
+	files := []string{"venv/bin/python", "engine.py", "engine.pid", "installed.json", "swift/engine.pid"}
+	for _, f := range files {
+		must(t, os.MkdirAll(filepath.Dir(filepath.Join(e.Dir, f)), 0o700))
+		must(t, os.WriteFile(filepath.Join(e.Dir, f), []byte(`{"voice":"af_heart"}`), 0o600))
+	}
+	return files
+}
+
+// A speech folder with only old engines' files is not installed, and
+// installing leaves those files alone.
+func TestOldEnginesAreNotAnInstall(t *testing.T) {
 	e := testEngine(t)
 	e.Helper = fakeHelper(t, t.TempDir(), `exit 0`)
-	pythonInstall(t, e)
-	// a socket of the old engine, and the current engine's
-	must(t, os.WriteFile(filepath.Join(e.Runtime, "tts-0ld0ld00.sock"), nil, 0o600))
-	must(t, os.WriteFile(e.Socket(), nil, 0o600))
-	var killed []string
-	orig := processCommand
-	t.Cleanup(func() { processCommand = orig })
-	processCommand = func(pid int) string {
-		killed = append(killed, fmt.Sprint(pid))
-		return "" // gone already: nothing is signaled
-	}
-
-	if !e.HasLegacy() || !strings.Contains(e.Status(), "older engine") {
-		t.Fatalf("status with only the Python setup: %q", e.Status())
-	}
-	if n := e.LegacySize(); n < 5<<20 {
-		t.Errorf("legacy size %d", n)
+	files := oldEngines(t, e)
+	if e.Status() != "not installed" {
+		t.Errorf("with old engines' files: %q", e.Status())
 	}
 	var out bytes.Buffer
 	if err := e.Install(context.Background(), &out); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "Removed the old speech engine (5 MB)") {
-		t.Errorf("install output: %s", out.String())
+	if e.Status() != "" {
+		t.Errorf("after install: %q", e.Status())
 	}
-	if e.HasLegacy() || e.Status() != "" {
-		t.Errorf("after install: legacy %v, status %q", e.HasLegacy(), e.Status())
-	}
-	for _, n := range legacy {
-		if _, err := os.Lstat(filepath.Join(e.Dir, n)); err == nil {
-			t.Errorf("%s is still there", n)
+	for _, f := range files {
+		if _, err := os.Stat(filepath.Join(e.Dir, f)); err != nil {
+			t.Errorf("install removed %s", f)
 		}
 	}
-	if _, err := os.Stat(e.marker()); err != nil {
-		t.Error("the models' marker went too")
-	}
-	if _, err := os.Stat(filepath.Join(e.Runtime, "tts-0ld0ld00.sock")); err == nil {
-		t.Error("the old engine's socket is still there")
-	}
-	if _, err := os.Stat(e.Socket()); err != nil {
-		t.Error("the current engine's socket was removed")
-	}
-	if strings.Join(killed, ",") != "4242" {
-		t.Errorf("checked pids %v", killed)
-	}
-}
-
-func TestUninstallRemovesPythonInstall(t *testing.T) {
-	e := testEngine(t)
-	pythonInstall(t, e)
+	// uninstall removes the whole folder
 	orig := processCommand
 	t.Cleanup(func() { processCommand = orig })
 	processCommand = func(int) string { return "" }
-	if err := e.Uninstall(); err != nil {
-		t.Fatal(err)
-	}
+	must(t, e.Uninstall())
 	if _, err := os.Stat(e.Dir); !os.IsNotExist(err) {
 		t.Errorf("speech folder left: %v", err)
 	}
@@ -219,9 +180,6 @@ func TestStopPIDOnlyStopsTheEngine(t *testing.T) {
 		t.Fatal("the engine wasn't stopped")
 	}
 	stopPID(filepath.Join(t.TempDir(), "none"), "x") // no file: nothing happens
-	if Size(5<<20) != "5 MB" || Size(3<<29) != "1.5 GB" || Size(2048) != "2 KB" {
-		t.Error("sizes")
-	}
 }
 
 func TestServeCommand(t *testing.T) {

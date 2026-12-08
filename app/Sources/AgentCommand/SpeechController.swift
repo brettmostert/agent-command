@@ -6,18 +6,17 @@ nonisolated struct SpeechState: Decodable, Equatable {
     var supported = false
     var enabled = false
     var installed = false
-    var older = false
     var installing = false
     var progress: Int?
     var failure: String?
     var speaking = false
     var voice = ""
 
-    enum CodingKeys: String, CodingKey { case supported, enabled, installed, older, installing, progress, failure, speaking, voice }
+    enum CodingKeys: String, CodingKey { case supported, enabled, installed, installing, progress, failure, speaking, voice }
 
-    init(supported: Bool = false, enabled: Bool = false, installed: Bool = false, older: Bool = false, installing: Bool = false,
+    init(supported: Bool = false, enabled: Bool = false, installed: Bool = false, installing: Bool = false,
          progress: Int? = nil, failure: String? = nil) {
-        (self.supported, self.enabled, self.installed, self.older) = (supported, enabled, installed, older)
+        (self.supported, self.enabled, self.installed) = (supported, enabled, installed)
         (self.installing, self.progress, self.failure) = (installing, progress, failure)
     }
 
@@ -26,7 +25,6 @@ nonisolated struct SpeechState: Decodable, Equatable {
         supported = try c.decodeIfPresent(Bool.self, forKey: .supported) ?? false
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
         installed = try c.decodeIfPresent(Bool.self, forKey: .installed) ?? false
-        older = try c.decodeIfPresent(Bool.self, forKey: .older) ?? false
         installing = try c.decodeIfPresent(Bool.self, forKey: .installing) ?? false
         progress = try c.decodeIfPresent(Int.self, forKey: .progress)
         failure = try c.decodeIfPresent(String.self, forKey: .failure)
@@ -58,8 +56,6 @@ final class SpeechController {
     var isInstalled: Bool { state.installed }
     /// Whether the model is being downloaded and set up.
     var isSettingUp: Bool { state.installing }
-    /// Whether that replaces an older engine, rather than being a first install.
-    var isUpgrading: Bool { state.older }
     /// How much of the model has downloaded, from 0 to 1, once that's known.
     var setupProgress: Double? { state.installing ? state.progress.map { Double($0) / 100 } : nil }
     /// Why setting up failed. It tries again when asked.
@@ -70,18 +66,14 @@ final class SpeechController {
     /// The daemon; tests swap it.
     @ObservationIgnored var calls: DaemonCalls = DaemonSocketCalls()
     @ObservationIgnored var settings = HostSettings.shared
-    @ObservationIgnored var defaults = UserDefaults.standard
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var started = false
-
-    /// Where speech on or off was kept before it was a device setting.
-    static let oldEnabledKey = "speech.enabled"
 
     private init() {}
 
     /// For tests: a controller of its own.
-    init(calls: DaemonCalls, settings: HostSettings, defaults: UserDefaults) {
-        (self.calls, self.settings, self.defaults) = (calls, settings, defaults)
+    init(calls: DaemonCalls, settings: HostSettings) {
+        (self.calls, self.settings) = (calls, settings)
     }
 
     /// Starts reading a message, or stops if it's the one being read.
@@ -119,24 +111,18 @@ final class SpeechController {
         calls.call("speech.stop", Data("{}".utf8)) { _ in }
     }
 
-    /// From each snapshot. The first one also moves where speech on or off was
-    /// kept, and sets speech up if it's on and isn't yet.
+    /// From each snapshot. The first one also sets speech up if it's on and
+    /// isn't yet.
     func apply(_ next: SpeechState?) {
         guard let next else { return }
         state = next
         guard !started else { return }
         started = true
-        moveOldSetting()
+        installIfMissing()
     }
 
-    /// The app kept speech on or off in its own defaults; now it's this Mac's
-    /// device setting. Someone who had it set up, even with an older engine,
-    /// keeps it on.
-    private func moveOldSetting() {
-        if let chosen = defaults.object(forKey: Self.oldEnabledKey) as? Bool {
-            defaults.removeObject(forKey: Self.oldEnabledKey)
-            if chosen != state.enabled { return setEnabled(chosen) }
-        }
+    /// Sets speech up if it's on but isn't installed.
+    private func installIfMissing() {
         if isEnabled && !state.installed && !state.installing { install() }
     }
 
