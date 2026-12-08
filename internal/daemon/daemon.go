@@ -272,7 +272,6 @@ func Run(ctx context.Context, cfg Config) error {
 	d := &Daemon{cfg: cfg, store: st, ln: ln, stop: make(chan struct{}), bg: newBackground(), events: newEventStream()}
 	d.nameDefaultWorkspace(ctx)
 	sweepHosts(cfg.Paths)
-	_ = os.Remove(cfg.Paths.OldPopupLock())
 	d.moveHarnessSettings(ctx)
 	d.moveHarnessArgs(ctx)
 	if cfg.Notify != nil {

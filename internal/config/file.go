@@ -64,17 +64,11 @@ func (s stamp) same(o stamp) bool {
 	return s.exists == o.exists && s.mod.Equal(o.mod) && s.size == o.size
 }
 
-// OpenFile reads config.toml at path (a missing file is the defaults). It
-// takes acmd v1's settings out of the file (Retire) when they're there.
+// OpenFile reads config.toml at path (a missing file is the defaults).
 func OpenFile(path string) *File {
 	f := &File{path: path, cur: Default()}
 	f.mu.Lock()
 	f.loadLocked()
-	if f.problem == nil && f.stamp.exists {
-		if text, err := Retire(f.stamp.text); err == nil && text != f.stamp.text {
-			_ = f.writeLocked(text)
-		}
-	}
 	f.mu.Unlock()
 	return f
 }
@@ -230,9 +224,6 @@ func (f *File) SetIf(changes map[string]any, versions map[string]string, opts ..
 		text := read.text
 		if !read.exists {
 			text = Template
-		}
-		if text, err = Retire(text); err != nil {
-			break
 		}
 		for _, c := range list {
 			if text, err = Set(text, c.spec.Section(), c.spec.Name(), c.value); err != nil {

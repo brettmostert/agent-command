@@ -243,9 +243,6 @@ func planConfig(p *Plan, in Input) error {
 	if !exists {
 		text = config.Template
 	}
-	if text, err = config.Retire(text); err != nil {
-		return err
-	}
 	settings := map[string]any{}
 	c := Change{Path: in.ConfigFile, Exists: exists, Old: old, New: []byte(text), Mode: 0o644, Settings: settings}
 	if exists {

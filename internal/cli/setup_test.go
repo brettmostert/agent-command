@@ -228,7 +228,7 @@ func TestUninstallRemovesRuntimeFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 		dir := s.paths.RuntimeDir
-		for _, f := range []string{s.paths.Lock(), s.paths.OldPopupLock(), s.paths.Socket(), s.paths.HostIDFile("01ABCDEFGHIJKLMNOP"),
+		for _, f := range []string{s.paths.Lock(), s.paths.Socket(), s.paths.HostIDFile("01ABCDEFGHIJKLMNOP"),
 			s.paths.TermIDFile("01ABCDEFGHIJKLMNOP"), filepath.Join(dir, "tts-12ab.sock")} {
 			if err := os.WriteFile(f, nil, 0o600); err != nil {
 				t.Fatal(err)

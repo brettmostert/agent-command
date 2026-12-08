@@ -93,8 +93,8 @@ func TestHostServe(t *testing.T) {
 	}
 	script := filepath.Join(dir, "claude")
 	must(t, os.WriteFile(script, []byte("#!/bin/sh\necho \"ARGS:$*\"\necho \"CLAUDECODE:${CLAUDECODE:-unset}\"\necho \"CONFIG:${CLAUDE_CONFIG_DIR:-unset}\"\nread line\necho \"GOT:$line\"\n"), 0o700))
-	// The old remote_control is still read by the host, as a session starts.
-	must(t, os.WriteFile(p.Config(), []byte("remote_control = true\n"), 0o600))
+	// The host reads agent_remote_control as a session starts.
+	must(t, os.WriteFile(p.Config(), []byte("agent_remote_control = true\n"), 0o600))
 
 	id := "01HZZZZZZZZZZZZZZZZZZZZZZZ"
 	served := make(chan error, 1)
