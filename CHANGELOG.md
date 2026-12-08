@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.114.0](https://github.com/brettmostert/agent-command/compare/v0.113.0...v0.114.0) (2026-12-08)
+
+
+### ⚠ BREAKING CHANGES
+
+* acmd remote-control is gone: use acmd agent-remote-control. A config.toml that still says remote_control = … isn't renamed or read any more: set agent_remote_control instead.
+
+### Features
+
+* acmd remote-control is gone: use acmd agent-remote-control ([#280](https://github.com/brettmostert/agent-command/issues/280)) ([46a4891](https://github.com/brettmostert/agent-command/commit/46a48914c392168415ae9dfa2d3822792618710c))
+
+
+### Bug Fixes
+
+* claude_command and agy_command in config.toml are no longer moved into harnesses: set them in the harness ([#283](https://github.com/brettmostert/agent-command/issues/283)) ([91fa9df](https://github.com/brettmostert/agent-command/commit/91fa9df567c18c36dcd8f546b2c0716e3c2f1ee2))
+* speech no longer looks for the old Python and Core ML engines ([#281](https://github.com/brettmostert/agent-command/issues/281)) ([3a9b161](https://github.com/brettmostert/agent-command/commit/3a9b161d91c6609b7faa8fe6fe149d4fef168df6))
+
 ## [0.113.0](https://github.com/brettmostert/agent-command/compare/v0.112.0...v0.113.0) (2026-12-06)
 
 
