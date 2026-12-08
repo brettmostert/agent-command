@@ -24,7 +24,7 @@ func attachSized(t *testing.T, sock string, rows, cols int) *sizedPane {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	p := &sizedPane{in: make(chan []byte, 8), size: make(chan [2]int, 1), out: &buf{}, cancel: cancel, done: make(chan error, 1)}
-	go func() { p.done <- Attach(ctx, sock, p.in, p.size, rows, cols, p.out) }()
+	go func() { p.done <- AttachMode(ctx, sock, ModeStream, p.in, p.size, rows, cols, p.out) }()
 	t.Cleanup(p.detach)
 	// The replay (the shell's prompt) says the server has the pane.
 	waitFor(t, "the pane to attach", func() bool { return p.out.String() != "" })

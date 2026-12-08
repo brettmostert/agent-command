@@ -8,16 +8,11 @@ import (
 	"time"
 )
 
-// Attach shows the terminal on socket: the current state, then live output
-// to out; input from in (a channel, so one stdin reader serves every
-// attach) and sizes from size go to the shell. It returns nil when ctx
-// ends (detached) and ErrEnded when the shell is gone.
-func Attach(ctx context.Context, socket string, in <-chan []byte, size <-chan [2]int, rows, cols int, out io.Writer) error {
-	return AttachMode(ctx, socket, ModeStream, in, size, rows, cols, out)
-}
-
-// AttachMode is Attach in mode: a *ModeError, before anything is attached,
-// when the terminal doesn't have it.
+// AttachMode shows the terminal on socket in mode: the current state, then
+// live output to out; input from in (a channel, so one stdin reader serves
+// every attach) and sizes from size go to the shell. It returns nil when ctx
+// ends (detached) and ErrEnded when the shell is gone, and a *ModeError,
+// before anything is attached, when the terminal doesn't have mode.
 func AttachMode(ctx context.Context, socket, mode string, in <-chan []byte, size <-chan [2]int, rows, cols int, out io.Writer) error {
 	if err := CheckMode(socket, mode); err != nil {
 		return err

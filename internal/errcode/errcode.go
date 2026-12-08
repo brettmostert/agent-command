@@ -44,13 +44,3 @@ var All = []Code{
 	{NotFolder, "The path is a file, not a folder."},
 	{Internal, "Anything else: the message says what."},
 }
-
-// Known says whether code is one of All.
-func Known(code string) bool {
-	for _, c := range All {
-		if c.Code == code {
-			return true
-		}
-	}
-	return false
-}

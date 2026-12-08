@@ -37,7 +37,7 @@ func TestEchoShowsWhatsTyped(t *testing.T) {
 	in := make(chan []byte, 1)
 	out := &buf{}
 	done := make(chan error, 1)
-	go func() { done <- term.Attach(ctx, sock, in, nil, 24, 80, out) }()
+	go func() { done <- term.AttachMode(ctx, sock, term.ModeStream, in, nil, 24, 80, out) }()
 	in <- []byte("hello\n")
 	for deadline := time.Now().Add(5 * time.Second); !strings.Contains(out.String(), "hello"); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {

@@ -39,7 +39,7 @@ func attachTo(t *testing.T, sock string, rows, cols int, out *buf) chan<- []byte
 	in := make(chan []byte, 8)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- Attach(ctx, sock, in, make(chan [2]int), rows, cols, out) }()
+	go func() { done <- AttachMode(ctx, sock, ModeStream, in, make(chan [2]int), rows, cols, out) }()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-done; err != nil && !errors.Is(err, ErrEnded) {

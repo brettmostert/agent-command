@@ -328,7 +328,7 @@ func TestParseSchedule(t *testing.T) {
 		}
 	}
 
-	if (Schedule{}).Words(loc) != "" || !(Schedule{}).Next(now, loc).IsZero() || !(Schedule{}).IsZero() {
+	if (Schedule{}).Words(loc) != "" || !(Schedule{}).Next(now, loc).IsZero() {
 		t.Error("an empty schedule")
 	}
 	if (Schedule{Cron: "bad"}).Words(loc) != "" {

@@ -122,7 +122,7 @@ func TestNoticesGoToTheMachineYouAreUsing(t *testing.T) {
 	desk.waitFor("the third on the desk", func() bool { return shown(desk, third.ID) })
 
 	// A rename from the laptop's UI is recorded on the host as that UI's.
-	if err := atLaptop.Call(ipc.OpMutate, ipc.Mutation{Kind: ipc.MutRename, Targets: ipc.On("studio", first.ID), Text: "from the laptop"}, nil); err != nil {
+	if err := atLaptop.Call(ipc.OpMutate, ipc.Mutation{Kind: ipc.MutRename, Targets: []ipc.Target{{Host: "studio", ID: first.ID}}, Text: "from the laptop"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	host.waitFor("the rename", func() bool { s := host.session(first.ID); return s != nil && s.Name == "from the laptop" })

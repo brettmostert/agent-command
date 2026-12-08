@@ -190,36 +190,6 @@ func TestFindMatchesAnyPartOfTheName(t *testing.T) {
 	}
 }
 
-func TestNextAttention(t *testing.T) {
-	at := func(n int) time.Time { return time.Date(2026, 1, 1, 0, 0, n, 0, time.UTC) }
-	mk := func(id string, st Status, unseen bool, since int) *Session {
-		return &Session{ID: id, Status: st, Unseen: unseen, StatusSince: at(since)}
-	}
-	// Created in this order, but waiting since different times.
-	done, seen, errS := mk("done", StatusDone, true, 1), mk("seen", StatusDone, false, 2), mk("err", StatusError, false, 3)
-	newer, older := mk("wait-new", StatusWaiting, false, 9), mk("wait-old", StatusWaiting, false, 5)
-	archived := mk("gone", StatusArchived, false, 0)
-	ss := []*Session{done, seen, errS, newer, older, archived}
-	for shown, want := range map[string]string{
-		"":         "wait-old", // waiting comes first, the longest waiting first
-		"wait-old": "wait-new",
-		"wait-new": "wait-old",
-	} {
-		if got := NextAttention(ss, shown); got == nil || got.ID != want {
-			t.Errorf("shown %q: got %v, want %s", shown, got, want)
-		}
-	}
-	if got := NextAttention([]*Session{done, seen, errS}, ""); got == nil || got.ID != "err" {
-		t.Errorf("an error comes before an unseen finished turn: got %v", got)
-	}
-	if got := NextAttention([]*Session{done, seen}, "done"); got != nil {
-		t.Errorf("only the shown one needs attention: got %s", got.ID)
-	}
-	if got := NextAttention([]*Session{seen, archived}, ""); got != nil {
-		t.Errorf("nothing needs you: got %s", got.ID)
-	}
-}
-
 func TestAttention(t *testing.T) {
 	last := time.Date(2026, 1, 1, 9, 0, 0, 0, time.UTC)
 	since := last.Add(-time.Hour)
@@ -240,13 +210,6 @@ func TestAttention(t *testing.T) {
 		if (got == nil) != (tc.want == nil) || (got != nil && *got != *tc.want) {
 			t.Errorf("%s unseen=%v: got %+v, want %+v", tc.s.Status, tc.s.Unseen, got, tc.want)
 		}
-	}
-	// Ties go by id, and sessions that don't need you come last.
-	a := &Session{ID: "a", Status: StatusWaiting, StatusSince: since}
-	b := &Session{ID: "b", Status: StatusWaiting, StatusSince: since}
-	idle := &Session{ID: "0", Status: StatusBusy}
-	if !AttentionBefore(a, b) || AttentionBefore(b, a) || !AttentionBefore(a, idle) || AttentionBefore(idle, a) || AttentionBefore(idle, idle) {
-		t.Error("AttentionBefore: want a < b < idle")
 	}
 }
 func TestViewCollapsesGroupsByID(t *testing.T) {

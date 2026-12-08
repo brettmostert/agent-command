@@ -348,22 +348,6 @@ func Find(all []*Session, text string) []*Session {
 	return out
 }
 
-// NextAttention picks the session that most needs you, other than shown:
-// the lowest attention rank, then the one waiting longest (AttentionBefore).
-// Archived sessions are left out.
-func NextAttention(sessions []*Session, shown string) *Session {
-	var best *Session
-	for _, s := range sessions {
-		if s.ID == shown || s.Status == StatusArchived || s.Attention() == nil {
-			continue
-		}
-		if best == nil || AttentionBefore(s, best) {
-			best = s
-		}
-	}
-	return best
-}
-
 // WorkspaceBlock is one workspace's part of the list, laid out on its own.
 // Workspace is nil for what a host sends with no workspace it knows.
 type WorkspaceBlock struct {

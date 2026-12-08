@@ -447,7 +447,7 @@ func attachPane(t *testing.T, sock string) *pane {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	p := &pane{out: &buf{}, in: make(chan []byte, 8), size: make(chan [2]int, 1), done: make(chan error, 1), cancel: cancel}
-	go func() { p.done <- term.Attach(ctx, sock, p.in, p.size, 30, 100, p.out) }()
+	go func() { p.done <- term.AttachMode(ctx, sock, term.ModeStream, p.in, p.size, 30, 100, p.out) }()
 	t.Cleanup(func() {
 		cancel()
 		select {

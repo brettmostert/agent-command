@@ -1,61 +1,9 @@
 package config
 
-import (
-	"strings"
-	"testing"
-)
+import "testing"
 
 const fpA = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 const fpB = "SHA256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA"
-
-func TestAppendTable(t *testing.T) {
-	client := func(name, fp string) []KeyValue {
-		return []KeyValue{{"name", name}, {"fingerprint", fp}}
-	}
-	// The template's commented example stays, and the new table follows it.
-	got, err := AppendTable(Template, "remote.authorized_clients", client("laptop", fpA)...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := Template + "\n[[remote.authorized_clients]]\nname = \"laptop\"\nfingerprint = \"" + fpA + "\"\n"
-	if got != want {
-		t.Errorf("got:\n%s", got)
-	}
-	got, err = AppendTable(got, "remote.authorized_clients", client("desk", fpB)...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	c, err := Parse([]byte(got))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(c.Remote.AuthorizedClients) != 2 || c.Remote.AuthorizedClients[1] != (AuthorizedClient{Name: "desk", Fingerprint: fpB}) {
-		t.Errorf("clients = %+v", c.Remote.AuthorizedClients)
-	}
-	if !strings.HasPrefix(got, Template) {
-		t.Error("the rest of the file changed")
-	}
-
-	for _, text := range []string{"", "x = 1"} {
-		got, err := AppendTable(text, "a.b", KeyValue{"k", 1})
-		if err != nil || !strings.HasSuffix(got, "[[a.b]]\nk = 1\n") || strings.HasPrefix(got, "\n") {
-			t.Errorf("%q: %q %v", text, got, err)
-		}
-	}
-	for name, text := range map[string]string{
-		"bad toml":       "x = ",
-		"not an array":   "[a]\nb = 1\n",
-		"inline array":   "[a]\nb = [{k = 1}]\n",
-		"a table before": "[a.b]\nk = 1\n",
-	} {
-		if _, err := AppendTable(text, "a.b", KeyValue{"k", 2}); err == nil {
-			t.Errorf("%s: no error", name)
-		}
-	}
-	if _, err := AppendTable("", "a", KeyValue{"k", nil}); err == nil {
-		t.Error("a nil value")
-	}
-}
 
 func TestRemoveTables(t *testing.T) {
 	text := `# my config

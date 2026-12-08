@@ -40,9 +40,6 @@ type Input struct {
 	AgyPath string
 }
 
-// ClaudeSettingsFile is the user settings file hooks go into.
-func (in Input) ClaudeSettingsFile() string { return filepath.Join(in.ClaudeDir, "settings.json") }
-
 // ClaudeDirs are every folder acmd's hooks go in: ClaudeDir, then each
 // harness's own, once each.
 func (in Input) ClaudeDirs() []string {

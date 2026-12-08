@@ -241,3 +241,10 @@ func TestOtherEntitiesGoOutByTheirType(t *testing.T) {
 		t.Errorf("folders = %+v", folders)
 	}
 }
+
+// active says whether anyone follows the stream, or did a moment ago.
+func (e *eventStream) active(now time.Time) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.activeLocked(now)
+}

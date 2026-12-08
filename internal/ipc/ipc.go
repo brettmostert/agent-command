@@ -408,15 +408,6 @@ func Here(ids ...string) []Target {
 	return out
 }
 
-// On are targets on host, for ids.
-func On(host string, ids ...string) []Target {
-	out := Here(ids...)
-	for i := range out {
-		out[i].Host = host
-	}
-	return out
-}
-
 // InboxRequest asks for one session's inbox items, or everyone's with no SessionID.
 type InboxRequest struct {
 	Host      string `json:"host,omitempty"` // the session's host; "" for this machine
@@ -976,13 +967,4 @@ type Transcript struct {
 	// Subagents are the session's sub-agents, for its own transcript: an
 	// Agent tool's entry is a sub-agent's when its ToolID is the sub-agent's.
 	Subagents []core.Subagent `json:"subagents,omitempty"`
-}
-
-// HereItems are Inbox item targets on this machine, for ids.
-func HereItems(ids ...int64) []ItemTarget {
-	out := make([]ItemTarget, len(ids))
-	for i, id := range ids {
-		out[i] = ItemTarget{ID: id}
-	}
-	return out
 }

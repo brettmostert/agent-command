@@ -322,3 +322,6 @@ func TestPlansOnOtherFoldersLeaveTheAgentsHooksAlone(t *testing.T) {
 		t.Error("on the default folders, init sets up the hooks")
 	}
 }
+
+// ClaudeSettingsFile is the user settings file hooks go into.
+func (in Input) ClaudeSettingsFile() string { return filepath.Join(in.ClaudeDir, "settings.json") }

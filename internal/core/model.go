@@ -166,22 +166,6 @@ func (s *Session) Attention() *Attention {
 	return nil
 }
 
-// AttentionBefore reports whether a should come before b in "next that needs
-// you": the lower rank, then the one waiting longest, then by id. Sessions
-// that don't need you come last.
-func AttentionBefore(a, b *Session) bool {
-	x, y := a.Attention(), b.Attention()
-	switch {
-	case x == nil || y == nil:
-		return x != nil && y == nil
-	case x.Rank != y.Rank:
-		return x.Rank < y.Rank
-	case !x.Since.Equal(y.Since):
-		return x.Since.Before(y.Since)
-	}
-	return a.ID < b.ID
-}
-
 // Set is sessions made together by splitting panes. Its group and host are
 // its sessions': they are all in one group, on one host.
 type Set struct {

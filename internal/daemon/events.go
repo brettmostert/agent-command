@@ -228,13 +228,7 @@ func (e *eventStream) forgetIfIdle(now time.Time) bool {
 	return true
 }
 
-// active says whether anyone follows the stream, or did a moment ago.
-func (e *eventStream) active(now time.Time) bool {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.activeLocked(now)
-}
-
+// activeLocked says whether anyone follows the stream, or did a moment ago.
 func (e *eventStream) activeLocked(now time.Time) bool {
 	return len(e.subs) > 0 || !e.idle.IsZero() && now.Sub(e.idle) < eventKeep
 }

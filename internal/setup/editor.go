@@ -43,9 +43,6 @@ type DetectedEditor struct {
 	App      bool   // the app is installed (by bundle id)
 }
 
-// Found reports whether the editor is installed in any form.
-func (d DetectedEditor) Found() bool { return d.Launcher != "" || d.App }
-
 // DetectEditors looks for each preset's launcher (with lookPath, on the
 // login-shell PATH) and app (with hasBundle, e.g. via mdfind).
 func DetectEditors(lookPath func(string) (string, error), hasBundle func(id string) bool) []DetectedEditor {

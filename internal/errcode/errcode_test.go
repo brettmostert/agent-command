@@ -19,12 +19,6 @@ func TestEveryCodeIsListedOnce(t *testing.T) {
 				break
 			}
 		}
-		if !Known(c.Code) {
-			t.Errorf("%s isn't known", c.Code)
-		}
-	}
-	if Known("failed") || Known("") {
-		t.Error("an unlisted code is known")
 	}
 	if !seen[Internal] || !seen[Conflict] || !seen[BadRequest] {
 		t.Error("missing a code")

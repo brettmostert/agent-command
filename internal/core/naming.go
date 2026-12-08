@@ -1,10 +1,6 @@
 package core
 
-import (
-	"fmt"
-	"path/filepath"
-	"strings"
-)
+import "strings"
 
 // MaxAutoNameRunes is the length of names derived from prompts.
 const MaxAutoNameRunes = 40
@@ -19,21 +15,4 @@ func NameFromPrompt(prompt string) string {
 		return line
 	}
 	return strings.TrimSpace(string(r[:MaxAutoNameRunes-1])) + "…"
-}
-
-// DefaultName picks a session name in this order: Claude's own title,
-// the first prompt, the folder name, then "session N".
-func DefaultName(claudeTitle, firstPrompt, cwd string, n int) string {
-	if t := clean(claudeTitle, MaxAutoNameRunes*2); t != "" {
-		return NameFromPrompt(t)
-	}
-	if p := NameFromPrompt(firstPrompt); p != "" {
-		return p
-	}
-	if cwd != "" {
-		if b := filepath.Base(filepath.Clean(cwd)); b != "/" && b != "." {
-			return b
-		}
-	}
-	return fmt.Sprintf("session %d", n)
 }
