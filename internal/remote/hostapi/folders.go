@@ -20,10 +20,6 @@ import (
 // maxRecent is how many recent folders folders.recent lists.
 const maxRecent = 20
 
-// resolve makes path absolute on the host: "~" and relative paths are from
-// its home.
-func (a *API) resolve(path string) string { return Resolve(a.home, path) }
-
 // Resolve makes path absolute: "~" and relative paths are from home.
 func Resolve(home, path string) string {
 	path = strings.TrimSpace(path)

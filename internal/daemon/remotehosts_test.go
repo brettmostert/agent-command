@@ -374,7 +374,7 @@ func TestSessionsFromARemoteHost(t *testing.T) {
 	out := &syncBuf{}
 	in := make(chan []byte, 4)
 	done := make(chan error, 1)
-	go func() { done <- term.Attach(ctx, p.HostSocket(s.ID), in, nil, 24, 80, out) }()
+	go func() { done <- term.AttachMode(ctx, p.HostSocket(s.ID), term.ModeStream, in, nil, 24, 80, out) }()
 	in <- []byte(typed)
 	waitFor(t, "the output", func() bool { return strings.Contains(out.String(), shown) })
 
@@ -428,7 +428,7 @@ func TestSessionsFromARemoteHost(t *testing.T) {
 	})
 
 	// Changes go to the host named with its ids, and its tree follows here.
-	must(t, call(ipc.OpMutate, ipc.Mutation{Kind: ipc.MutRename, Targets: ipc.On("studio", s.ID), Text: "renamed"}, nil))
+	must(t, call(ipc.OpMutate, ipc.Mutation{Kind: ipc.MutRename, Targets: []ipc.Target{{Host: "studio", ID: s.ID}}, Text: "renamed"}, nil))
 	if b.get("r1").Name != "renamed" {
 		t.Errorf("host's name %q", b.get("r1").Name)
 	}
@@ -458,12 +458,12 @@ func TestSessionsFromARemoteHost(t *testing.T) {
 	if strings.Contains(strings.Join(b.calls(), "\n"), local.ID) {
 		t.Error("this machine's session went to the host")
 	}
-	must(t, call(ipc.OpMutate, ipc.Mutation{Kind: ipc.MutMove, Targets: ipc.On("studio", s.ID), Host: "studio"}, nil))
+	must(t, call(ipc.OpMutate, ipc.Mutation{Kind: ipc.MutMove, Targets: []ipc.Target{{Host: "studio", ID: s.ID}}, Host: "studio"}, nil))
 	if b.get("r1").GroupID != "" {
 		t.Errorf("the host's session is still in a group: %q", b.get("r1").GroupID)
 	}
 	// A move whose session and group are on different machines is refused.
-	err = call(ipc.OpMutate, ipc.Mutation{Kind: ipc.MutMove, Targets: ipc.On("studio", s.ID), GroupID: mine.ID}, nil)
+	err = call(ipc.OpMutate, ipc.Mutation{Kind: ipc.MutMove, Targets: []ipc.Target{{Host: "studio", ID: s.ID}}, GroupID: mine.ID}, nil)
 	if codeOf(err) != ipc.CodeInvalid {
 		t.Errorf("moved a host's session into this machine's group: %v", err)
 	}
@@ -471,13 +471,13 @@ func TestSessionsFromARemoteHost(t *testing.T) {
 		t.Errorf("moved sessions of two machines at once: %v", err)
 	}
 	// A host that isn't known, and an id that isn't on the host.
-	if err := call(ipc.OpMutate, ipc.Mutation{Kind: ipc.MutRename, Targets: ipc.On("nowhere", s.ID), Text: "x"}, nil); codeOf(err) != ipc.CodeNotFound {
+	if err := call(ipc.OpMutate, ipc.Mutation{Kind: ipc.MutRename, Targets: []ipc.Target{{Host: "nowhere", ID: s.ID}}, Text: "x"}, nil); codeOf(err) != ipc.CodeNotFound {
 		t.Errorf("an unknown host: %v", err)
 	}
-	if err := call(ipc.OpMutate, ipc.Mutation{Kind: ipc.MutRename, Targets: ipc.On("studio", local.ID), Text: "x"}, nil); codeOf(err) != ipc.CodeNotFound {
+	if err := call(ipc.OpMutate, ipc.Mutation{Kind: ipc.MutRename, Targets: []ipc.Target{{Host: "studio", ID: local.ID}}, Text: "x"}, nil); codeOf(err) != ipc.CodeNotFound {
 		t.Errorf("this machine's id on the host: %v", err)
 	}
-	must(t, call(ipc.OpMutate, ipc.Mutation{Kind: ipc.MutMove, Targets: ipc.On("studio", s.ID), GroupID: "g1", Host: "studio"}, nil))
+	must(t, call(ipc.OpMutate, ipc.Mutation{Kind: ipc.MutMove, Targets: []ipc.Target{{Host: "studio", ID: s.ID}}, GroupID: "g1", Host: "studio"}, nil))
 	// A kind that changes one session at a time doesn't span machines.
 	if err := call(ipc.OpMutate, ipc.Mutation{Kind: ipc.MutSeen, Targets: targets}, nil); codeOf(err) != ipc.CodeInvalid {
 		t.Errorf("seen on two machines: %v", err)
@@ -503,7 +503,7 @@ func TestSessionsFromARemoteHost(t *testing.T) {
 	}
 	must(t, call(ipc.OpMutate, ipc.Mutation{Kind: ipc.MutGroupCreate, Text: "Ops", Host: "studio"}, nil))
 	var resumed map[string]string
-	must(t, call(ipc.OpResume, ipc.Mutation{Targets: ipc.On("studio", s.ID)}, &resumed))
+	must(t, call(ipc.OpResume, ipc.Mutation{Targets: []ipc.Target{{Host: "studio", ID: s.ID}}}, &resumed))
 	if resumed["op"] != ipc.OpResume {
 		t.Errorf("resume = %v", resumed)
 	}
@@ -596,7 +596,7 @@ func TestSessionsFromARemoteHost(t *testing.T) {
 	}
 
 	// Archived on the host: it stays listed here, archived, with no socket.
-	must(t, call(ipc.OpMutate, ipc.Mutation{Kind: ipc.MutArchive, Targets: ipc.On("studio", s.ID)}, nil))
+	must(t, call(ipc.OpMutate, ipc.Mutation{Kind: ipc.MutArchive, Targets: []ipc.Target{{Host: "studio", ID: s.ID}}}, nil))
 	if b.get("r1").Status != core.StatusArchived {
 		t.Errorf("host's status %q", b.get("r1").Status)
 	}

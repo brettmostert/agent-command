@@ -499,12 +499,11 @@ func TestRecentFolders(t *testing.T) {
 }
 
 func TestResolve(t *testing.T) {
-	a := &API{home: "/home/me"}
 	for _, tc := range [][2]string{{"", "/home/me"}, {"\t~\n", "/home/me"}, {"~/src", "/home/me/src"}, {"src/x", "/home/me/src/x"},
 		{"/etc/../tmp", "/tmp"}, {"~other", "/home/me/~other"}} {
 		in, want := tc[0], tc[1]
-		if got := a.resolve(in); got != want {
-			t.Errorf("resolve(%q) = %q, want %q", in, got, want)
+		if got := Resolve("/home/me", in); got != want {
+			t.Errorf("Resolve(%q) = %q, want %q", in, got, want)
 		}
 	}
 	if err := fsError("/x", errors.New("odd")); !wire.IsCode(err, wire.CodeInternal) {
@@ -615,7 +614,7 @@ func attachPane(t *testing.T, sock string, rows, cols int) *pane {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	p := &pane{out: &buf{}, in: make(chan []byte, 8), size: make(chan [2]int, 1), done: make(chan error, 1), cancel: cancel}
-	go func() { p.done <- term.Attach(ctx, sock, p.in, p.size, rows, cols, p.out) }()
+	go func() { p.done <- term.AttachMode(ctx, sock, term.ModeStream, p.in, p.size, rows, cols, p.out) }()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-p.done; err != nil && !errors.Is(err, term.ErrEnded) {

@@ -58,7 +58,7 @@ func TestServerAttachDetachReplay(t *testing.T) {
 		in := make(chan []byte, 8)
 		ctx, cancel := context.WithCancel(context.Background())
 		res := make(chan error, 1)
-		go func() { res <- Attach(ctx, sock, in, make(chan [2]int), 24, 80, out) }()
+		go func() { res <- AttachMode(ctx, sock, ModeStream, in, make(chan [2]int), 24, 80, out) }()
 		return in, cancel, res
 	}
 

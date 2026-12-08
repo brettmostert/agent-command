@@ -330,7 +330,8 @@ func TestEditorHelpers(t *testing.T) {
 	for _, d := range found {
 		byName[d.Name] = d
 	}
-	if !byName["vscode"].Found() || byName["vscode"].Launcher != exe || byName["zed"].Found() || !byName["idea"].App || byName["cursor"].Found() {
+	installed := func(name string) bool { return byName[name].Launcher != "" || byName[name].App }
+	if !installed("vscode") || byName["vscode"].Launcher != exe || installed("zed") || !byName["idea"].App || installed("cursor") {
 		t.Errorf("detected: %+v", found)
 	}
 	if _, ok := PresetByName("idea"); !ok {

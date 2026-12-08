@@ -14,9 +14,6 @@ type Schedule struct {
 	Once time.Time `json:"once,omitzero"`
 }
 
-// IsZero reports whether s says nothing.
-func (s Schedule) IsZero() bool { return s.Cron == "" && s.Once.IsZero() }
-
 // Parse reads a schedule given as cron ("0 8 * * 1-5") or in words ("weekdays
 // at 08:00", "once on 2026-11-20 at 14:00"). Times are in loc. A one-off time
 // must be after now.

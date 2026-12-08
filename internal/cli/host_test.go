@@ -114,7 +114,7 @@ func TestHostServe(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	attached := make(chan error, 1)
-	go func() { attached <- term.Attach(ctx, sock, in, size, 24, 80, out) }()
+	go func() { attached <- term.AttachMode(ctx, sock, term.ModeStream, in, size, 24, 80, out) }()
 	// The harness's folder, not the inherited one.
 	waitUntil(t, "CLAUDE_CONFIG_DIR printed", func() bool { return strings.Contains(out.String(), "CONFIG:"+filepath.Join(dir, "work")) })
 	if got := out.String(); !strings.Contains(got, "ARGS:--remote-control --name auth --model opus -- hi") {

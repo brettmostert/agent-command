@@ -428,7 +428,7 @@ func attach(t *testing.T, socket string, rows, cols int) *pane {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	p := &pane{in: make(chan []byte, 8), size: make(chan [2]int, 1), done: make(chan error, 1), cancel: cancel}
-	go func() { p.done <- term.Attach(ctx, socket, p.in, p.size, rows, cols, &p.out) }()
+	go func() { p.done <- term.AttachMode(ctx, socket, term.ModeStream, p.in, p.size, rows, cols, &p.out) }()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-p.done; err != nil {

@@ -8,47 +8,6 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-// KeyValue is one key of a table AppendTable writes, in the order given.
-type KeyValue struct {
-	Key   string
-	Value any
-}
-
-// AppendTable adds a [[array]] table with the keys given to the end of the
-// TOML text, keeping everything else byte for byte. The result is checked to
-// parse and to hold one more table.
-func AppendTable(text, array string, kv ...KeyValue) (string, error) {
-	before, err := countTables(text, array)
-	if err != nil {
-		return "", err
-	}
-	var b strings.Builder
-	b.WriteString(text)
-	if text != "" && !strings.HasSuffix(text, "\n") {
-		b.WriteString("\n")
-	}
-	if strings.TrimSpace(text) != "" {
-		b.WriteString("\n")
-	}
-	b.WriteString("[[" + array + "]]\n")
-	for _, p := range kv {
-		v, err := renderValue(p.Value)
-		if err != nil {
-			return "", err
-		}
-		b.WriteString(p.Key + " = " + v + "\n")
-	}
-	result := b.String()
-	after, err := countTables(result, array)
-	if err != nil {
-		return "", fmt.Errorf("config.toml: adding to %s: %w", array, err)
-	}
-	if after != before+1 {
-		return "", fmt.Errorf("config.toml: %s has %d entries after adding one to %d", array, after, before)
-	}
-	return result, nil
-}
-
 // RemoveTables takes out the [[array]] tables that match, and says how many
 // it took. A table runs from its header to the next header; comments and
 // blank lines at its end stay, as they're more likely about what follows.
