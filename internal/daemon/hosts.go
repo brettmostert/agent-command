@@ -91,7 +91,10 @@ func (d *Daemon) hostSession(ctx context.Context, req ipc.NewRequest) (*core.Ses
 		setup string
 	)
 	if req.Worktree != "" {
-		if wt, err = worktree.Add(ctx, req.Cwd, d.worktreesBase(), req.Worktree); err != nil {
+		d.worktreeMu.Lock() // it picks a free name: one at a time
+		wt, err = worktree.Add(ctx, req.Cwd, d.worktreesBase(req.WorktreeFolder), req.Worktree)
+		d.worktreeMu.Unlock()
+		if err != nil {
 			return nil, err
 		}
 		req.Cwd, setup = wt.Dir, d.worktreeSetup(ctx, req.GroupID, req.WorkspaceID)

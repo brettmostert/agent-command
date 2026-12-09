@@ -1,7 +1,9 @@
 // Package worktree makes and removes the git worktrees sessions start in.
 //
 // acmd makes a worktree itself, for any harness: a new branch acmd/<name>
-// from the folder's current commit, checked out in <base>/<repo>/<name>.
+// from the folder's current commit, checked out in <base>/<repo>/<name>,
+// beside the repo in <repo>.worktrees/<name>, or inside it in
+// <repo>/.worktrees/<name> (see Parent).
 // The session starts in it, at the same place in the repo as the folder it
 // was asked for. Removing one never forces: a worktree with changes stays,
 // and its branch is always kept.
@@ -20,6 +22,29 @@ import (
 	"strings"
 	"time"
 )
+
+// Beside and Inside are places a repo's worktrees go instead of a base
+// folder: next to the repo, or in it.
+const (
+	Beside = "beside"
+	Inside = "inside"
+)
+
+// insideFolder is the folder inside a repo its worktrees go in (Inside).
+const insideFolder = ".worktrees"
+
+// Parent is the folder a worktree of the repo at root goes in: for Beside,
+// <repo>.worktrees next to it; for Inside, its .worktrees folder; else a
+// folder named after the repo inside base.
+func Parent(root, base string) string {
+	switch base {
+	case Beside:
+		return filepath.Join(filepath.Dir(root), filepath.Base(root)+".worktrees")
+	case Inside:
+		return filepath.Join(root, insideFolder)
+	}
+	return filepath.Join(base, Slug(filepath.Base(root)))
+}
 
 // BranchPrefix starts the name of every branch acmd makes.
 const BranchPrefix = "acmd/"
@@ -43,8 +68,10 @@ var ErrNotRepo = errors.New("isn't in a git repository")
 var ErrChanged = errors.New("has changes that aren't committed")
 
 // Add makes a worktree of the repo dir is in, on a new branch named after
-// name, under base. A name already taken there, as a folder or a branch,
-// gets the next number: fix-login, fix-login-2.
+// name, in Parent(repo, base). A name already taken there, as a folder or a
+// branch, gets the next number: fix-login, fix-login-2. Inside the repo, git
+// is told to ignore its .worktrees folder, so the repo's own checkout
+// doesn't list them.
 func Add(ctx context.Context, dir, base, name string) (*Worktree, error) {
 	root, err := git(ctx, dir, "rev-parse", "--show-toplevel")
 	if err != nil {
@@ -54,9 +81,14 @@ func Add(ctx context.Context, dir, base, name string) (*Worktree, error) {
 	if err != nil || strings.HasPrefix(rel, "..") {
 		rel = "."
 	}
-	parent := filepath.Join(base, Slug(filepath.Base(root)))
+	parent := Parent(root, base)
 	if err := os.MkdirAll(parent, 0o750); err != nil {
 		return nil, err
+	}
+	if base == Inside {
+		if err := ignoreInside(ctx, root); err != nil {
+			return nil, err
+		}
 	}
 	slug := cmp.Or(Slug(name), "session")
 	for n := 1; ; n++ {
@@ -160,4 +192,32 @@ func WithoutGitVars(env []string) []string {
 		}
 	}
 	return out
+}
+
+// ignoreInside adds the .worktrees folder to the repo's info/exclude, once:
+// git's own ignore list for that clone, so nothing is committed.
+func ignoreInside(ctx context.Context, root string) error {
+	common, err := git(ctx, root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return err
+	}
+	exclude := filepath.Join(common, "info", "exclude")
+	line := "/" + insideFolder + "/"
+	b, err := os.ReadFile(exclude) // #nosec G304 -- the repo's own exclude file
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	for _, l := range strings.Split(string(b), "\n") {
+		if strings.TrimSpace(l) == line {
+			return nil
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(exclude), 0o750); err != nil {
+		return err
+	}
+	if len(b) > 0 && !strings.HasSuffix(string(b), "\n") {
+		b = append(b, '\n')
+	}
+	b = append(b, []byte("# acmd's worktrees\n"+line+"\n")...)
+	return os.WriteFile(exclude, b, 0o600) //nolint:gosec // G703: the repo's own info/exclude, from git
 }

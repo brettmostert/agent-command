@@ -19,8 +19,8 @@ import (
 
 // worktreesBase is where new worktrees go: worktrees.folder, or a folder in
 // acmd's state folder.
-func (d *Daemon) worktreesBase() string {
-	if f := strings.TrimSpace(d.config().Worktrees.Folder); f != "" {
+func (d *Daemon) worktreesBase(folder string) string {
+	if f := strings.TrimSpace(cmp.Or(folder, d.config().Worktrees.Folder)); f != "" {
 		return expandHome(f)
 	}
 	return filepath.Join(d.cfg.Paths.StateDir, "worktrees")

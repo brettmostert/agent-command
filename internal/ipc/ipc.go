@@ -43,6 +43,11 @@ const (
 	OpWatch    = "watch"    // wait for a change (WatchRequest → WatchResponse); a view's heartbeat
 	OpNew      = "new"      // start a session (NewRequest → *core.Session)
 	OpResume   = "resume"   // resume a paused session (Mutation, one target → *core.Session)
+	// OpFanOutNew makes a fan-out and starts a session in it for each run
+	// (FanOutNewRequest → FanOutResult); OpFanOutAdd runs a fan-out's prompt
+	// in more harnesses (FanOutAddRequest → FanOutResult).
+	OpFanOutNew = "fanout.new"
+	OpFanOutAdd = "fanout.add"
 	// OpSessionList lists sessions, here and on the known hosts, narrowed by
 	// a filter (SessionListRequest → SessionPage).
 	OpSessionList = "session.list"
@@ -482,9 +487,66 @@ type NewRequest struct {
 	// Worktree starts it in a new git worktree of Cwd's repo, named after
 	// this. The daemon sets it for its own runs; it isn't taken from clients.
 	Worktree string `json:"-"`
+	// WorktreeFolder is where it goes (worktrees.folder's values): "" is
+	// worktrees.folder.
+	WorktreeFolder string `json:"-"`
 	// FanOut is the fan-out it's started in, by the fan-out ops: nothing
 	// else starts a session in one. It isn't taken from clients.
 	FanOut string `json:"-"`
+}
+
+// FanOutRun is one session a fan-out starts: its harness, by id, or a kind
+// (claude, antigravity) for that kind's default, and settings in place of
+// its harness's (acmd harness settings).
+type FanOutRun struct {
+	HarnessID   string              `json:"harness_id,omitempty"`
+	HarnessKind string              `json:"harness_kind,omitempty"`
+	Settings    map[string][]string `json:"settings,omitempty"`
+}
+
+// FanOutNewRequest makes a fan-out: Prompt run once for each of Runs, a
+// session each, all from Dir.
+type FanOutNewRequest struct {
+	// Name is the fan-out's: by default the prompt's first line. A name
+	// that's taken gets the next number.
+	Name   string `json:"name,omitempty"`
+	Prompt string `json:"prompt"`
+	// Dir is the folder its sessions start from: by default the group's
+	// path, else the workspace's.
+	Dir string `json:"dir,omitempty"`
+	// Worktree gives each session its own git worktree of Dir's repo: nil is
+	// on when Dir is in a git repo.
+	Worktree *bool `json:"worktree,omitempty"`
+	// WorktreeFolder is where its worktrees go: a folder, "beside" the repo
+	// or "inside" it. "" is the worktrees.folder setting.
+	WorktreeFolder string `json:"worktree_folder,omitempty"`
+	// GroupID is the top-level group or folder it goes in: "" the top of
+	// WorkspaceID ("" the default).
+	GroupID     string      `json:"group_id,omitempty"`
+	WorkspaceID string      `json:"workspace_id,omitempty"`
+	Runs        []FanOutRun `json:"runs"`
+}
+
+// FanOutAddRequest runs fan-out GroupID's prompt in more harnesses, adding a
+// session to it for each run.
+type FanOutAddRequest struct {
+	GroupID string      `json:"group_id"`
+	Runs    []FanOutRun `json:"runs"`
+}
+
+// FanOutResult is the fan-out and the sessions it started, in the order of
+// the runs. A run that couldn't start is in Failed, with why; the others
+// start anyway.
+type FanOutResult struct {
+	Group    *Group          `json:"group"`
+	Sessions []*Session      `json:"sessions"`
+	Failed   []FanOutFailure `json:"failed,omitempty"`
+}
+
+// FanOutFailure is a run that couldn't start: its harness, and why.
+type FanOutFailure struct {
+	Harness string `json:"harness"`
+	Error   string `json:"error"`
 }
 
 // Layout is the app's pane layout. It belongs to the app: the daemon only keeps

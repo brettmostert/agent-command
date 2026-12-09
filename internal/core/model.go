@@ -221,6 +221,9 @@ type FanOut struct {
 	Prompt   string `json:"prompt"`
 	Dir      string `json:"dir"`
 	Worktree bool   `json:"worktree,omitempty"`
+	// WorktreeFolder is where its worktrees go, as worktrees.folder says
+	// ("beside", "inside" or a folder): "" is that setting's.
+	WorktreeFolder string `json:"worktree_folder,omitempty"`
 	// Runs are its sessions, oldest first: one for each session still in it.
 	Runs []FanOutRun `json:"runs,omitempty"`
 }

@@ -39,8 +39,9 @@ func remoteHarnessChoices(hs api.Harnesses) []harnessChoice {
 }
 
 // pickHarness is what --harness names: a harness by name (ignoring case,
-// "_" for a space) or id; else a kind (claude, antigravity) for that kind's
-// default harness; or terminal. "" is the default harness.
+// "_" for a space) or id; else a kind (claude, antigravity), or the program
+// it runs (agy), for that kind's default harness; or terminal. "" is the
+// default harness.
 func pickHarness(hs []harnessChoice, sel string) (id, kind string, err error) {
 	sel = strings.TrimSpace(sel)
 	if sel == "" {
@@ -57,6 +58,9 @@ func pickHarness(hs []harnessChoice, sel string) (id, kind string, err error) {
 	}
 	if k := strings.ToLower(sel); core.IsHarnessKind(k) {
 		return "", k, nil
+	}
+	if strings.EqualFold(sel, core.KindCommand(core.HarnessAntigravity)) {
+		return "", core.HarnessAntigravity, nil
 	}
 	names := make([]string, 0, len(hs))
 	for _, h := range hs {

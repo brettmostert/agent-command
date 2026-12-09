@@ -29,7 +29,7 @@ func NewRootCmd(name string, stdout, stderr io.Writer) *cobra.Command {
 		newListCmd(), newScreenCmd(), newTranscriptCmd(), newRenameCmd(), newDescribeCmd(), newFinishCmd(), newArchiveCmd(), newUnarchiveCmd(), newMoveCmd(),
 		newGroupCmd(), newWorkspaceCmd(), newFindCmd(),
 		newInitCmd(), newUninstallCmd(), newEditorCmd(), newAgentRemoteControlCmd(), newConfigCmd(), newKeysCmd(), newDoctorCmd(),
-		newNewCmd(), newResumeCmd(), newAttachCmd(), newInboxCmd(), newWatchCmd(), newClientsCmd(), newEventsCmd(), newSpeechCmd(), newHostCmd(), newOpenCmd(), newEditCmd(), newPurgeCmd(), newScheduleCmd(), newHarnessCmd(), newReleaseNotesCmd())
+		newNewCmd(), newFanOutCmd(), newResumeCmd(), newAttachCmd(), newInboxCmd(), newWatchCmd(), newClientsCmd(), newEventsCmd(), newSpeechCmd(), newHostCmd(), newOpenCmd(), newEditCmd(), newPurgeCmd(), newScheduleCmd(), newHarnessCmd(), newReleaseNotesCmd())
 	root.AddCommand(newRemoteCmd())
 	completeIDs(root)
 	// Cobra provides the `completion` command (zsh, bash, fish, powershell).
@@ -38,7 +38,7 @@ func NewRootCmd(name string, stdout, stderr io.Writer) *cobra.Command {
 	for _, c := range root.Commands() {
 		switch c.Name() {
 		case "list", "find", "rename", "describe", "archive", "unarchive", "move", "group",
-			"new", "resume", "attach", "inbox", "open", "purge", "schedule":
+			"new", "fanout", "resume", "attach", "inbox", "open", "purge", "schedule":
 			c.Annotations = map[string]string{needsSetup: "yes"}
 		}
 	}
@@ -46,7 +46,7 @@ func NewRootCmd(name string, stdout, stderr io.Writer) *cobra.Command {
 	for _, c := range root.Commands() {
 		switch c.Name() {
 		case "list", "find", "screen", "rename", "describe", "finish", "archive", "unarchive", "move", "group",
-			"new", "resume", "attach", "purge", "schedule", "config", "clients", "keys":
+			"new", "fanout", "resume", "attach", "purge", "schedule", "config", "clients", "keys":
 			markOnHost(c)
 		}
 	}

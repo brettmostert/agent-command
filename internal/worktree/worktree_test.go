@@ -69,6 +69,36 @@ func TestAddMakesABranchAndStartsAtTheSamePlace(t *testing.T) {
 	}
 }
 
+// Beside puts a repo's worktrees next to it; Inside puts them in its
+// .worktrees folder, which its own checkout then ignores, said once.
+func TestWorktreesBesideAndInsideTheRepo(t *testing.T) {
+	ctx := context.Background()
+	r := repo(t)
+	w, err := Add(ctx, r, Beside, "fix login")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(filepath.Dir(r), "My Repo.worktrees", "fix-login"); w.Path != want {
+		t.Errorf("beside: %s, want %s", w.Path, want)
+	}
+	for _, name := range []string{"one", "two"} {
+		w, err := Add(ctx, filepath.Join(r, "app"), Inside, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := filepath.Join(r, ".worktrees", name); w.Path != want || w.Dir != filepath.Join(want, "app") {
+			t.Errorf("inside: %s in %s", w.Path, w.Dir)
+		}
+	}
+	if st := run(t, r, "status", "--porcelain"); st != "" {
+		t.Errorf("the repo lists its worktrees: %q", st)
+	}
+	b, err := os.ReadFile(filepath.Join(r, ".git", "info", "exclude"))
+	if err != nil || strings.Count(string(b), "/.worktrees/") != 1 {
+		t.Errorf("exclude: %v %q", err, b)
+	}
+}
+
 func TestAddNumbersANameThatsTaken(t *testing.T) {
 	r, base := repo(t), t.TempDir()
 	run(t, r, "branch", "acmd/review")
