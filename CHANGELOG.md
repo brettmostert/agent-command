@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.120.0](https://github.com/brettmostert/agent-command/compare/v0.119.0...v0.120.0) (2026-12-09)
+
+
+### Features
+
+* side by side shows a fan-out's sessions, or the ones you mark, in equal columns, then goes back to your panes ([#294](https://github.com/brettmostert/agent-command/issues/294)) ([316c0d6](https://github.com/brettmostert/agent-command/commit/316c0d63cd3471c8896f41340e09d9fbea811912))
+
 ## [0.119.0](https://github.com/brettmostert/agent-command/compare/v0.118.0...v0.119.0) (2026-12-09)
 
 
