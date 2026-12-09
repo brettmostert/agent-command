@@ -69,11 +69,15 @@ func (d *Daemon) hostSession(ctx context.Context, req ipc.NewRequest) (*core.Ses
 		}
 	}
 	remote := d.newSessionsRemote(req.Remote)
-	// Only a job's runs go in its schedule group: anything else started
-	// there goes where the group is.
+	// Only a job's runs go in its schedule group, and only a fan-out's
+	// sessions in a fan-out: anything else started there goes where the
+	// group is.
 	d.mu.Lock()
 	if g := scheduleOf(ctx, d.store, req.GroupID); g != nil && g.JobID != req.JobID {
-		req.GroupID = g.ParentID
+		req.GroupID, req.WorkspaceID = g.ParentID, g.WorkspaceID
+	}
+	if g := fanOutOf(ctx, d.store, req.GroupID); g != nil && g.ID != req.FanOut {
+		req.GroupID, req.WorkspaceID = g.ParentID, g.WorkspaceID
 	}
 	d.mu.Unlock()
 	// A folder's path is made again if it's gone.

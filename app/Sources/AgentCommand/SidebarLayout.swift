@@ -536,7 +536,7 @@ enum SidebarLayout {
         guard !live.contains(where: { $0.parentKey == group.key }) else { return [] }
         return live.filter {
             $0.host == group.host && $0.workspaceKey == group.workspaceKey && $0.parent.isEmpty && $0.key != group.key &&
-                $0.key != group.parentKey && !$0.isSchedule
+                $0.key != group.parentKey && $0.holdsGroups
         }
     }
 
@@ -676,7 +676,7 @@ enum SidebarDrop: Equatable {
             return action(items: items, onto: SidebarLayout.noGroupKey(host, workspace: id), groups: groups, marked: marked, locked: locked)
         }
         if item.hasPrefix("session:") {
-            guard groups.first(where: { $0.key == target })?.isSchedule != true else { return nil }
+            guard groups.first(where: { $0.key == target })?.takesMoves != false else { return nil }
             var ids = items.compactMap { $0.hasPrefix("session:") ? String($0.dropFirst(8)) : nil }
             if ids.contains(where: marked.contains) { ids = Array(marked).sorted() }
             ids.removeAll(where: locked.contains)

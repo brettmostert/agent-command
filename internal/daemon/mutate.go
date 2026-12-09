@@ -86,7 +86,11 @@ func (d *Daemon) mutate(ctx context.Context, m ipc.Mutation) (any, error) {
 	defer d.mu.Unlock()
 	st := d.store
 	if isSetMutation(m.Kind) {
-		return d.mutateSet(ctx, st, m)
+		r, err := d.mutateSet(ctx, st, m)
+		if err != nil {
+			return nil, err
+		}
+		return r, pruneFanOuts(ctx, st) // a fan-out's session in a set elsewhere has left it
 	}
 	switch m.Kind {
 	case ipc.MutSeen:
@@ -118,7 +122,10 @@ func (d *Daemon) mutate(ctx context.Context, m ipc.Mutation) (any, error) {
 		if err := checkSessionsMove(ctx, st, m.WorkspaceID, m.GroupID, m.LocalIDs); err != nil {
 			return nil, err
 		}
-		return nil, st.MoveSessions(ctx, m.WorkspaceID, m.GroupID, m.LocalIDs...)
+		if err := st.MoveSessions(ctx, m.WorkspaceID, m.GroupID, m.LocalIDs...); err != nil {
+			return nil, err
+		}
+		return nil, pruneFanOuts(ctx, st)
 	case ipc.MutGroupCreate:
 		return d.createGroup(ctx, m.WorkspaceID, m.Text, m.Color, m.Path, m.ParentID)
 	case ipc.MutGroupWorkspace:
@@ -139,6 +146,9 @@ func (d *Daemon) mutate(ctx context.Context, m ipc.Mutation) (any, error) {
 		return nil, d.nestGroup(ctx, m.GroupID, m.ParentID)
 	case ipc.MutGroupPath:
 		if err := refuseSchedule(ctx, st, m.GroupID, "its runs start in its job's folder, so edit the job instead"); err != nil {
+			return nil, err
+		}
+		if err := refuseFanOut(ctx, st, m.GroupID, "its sessions start in its own folder"); err != nil {
 			return nil, err
 		}
 		return nil, d.setGroupPath(ctx, m.GroupID, m.Path)
@@ -439,6 +449,9 @@ func checkParent(ctx context.Context, st *store.Store, id string) error {
 	}
 	if p.IsSchedule() {
 		return errScheduleGroup(p)
+	}
+	if p.IsFanOut() {
+		return invalid("%q is a fan-out: it holds only its sessions", p.Name)
 	}
 	return nil
 }

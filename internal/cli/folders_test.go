@@ -121,3 +121,30 @@ func TestNestedGroupsFromTheCLI(t *testing.T) {
 		}
 	}
 }
+
+// acmd group list and acmd list show a fan-out: its mark and its folder, and
+// --json its kind and prompt.
+func TestListsShowAFanOut(t *testing.T) {
+	f := newFakeDaemon(t)
+	fo := &core.Group{ID: "fo1", Name: "fix login", WorkspaceID: core.DefaultWorkspace,
+		FanOut: &core.FanOut{Prompt: "Fix the login bug", Dir: "/w/api", Runs: []core.FanOutRun{{SessionID: "s1", HarnessKind: core.HarnessClaude}}}}
+	f.reply(ipc.OpSnapshot, ipc.Snapshot{
+		Groups:     ipc.GroupsOf([]*core.Group{fo}),
+		Workspaces: ipc.WorkspacesOf([]*core.Workspace{{ID: core.DefaultWorkspace, Name: "mac"}}),
+		Sessions:   []*ipc.Session{ipc.SessionOf(&core.Session{ID: "s1", Name: "fix login - Claude", GroupID: "fo1", WorkspaceID: core.DefaultWorkspace, Cwd: "/w/api", Kind: core.KindHosted, Status: core.StatusBusy})},
+	})
+	out := mustRun(t, "group", "list")
+	for _, want := range []string{"fo1", "⋔", "fix login", "/w/api"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("group list lacks %q:\n%s", want, out)
+		}
+	}
+	var groups []ipc.Group
+	must(t, json.Unmarshal([]byte(mustRun(t, "group", "list", "--json")), &groups))
+	if len(groups) != 1 || groups[0].Kind != core.GroupFanOut || groups[0].FanOut == nil || groups[0].FanOut.Prompt != "Fix the login bug" {
+		t.Errorf("group list --json: %+v", groups)
+	}
+	if out := mustRun(t, "list"); !strings.Contains(out, "⋔ fix login") {
+		t.Errorf("list lacks the fan-out:\n%s", out)
+	}
+}

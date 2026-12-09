@@ -606,6 +606,26 @@ private let family = [
     #expect(decoded.jobID == "J1" && decoded.isSchedule)
 }
 
+@Test func aFanOutTakesNoMovesInButLetsSessionsOut() throws {
+    let decoded = try JSONDecoder().decode(SessionGroup.self, from: Data(#"""
+        {"id":"fo","name":"fix login","parent":"api","kind":"fanout","fanout":{"prompt":"Fix it","dir":"/w/api","worktree":true,
+         "runs":[{"session_id":"a","harness_kind":"claude","settings":{"model":["opus"]}}]}}
+        """#.utf8))
+    let groups = [SessionGroup(id: "api", name: "api", order: 10), decoded, SessionGroup(id: "web", name: "web", order: 30)]
+    #expect(decoded.isFanOut && !decoded.takesMoves && !decoded.holdsGroups && !decoded.isSchedule && decoded.symbol == "arrow.triangle.branch")
+    #expect(decoded.fanOut == FanOut(prompt: "Fix it", dir: "/w/api", worktree: true,
+                                     runs: [FanOut.Run(sessionID: "a", harnessKind: "claude", settings: ["model": ["opus"]])]))
+    #expect(groups[0].holdsGroups && !groups[0].isFanOut)
+    let inIt = try session("a", group: "fo")
+    let mine = try session("mine", group: "web")
+    #expect(SidebarLayout.groups(for: inIt, in: groups).map(\.id) == ["api", "web"], "its sessions can move out")
+    #expect(!SidebarLayout.groups(for: mine, in: groups).contains(decoded), "nothing moves in")
+    #expect(SidebarDrop.action(items: [SidebarDrop.sessionItem("mine")], onto: "fo", groups: groups) == nil)
+    #expect(SidebarDrop.action(items: [SidebarDrop.sessionItem("a")], onto: "web", groups: groups) == .moveSessions(["a"], to: "web"))
+    #expect(!SidebarLayout.parents(for: groups[2], in: groups).contains(decoded), "no group goes inside one")
+    #expect(!Palette.groupEntries([mine], section: "s", groups: groups).contains { $0.title == "Move to fix login" })
+}
+
 /// A session that started from another, in the same group.
 private func child(_ id: String, of parent: String, group: String? = nil, status: String = "done") throws -> Session {
     var s = try session(id, group: group, status: status)

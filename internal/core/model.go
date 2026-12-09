@@ -205,9 +205,33 @@ type Group struct {
 	// WorktreeSetup is a folder's command run in each new worktree made
 	// from it, before its agent starts ("" for none: its workspace's).
 	WorktreeSetup string
-	SortKey       int
-	CreatedAt     time.Time
-	ArchivedAt    time.Time
+	// FanOut makes it a fan-out: one prompt run in several harnesses. Only
+	// running its prompt in another harness adds a session to it; a session
+	// moved out leaves it for good.
+	FanOut     *FanOut
+	SortKey    int
+	CreatedAt  time.Time
+	ArchivedAt time.Time
+}
+
+// FanOut is what a fan-out group keeps: its prompt, the folder its sessions
+// start from, whether each gets its own worktree, and how each of its
+// sessions started.
+type FanOut struct {
+	Prompt   string `json:"prompt"`
+	Dir      string `json:"dir"`
+	Worktree bool   `json:"worktree,omitempty"`
+	// Runs are its sessions, oldest first: one for each session still in it.
+	Runs []FanOutRun `json:"runs,omitempty"`
+}
+
+// FanOutRun is one of a fan-out's sessions: the harness it runs in, and the
+// settings it started with in place of its harness's.
+type FanOutRun struct {
+	SessionID   string              `json:"session_id"`
+	HarnessID   string              `json:"harness_id,omitempty"`
+	HarnessKind string              `json:"harness_kind,omitempty"`
+	Settings    map[string][]string `json:"settings,omitempty"`
 }
 
 // DefaultWorkspace is the default workspace's id. Every host has one: it
@@ -249,14 +273,40 @@ func (g *Group) IsFolder() bool { return g.Path != "" }
 // IsSchedule says whether g is a schedule group: one job's runs.
 func (g *Group) IsSchedule() bool { return g.JobID != "" }
 
+// IsFanOut says whether g is a fan-out: one prompt run in several harnesses.
+func (g *Group) IsFanOut() bool { return g.FanOut != nil }
+
+// Group kinds, as Kind says them.
+const (
+	GroupPlain    = "group"
+	GroupFolder   = "folder"
+	GroupSchedule = "schedule"
+	GroupFanOut   = "fanout"
+)
+
+// Kind is g's kind: a folder, a schedule group, a fan-out, or a group.
+func (g *Group) Kind() string {
+	switch {
+	case g.IsFolder():
+		return GroupFolder
+	case g.IsSchedule():
+		return GroupSchedule
+	case g.IsFanOut():
+		return GroupFanOut
+	}
+	return GroupPlain
+}
+
 // KindMark is how text clients show g's kind: ▤ for a folder, ◷ for a
-// schedule group, ● for a group.
+// schedule group, ⋔ for a fan-out, ● for a group.
 func (g *Group) KindMark() string {
 	switch {
 	case g.IsFolder():
 		return "▤"
 	case g.IsSchedule():
 		return "◷"
+	case g.IsFanOut():
+		return "⋔"
 	}
 	return "●"
 }

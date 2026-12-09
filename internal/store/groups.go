@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -17,7 +18,7 @@ var (
 	ErrEmptyName     = errors.New("group name is empty")
 )
 
-const groupCols = `id, name, color, sort_key, created_at, archived_at, path, parent_id, job_id, workspace_id, worktree_setup`
+const groupCols = `id, name, color, sort_key, created_at, archived_at, path, parent_id, job_id, workspace_id, worktree_setup, fanout`
 
 // CreateGroup adds a group to workspace ws ("" the default). An empty color
 // is the next of the theme's colors (core.ThemeColors); new groups sort
@@ -41,8 +42,8 @@ func (s *Store) CreateGroup(ctx context.Context, ws, name, color string) (*core.
 			g.Color = core.ThemeColors[count%len(core.ThemeColors)]
 		}
 		g.SortKey = maxKey + 10
-		_, err = tx.ExecContext(ctx, `INSERT INTO groups (`+groupCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-			g.ID, g.Name, g.Color, g.SortKey, ms(g.CreatedAt), 0, "", "", "", g.WorkspaceID, "")
+		_, err = tx.ExecContext(ctx, `INSERT INTO groups (`+groupCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+			g.ID, g.Name, g.Color, g.SortKey, ms(g.CreatedAt), 0, "", "", "", g.WorkspaceID, "", "")
 		return mapUnique(err)
 	})
 	if err != nil {
@@ -53,34 +54,78 @@ func (s *Store) CreateGroup(ctx context.Context, ws, name, color string) (*core.
 
 // CreateScheduleGroup adds job jobID's schedule group, named after the job,
 // inside parent ("" the top of workspace ws), after parent's other groups.
+// Its name needn't be unique.
 func (s *Store) CreateScheduleGroup(ctx context.Context, jobID, name, color, ws, parent string) (*core.Group, error) {
-	name = strings.TrimSpace(name)
-	if name == "" {
+	return s.createInside(ctx, &core.Group{Name: name, Color: color, ParentID: parent, JobID: jobID}, ws)
+}
+
+// CreateFanOut adds a fan-out group inside parent ("" the top of workspace
+// ws), after parent's other groups. Its name is unique among the
+// workspace's live groups, as any group's is.
+func (s *Store) CreateFanOut(ctx context.Context, name, color, ws, parent string, f core.FanOut) (*core.Group, error) {
+	return s.createInside(ctx, &core.Group{Name: name, Color: color, ParentID: parent, FanOut: &f}, ws)
+}
+
+// createInside adds g, a schedule group or a fan-out, inside g.ParentID
+// ("" the top of workspace ws), after its other groups. An empty color is
+// the next of the theme's.
+func (s *Store) createInside(ctx context.Context, g *core.Group, ws string) (*core.Group, error) {
+	g.Name = strings.TrimSpace(g.Name)
+	if g.Name == "" {
 		return nil, ErrEmptyName
 	}
-	g := &core.Group{ID: NewID(), Name: name, Color: color, ParentID: parent, JobID: jobID, CreatedAt: s.now().UTC()}
-	err := s.inTx(ctx, func(tx *sql.Tx) error {
+	fanout, err := fanOutJSON(g.FanOut)
+	if err != nil {
+		return nil, err
+	}
+	g.ID, g.CreatedAt = NewID(), s.now().UTC()
+	err = s.inTx(ctx, func(tx *sql.Tx) error {
 		var err error
-		if g.WorkspaceID, err = workspaceOf(ctx, tx, parent, ws); err != nil {
+		if g.WorkspaceID, err = workspaceOf(ctx, tx, g.ParentID, ws); err != nil {
 			return err
 		}
 		var count, maxKey int
 		if err := tx.QueryRowContext(ctx, `SELECT count(*), coalesce(max(CASE WHEN parent_id = ? AND workspace_id = ? THEN sort_key END), 0) FROM groups`,
-			parent, g.WorkspaceID).Scan(&count, &maxKey); err != nil {
+			g.ParentID, g.WorkspaceID).Scan(&count, &maxKey); err != nil {
 			return err
 		}
 		if g.Color == "" {
 			g.Color = core.ThemeColors[count%len(core.ThemeColors)]
 		}
 		g.SortKey = maxKey + 10
-		_, err = tx.ExecContext(ctx, `INSERT INTO groups (`+groupCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-			g.ID, g.Name, g.Color, g.SortKey, ms(g.CreatedAt), 0, "", parent, jobID, g.WorkspaceID, "")
-		return err
+		_, err = tx.ExecContext(ctx, `INSERT INTO groups (`+groupCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+			g.ID, g.Name, g.Color, g.SortKey, ms(g.CreatedAt), 0, "", g.ParentID, g.JobID, g.WorkspaceID, "", fanout)
+		return mapUnique(err)
 	})
 	if err != nil {
 		return nil, err
 	}
 	return g, nil
+}
+
+// SetFanOut changes what fan-out id keeps: its runs, as they change.
+func (s *Store) SetFanOut(ctx context.Context, id string, f core.FanOut) error {
+	fanout, err := fanOutJSON(&f)
+	if err != nil {
+		return err
+	}
+	res, err := s.q.ExecContext(ctx, `UPDATE groups SET fanout = ? WHERE id = ? AND fanout != ''`, fanout, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// fanOutJSON is f as the fanout column keeps it: "" for no fan-out.
+func fanOutJSON(f *core.FanOut) (string, error) {
+	if f == nil {
+		return "", nil
+	}
+	b, err := json.Marshal(f)
+	return string(b), err
 }
 
 // JobGroup is job jobID's schedule group, live or archived.
@@ -252,8 +297,9 @@ func scanGroup(row scanner) (*core.Group, error) {
 	var (
 		g                   core.Group
 		created, archivedAt int64
+		fanout              string
 	)
-	err := row.Scan(&g.ID, &g.Name, &g.Color, &g.SortKey, &created, &archivedAt, &g.Path, &g.ParentID, &g.JobID, &g.WorkspaceID, &g.WorktreeSetup)
+	err := row.Scan(&g.ID, &g.Name, &g.Color, &g.SortKey, &created, &archivedAt, &g.Path, &g.ParentID, &g.JobID, &g.WorkspaceID, &g.WorktreeSetup, &fanout)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -261,6 +307,12 @@ func scanGroup(row scanner) (*core.Group, error) {
 		return nil, err
 	}
 	g.CreatedAt, g.ArchivedAt = fromMS(created), fromMS(archivedAt)
+	if fanout != "" {
+		g.FanOut = &core.FanOut{}
+		if err := json.Unmarshal([]byte(fanout), g.FanOut); err != nil {
+			return nil, fmt.Errorf("group %s: fan-out: %w", g.ID, err)
+		}
+	}
 	return &g, nil
 }
 

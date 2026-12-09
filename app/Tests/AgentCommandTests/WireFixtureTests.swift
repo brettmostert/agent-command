@@ -51,6 +51,10 @@ private func fixture(_ name: String) throws -> Data {
     #expect(groups[1].isFolder && groups[1].worktreeSetup == "make deps" && groups[0].worktreeSetup.isEmpty)
     #expect(spaces[1].worktreeSetup == "npm ci" && spaces[0].worktreeSetup.isEmpty)
     #expect(groups[2].isSchedule && groups[2].jobID == "j1" && groups[2].parent == "g1", "job j1's schedule group")
+    // A fan-out inside g1: its prompt, folder and each session's harness and settings.
+    let fan = try #require(groups[3].fanOut)
+    #expect(groups[3].isFanOut && groups[3].parent == "g1" && !groups[2].isFanOut && fan.prompt == "Fix the login bug" && fan.worktree)
+    #expect(fan.runs.map(\.sessionID) == ["s6", "s7"] && fan.runs[0].settings["model"] == ["opus"] && fan.runs[1].harnessKind == "antigravity")
     // Sessions in no group have no group or parent on the wire.
     #expect(sessions[2].groupID == nil && sessions[2].groupKey == nil && sessions[2].parent == nil)
 

@@ -48,6 +48,11 @@ func sampleSnapshot() Snapshot {
 		{ID: "g2", Name: "Docs", SortKey: 20, WorkspaceID: "w2", Path: "/w/clients/docs", WorktreeSetup: "make deps", CreatedAt: at},
 		// A schedule group: job j1's runs, inside g1.
 		{ID: "sg1", Name: "nightly", Color: "blue", SortKey: 10, ParentID: "g1", WorkspaceID: core.DefaultWorkspace, JobID: "j1", CreatedAt: at},
+		// A fan-out inside g1: one prompt in two harnesses, each in a worktree.
+		{ID: "fo1", Name: "fix login", Color: "blue", SortKey: 20, ParentID: "g1", WorkspaceID: core.DefaultWorkspace, CreatedAt: at,
+			FanOut: &core.FanOut{Prompt: "Fix the login bug", Dir: "/w/api", Worktree: true, Runs: []core.FanOutRun{
+				{SessionID: "s6", HarnessID: "h-work", HarnessKind: core.HarnessClaude, Settings: map[string][]string{"model": {"opus"}, "permission_mode": {"auto"}}},
+				{SessionID: "s7", HarnessKind: core.HarnessAntigravity}}}},
 	}
 	workspaces := []*core.Workspace{
 		// This machine's default, named after it, and a workspace with a path

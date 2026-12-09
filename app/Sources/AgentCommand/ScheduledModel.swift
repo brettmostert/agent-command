@@ -91,7 +91,7 @@ final class ScheduledModel {
     var groupChoices: [SessionGroup] {
         let space = Workspace.key("", draft?.workspaceID.nilIfEmpty ?? Workspace.defaultID)
         return SidebarLayout.nestedGroups(store.groups).map(\.group)
-            .filter { $0.host.isEmpty && $0.parent.isEmpty && !$0.isSchedule && $0.workspaceKey == space }
+            .filter { $0.host.isEmpty && $0.holdsGroups && $0.workspaceKey == space }
     }
 
     /// The workspaces a job can be in: this Mac's live ones, as it runs here.

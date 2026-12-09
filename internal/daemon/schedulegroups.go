@@ -28,7 +28,7 @@ func (d *Daemon) scheduleGroup(ctx context.Context, st *store.Store, j *core.Job
 	var color string
 	if parent != "" {
 		p, err := st.Group(ctx, parent)
-		if err != nil || !p.ArchivedAt.IsZero() || p.ParentID != "" || p.IsSchedule() {
+		if err != nil || !p.ArchivedAt.IsZero() || p.ParentID != "" || p.IsSchedule() || p.IsFanOut() {
 			parent = ""
 		} else {
 			color, ws = p.Color, p.WorkspaceID
@@ -111,7 +111,8 @@ func scheduleOf(ctx context.Context, st *store.Store, id string) *core.Group {
 }
 
 // checkMove says whether sessions can go from group from to group to:
-// neither may be a schedule group, unless it's the same one.
+// neither may be a schedule group, and to may not be a fan-out, unless
+// it's the same one. Moving out of a fan-out leaves it.
 func checkMove(ctx context.Context, st *store.Store, from, to string) error {
 	if from == to {
 		return nil
@@ -120,6 +121,9 @@ func checkMove(ctx context.Context, st *store.Store, from, to string) error {
 		if g := scheduleOf(ctx, st, id); g != nil {
 			return errScheduleGroup(g)
 		}
+	}
+	if g := fanOutOf(ctx, st, to); g != nil {
+		return errFanOut(g)
 	}
 	return nil
 }
