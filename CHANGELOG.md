@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.116.0](https://github.com/brettmostert/agent-command/compare/v0.115.0...v0.116.0) (2026-12-09)
+
+
+### Features
+
+* acmd new inside a session starts the new one as its child, under it in the sidebar ([#286](https://github.com/brettmostert/agent-command/issues/286)) ([11952e3](https://github.com/brettmostert/agent-command/commit/11952e3b45127cf69e6fa55407393641d8fe872f))
+
 ## [0.115.0](https://github.com/brettmostert/agent-command/compare/v0.114.0...v0.115.0) (2026-12-09)
 
 
