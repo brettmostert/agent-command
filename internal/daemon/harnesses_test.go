@@ -79,6 +79,15 @@ func TestHarnessOps(t *testing.T) {
 		!slices.Equal(set.Args, []string{"--agent", "reviewer"}) {
 		t.Errorf("settings = %+v", set)
 	}
+	// Its fan-out settings are its own, beside its settings.
+	var fo ipc.Harness
+	must(t, c.Call(ipc.OpHarnessUpdate, ipc.HarnessSave{ID: work.ID, FanOutSettings: &map[string][]string{"permission-mode": {"auto"}, "effort": {""}}}, &fo))
+	if !maps.EqualFunc(fo.FanOutSettings, map[string][]string{"permission-mode": {"auto"}}, slices.Equal) || fo.Settings["model"][0] != "opus" {
+		t.Errorf("fan-out settings = %+v", fo)
+	}
+	if err := c.Call(ipc.OpHarnessUpdate, ipc.HarnessSave{ID: work.ID, FanOutSettings: &map[string][]string{"mode": {"auto"}}}, nil); codeOf(err) != errcode.Invalid {
+		t.Errorf("agy's mode for fan-outs: %v", err)
+	}
 	for what, r := range map[string]ipc.HarnessSave{
 		"no such setting":       {ID: work.ID, Settings: &map[string][]string{"sandbox": {"on"}}},
 		"not a choice":          {ID: work.ID, Settings: &map[string][]string{"permission-mode": {"yolo"}}},
@@ -115,7 +124,7 @@ func TestHarnessOps(t *testing.T) {
 		t.Errorf("snapshot = %+v", snap.Harnesses)
 	}
 	mu.Lock()
-	if len(told) != 5 || len(told[0]) != 3 {
+	if len(told) != 6 || len(told[0]) != 3 {
 		t.Errorf("told %d times", len(told))
 	}
 	mu.Unlock()

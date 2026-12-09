@@ -239,6 +239,9 @@ type Harness struct {
 	Command  string              `json:"command,omitempty"`
 	Settings map[string][]string `json:"settings,omitempty"`
 	Args     []string            `json:"args,omitempty"`
+	// FanOutSettings are what a fan-out's session in it starts with, in
+	// place of Settings: the New Fan-out form's saved default for it.
+	FanOutSettings map[string][]string `json:"fanout_settings,omitempty"`
 	// ConfigDir is a Claude harness's CLAUDE_CONFIG_DIR, as set ("" is
 	// Claude's standard folder), and Folder the folder that means, in full.
 	ConfigDir string `json:"config_dir,omitempty"`
@@ -267,6 +270,8 @@ type HarnessSave struct {
 	Settings  *map[string][]string `json:"settings,omitempty"`
 	Args      *[]string            `json:"args,omitempty"`
 	ConfigDir *string              `json:"config_dir,omitempty"`
+	// FanOutSettings replace all its settings for fan-outs.
+	FanOutSettings *map[string][]string `json:"fanout_settings,omitempty"`
 }
 
 // HarnessRef names a harness. harness.settings also takes a kind instead,

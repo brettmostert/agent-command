@@ -31,6 +31,8 @@ nonisolated enum PaletteAction: Equatable {
     case moveToNoGroup([Session])
     /// Asks for a folder's path, then its name, and makes it with these sessions in it.
     case newFolder([Session])
+    /// Opens the New Fan-out form.
+    case newFanOut
     /// Asks for a path, and makes a group a folder there, or changes a folder's, by key.
     case chooseGroupPath(String)
     /// Makes a folder a group again, by key.
@@ -240,6 +242,7 @@ enum Palette {
         list.append(PaletteEntry(section: "New", title: "Resume a session…", shortcut: keys.label(.resume), action: .resume))
         list.append(PaletteEntry(section: "New", title: "Group…", action: .newGroup([])))
         list.append(PaletteEntry(section: "New", title: "Folder…", action: .newFolder([])))
+        list.append(PaletteEntry(section: "New", title: "Fan-out…", action: .newFanOut))
         for host in state.hosts {
             list.append(PaletteEntry(section: "New", title: "Session on \(host)…", key: host, action: .newOnHost(host)))
         }
@@ -412,6 +415,16 @@ enum Palette {
         let count = sessions.count == 1 ? "its 1 session" : "its \(sessions.count) sessions"
         return ("Delete \(group.title), and archive \(count)?",
                 "To keep a session, move it out first. " + archive.note)
+    }
+
+    /// The question and note of the alert that confirms moving sessions out of
+    /// a fan-out: they leave it for good, and only running its prompt again
+    /// adds a session to it.
+    static func leaveFanOutPrompt(_ sessions: [Session], _ fanOut: SessionGroup) -> (title: String, note: String) {
+        let what = sessions.count == 1 ? sessions[0].displayName : "\(sessions.count) sessions"
+        return ("Move \(what) out of the fan-out \(fanOut.title)?",
+                "\(sessions.count == 1 ? "It leaves" : "They leave") the fan-out for good: \(sessions.count == 1 ? "it" : "they") can't be moved back in. "
+                    + "Fan Out to Another Harness… adds new sessions to it.")
     }
 
     /// The question and note of the alert that confirms archiving a workspace:

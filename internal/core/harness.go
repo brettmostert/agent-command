@@ -28,6 +28,9 @@ type Harness struct {
 	// by key (internal/harness.Setting), each with its values. A job's own
 	// replace them for its runs.
 	Settings map[string][]string
+	// FanOutSettings are what a fan-out's session in it starts with, in
+	// place of Settings: the New Fan-out form's default for it.
+	FanOutSettings map[string][]string
 	// Args are any other arguments for every session it starts or resumes.
 	Args []string
 	// ConfigDir is Claude's CLAUDE_CONFIG_DIR for it ("~/" allowed). "" is

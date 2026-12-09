@@ -23,6 +23,9 @@ nonisolated struct Harness: Hashable, Identifiable {
     /// for Claude, its folder as set ("" is Claude's standard folder) and in full.
     var command = ""
     var settings: [String: [String]] = [:]
+    /// What a fan-out's session in it starts with, in place of settings: the
+    /// New Fan-out form's saved default for it.
+    var fanOutSettings: [String: [String]] = [:]
     var args: [String] = []
     var configDir = ""
     var folder = ""
@@ -103,7 +106,7 @@ nonisolated struct Harness: Hashable, Identifiable {
 extension Harness: Decodable {
     enum CodingKeys: String, CodingKey {
         case id, kind, name, title, icon, installed, order, command, settings, args, folder
-        case configDir = "config_dir"
+        case configDir = "config_dir", fanOutSettings = "fanout_settings"
     }
 
     init(from decoder: Decoder) throws {
@@ -117,6 +120,7 @@ extension Harness: Decodable {
         order = try c.decodeIfPresent(Int.self, forKey: .order) ?? 0
         command = try c.decodeIfPresent(String.self, forKey: .command) ?? ""
         settings = try c.decodeIfPresent([String: [String]].self, forKey: .settings) ?? [:]
+        fanOutSettings = try c.decodeIfPresent([String: [String]].self, forKey: .fanOutSettings) ?? [:]
         args = try c.decodeIfPresent([String].self, forKey: .args) ?? []
         configDir = try c.decodeIfPresent(String.self, forKey: .configDir) ?? ""
         folder = try c.decodeIfPresent(String.self, forKey: .folder) ?? ""
@@ -188,6 +192,7 @@ extension Harness: Decodable {
         var settings: [String: [String]]? = nil
         var args: [String]? = nil
         var config_dir: String? = nil
+        var fanout_settings: [String: [String]]? = nil
     }
 
     /// Adds a harness, then lists them again; done gets the new one, or why not.

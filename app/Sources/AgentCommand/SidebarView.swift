@@ -44,6 +44,12 @@ struct SidebarView: View {
     var clearArchive: () -> Void = {}
     /// Asks for a new workspace's name, description, path and links, on this Mac.
     var newWorkspace: () -> Void = {}
+    /// Opens the New Fan-out form.
+    var newFanOut: () -> Void = {}
+    /// Opens the form that runs a fan-out's prompt in more harnesses.
+    var fanOutAgain: (SessionGroup) -> Void = { _ in }
+    /// Shows a fan-out's prompt.
+    var showFanOutPrompt: (SessionGroup) -> Void = { _ in }
     /// Asks for a workspace's new name, description, path and links.
     var editWorkspace: (Workspace) -> Void = { _ in }
     /// Asks, then archives a workspace, its groups and its sessions.
@@ -77,6 +83,7 @@ struct SidebarView: View {
             Divider()
             Button("New Group…") { newGroup([]) }
             Button("New Folder…") { newFolder([]) }
+            Button("New Fan-out…") { newFanOut() }
             Button("New Workspace…") { newWorkspace() }
         } label: {
             Text(store.options.mode == .groups ? "groups ▾" : "list ▾").font(AppFont.ui(11)).foregroundStyle(theme.dim)
@@ -214,6 +221,12 @@ struct SidebarView: View {
                     Button("Focus") { store.focusGroup(group.key) }
                 }
                 groupMuteButton(group)
+                if group.isFanOut {
+                    // Only this Mac's: the form starts sessions here.
+                    if group.host.isEmpty { Button("Fan Out to Another Harness…") { fanOutAgain(group) } }
+                    Button("Show Prompt…") { showFanOutPrompt(group) }
+                    Divider()
+                }
                 // A schedule group's name is its job's, and its runs start in
                 // the job's folder: the job says both.
                 if !group.isSchedule { Button("Rename…") { renameGroup(group) } }

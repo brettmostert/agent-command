@@ -107,6 +107,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 purge: { [weak self] session in self?.purge(session) },
                 clearArchive: { [weak self] in self?.clearArchive() },
                 newWorkspace: { [weak self] in self?.showWorkspaceForm(nil) },
+                newFanOut: { [weak self] in self?.showNewFanOut() },
+                fanOutAgain: { [weak self] group in self?.showFanOutAgain(group) },
+                showFanOutPrompt: { [weak self] group in self?.showFanOutPrompt(group) },
                 editWorkspace: { [weak self] workspace in self?.showWorkspaceForm(workspace) },
                 archiveWorkspace: { [weak self] workspace in self?.archiveWorkspace(workspace.key) },
                 unarchiveIntoNewWorkspace: { [weak self] session in
@@ -116,6 +119,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     self?.showWorkspaceForm(nil) { self?.store.unarchiveGroup(group.key, sessions: true, into: $0.key) }
                 }
             ))
+        store.confirmLeavingFanOut = { [weak self] sessions, fanOut in
+            self?.confirm(Palette.leaveFanOutPrompt(sessions, fanOut), button: "Move Out") ?? false
+        }
         store.onUnarchiveClash = { [weak self] group, sessions, name in self?.askUnarchiveName(group, sessions: sessions, suggested: name) }
         store.onUnarchiveWorkspaceClash = { [weak self] workspace, sessions, name in
             self?.askUnarchiveWorkspaceName(workspace, sessions: sessions, suggested: name)
@@ -228,6 +234,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             // Opens a session's transcript, to check how it reads.
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
                 if let session = self.store.session(id: args[flag + 1]) { self.showTranscript(session) }
+            }
+        }
+        if args.contains("--open-fan-out") {
+            // The New Fan-out form, to check how it looks and starts; with
+            // --select-group <key>, from that group's header.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                if let flag = args.firstIndex(of: "--select-group"), flag + 1 < args.count { self.store.selectGroup(args[flag + 1]) }
+                self.showNewFanOut()
             }
         }
         if args.contains("--open-themes") {
@@ -661,6 +675,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             self?.store.clearMarks()
             self?.closePopup()
         })
+    }
+
+    /// The New Fan-out form, for the group or folder you're in on this Mac.
+    private func showNewFanOut() {
+        let draft = FanOutDraft(selected: store.selectedGroupKey.flatMap { store.group(key: $0) }, groups: store.groups,
+                                workspace: store.contextWorkspace, session: store.selected, fallback: lastFolder?.path ?? NSHomeDirectory(),
+                                harnesses: FanOutDraft.startingHarnesses(Harness.agents), worktreesSetting: HostSettings.shared.string("worktrees.folder"))
+        showFanOutForm(draft)
+    }
+
+    /// The form that runs a fan-out's prompt in more harnesses.
+    private func showFanOutAgain(_ group: SessionGroup) {
+        showFanOutForm(FanOutDraft(adding: group, harnesses: FanOutDraft.startingHarnesses(Harness.agents)))
+    }
+
+    private func showFanOutForm(_ draft: FanOutDraft) {
+        closePopup()
+        showMainWindow()
+        showPopup(FanOutFormView(
+            draft: draft,
+            close: { [weak self] in self?.closePopup() },
+            choosePath: { [weak self] start, title, done in self?.choosePath(on: "", start: start, title: title, done) },
+            start: { [weak self] draft, inRepo, done in self?.startFanOut(draft, inRepo: inRepo, done: done) }))
+    }
+
+    /// Starts what the fan-out form says: saves the defaults it was asked to,
+    /// then makes the fan-out, or adds to it. The form closes once it starts.
+    private func startFanOut(_ draft: FanOutDraft, inRepo: Bool, done: @escaping (String?) -> Void) {
+        for save in draft.defaultSaves { HarnessList.shared.update(save) { _ in } }
+        if let place = draft.placeSetting(inRepo: inRepo) {
+            HostSettings.shared.set(["worktrees.folder": .string(place)]) { [weak self] failed in
+                self?.store.report("Couldn't save where worktrees go: \(failed)")
+            }
+        }
+        let finished: (String?) -> Void = { [weak self] failed in
+            if failed == nil { self?.closePopup() }
+            done(failed)
+        }
+        if let add = draft.addRequest {
+            store.addToFanOut(add, done: finished)
+        } else {
+            store.startFanOut(draft.newRequest(inRepo: inRepo, stateDir: DaemonPaths.stateDir(ProcessInfo.processInfo.environment)), done: finished)
+        }
+    }
+
+    private func showFanOutPrompt(_ group: SessionGroup) {
+        closePopup()
+        showMainWindow()
+        showPopup(FanOutPromptView(group: group, close: { [weak self] in self?.closePopup() }))
     }
 
     /// Another group has taken an archived group's name: ask for a new one,
@@ -1558,6 +1621,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case .chooseHarness: chooseHarness()
         case .resume: resumeSession()
         case .newGroup(let sessions): showNewGroup(sessions)
+        case .newFanOut: showNewFanOut()
         case .moveToGroup(let sessions, let group):
             store.moveSessions(sessions.map(\.id), to: group)
             store.clearMarks()

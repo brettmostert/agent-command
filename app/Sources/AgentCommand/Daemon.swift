@@ -149,6 +149,9 @@ nonisolated struct FanOut: Codable, Equatable {
     var prompt = ""
     var dir = ""
     var worktree = false
+    /// Where its worktrees go, as worktrees.folder says ("beside", "inside"
+    /// or a folder): "" is that setting's.
+    var worktreeFolder = ""
     var runs: [Run] = []
 
     /// One of its sessions: its harness, and the settings it started with in
@@ -176,8 +179,8 @@ nonisolated struct FanOut: Codable, Equatable {
         }
     }
 
-    init(prompt: String, dir: String, worktree: Bool = false, runs: [Run] = []) {
-        (self.prompt, self.dir, self.worktree, self.runs) = (prompt, dir, worktree, runs)
+    init(prompt: String, dir: String, worktree: Bool = false, worktreeFolder: String = "", runs: [Run] = []) {
+        (self.prompt, self.dir, self.worktree, self.worktreeFolder, self.runs) = (prompt, dir, worktree, worktreeFolder, runs)
     }
 
     init(from decoder: Decoder) throws {
@@ -185,10 +188,11 @@ nonisolated struct FanOut: Codable, Equatable {
         prompt = try c.decodeIfPresent(String.self, forKey: .prompt) ?? ""
         dir = try c.decodeIfPresent(String.self, forKey: .dir) ?? ""
         worktree = try c.decodeIfPresent(Bool.self, forKey: .worktree) ?? false
+        worktreeFolder = try c.decodeIfPresent(String.self, forKey: .worktreeFolder) ?? ""
         runs = try c.decodeIfPresent([Run].self, forKey: .runs) ?? []
     }
 
-    enum CodingKeys: String, CodingKey { case prompt, dir, worktree, runs }
+    enum CodingKeys: String, CodingKey { case prompt, dir, worktree, runs, worktreeFolder = "worktree_folder" }
 }
 
 nonisolated struct SessionGroup: Decodable, Identifiable, Equatable {

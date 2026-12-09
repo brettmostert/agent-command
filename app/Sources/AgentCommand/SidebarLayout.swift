@@ -319,6 +319,21 @@ enum SidebarLayout {
 
     /// The key that names no group on a host, in a workspace ("" for its
     /// own), for drops and the Archived section.
+    /// The sessions a move to the group keyed to (nil: none) takes out of a
+    /// fan-out, for good, with each fan-out, in the order they're found.
+    static func leavingFanOuts(_ sessions: [Session], to key: String?, groups: [SessionGroup]) -> [(fanOut: SessionGroup, sessions: [Session])] {
+        var out: [(fanOut: SessionGroup, sessions: [Session])] = []
+        for session in sessions {
+            guard let from = session.groupKey, from != key, let fanOut = groups.first(where: { $0.key == from }), fanOut.isFanOut else { continue }
+            if let i = out.firstIndex(where: { $0.fanOut.key == from }) {
+                out[i].sessions.append(session)
+            } else {
+                out.append((fanOut, [session]))
+            }
+        }
+        return out
+    }
+
     nonisolated static func noGroupKey(_ host: String, workspace: String = "") -> String {
         "nogroup:" + host + (workspace.isEmpty ? "" : "\u{1E}" + workspace)
     }

@@ -78,7 +78,7 @@ func (d *Daemon) harnessOf(ctx context.Context, id string) *core.Harness {
 func (d *Daemon) wireHarness(h core.Harness) ipc.Harness {
 	w := ipc.Harness{Type: ipc.EntityHarness, ID: h.ID, Name: h.Name, Kind: h.Kind, Title: core.KindTitle(h.Kind),
 		Icon: harnessIcon(h.Kind), Order: h.Order, Installed: d.installed(h), Command: h.Command, Settings: h.Settings,
-		Args: h.Args, ConfigDir: h.ConfigDir}
+		Args: h.Args, ConfigDir: h.ConfigDir, FanOutSettings: h.FanOutSettings}
 	if h.Kind == core.HarnessClaude {
 		w.Folder = d.claudeDir(h)
 	}
@@ -216,6 +216,16 @@ func (d *Daemon) saveHarness(ctx context.Context, data json.RawMessage, add bool
 			return nil, coded(errcode.Invalid, "%s", strings.TrimSuffix(msg, "."))
 		}
 		h.Settings = harness.Tidy(*r.Settings)
+	}
+	if r.FanOutSettings != nil {
+		settings := harness.SettingsFor(h.Kind)
+		if err := harness.CheckSettings(settings, *r.FanOutSettings); err != nil {
+			return nil, coded(errcode.Invalid, "for fan-outs: %v", err)
+		}
+		if msg := d.checkHarnessFlags(h, settings, *r.FanOutSettings); msg != "" {
+			return nil, coded(errcode.Invalid, "for fan-outs: %s", strings.TrimSuffix(msg, "."))
+		}
+		h.FanOutSettings = harness.Tidy(*r.FanOutSettings)
 	}
 	if r.Args != nil {
 		args := slices.DeleteFunc(slices.Clone(*r.Args), func(a string) bool { return strings.TrimSpace(a) == "" })
