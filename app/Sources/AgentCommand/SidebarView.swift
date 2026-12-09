@@ -50,6 +50,8 @@ struct SidebarView: View {
     var fanOutAgain: (SessionGroup) -> Void = { _ in }
     /// Shows a fan-out's prompt.
     var showFanOutPrompt: (SessionGroup) -> Void = { _ in }
+    /// Shows a fan-out's sessions side by side.
+    var sideBySide: (SessionGroup) -> Void = { _ in }
     /// Asks for a workspace's new name, description, path and links.
     var editWorkspace: (Workspace) -> Void = { _ in }
     /// Asks, then archives a workspace, its groups and its sessions.
@@ -225,6 +227,7 @@ struct SidebarView: View {
                     // Only this Mac's: the form starts sessions here.
                     if group.host.isEmpty { Button("Fan Out to Another Harness…") { fanOutAgain(group) } }
                     Button("Show Prompt…") { showFanOutPrompt(group) }
+                    Button("Side by Side") { sideBySide(group) }
                     Divider()
                 }
                 // A schedule group's name is its job's, and its runs start in

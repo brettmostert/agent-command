@@ -16,7 +16,7 @@ Run Claude Code and Antigravity sessions, and terminals, side by side, in a nati
 - **Sessions that last:** closing a pane or quitting the app only detaches. Archiving ends a session, and agents can be unarchived and resumed.
 - **The archive clears itself:** what's been archived for 14 days is deleted, or clear it yourself. An agent's conversation is kept, so it can still be resumed.
 - **Live status** for every session, even an agent you start by typing `claude` in a terminal.
-- **Panes and sets:** split sessions to any depth. Sessions made from splits stay together as a set.
+- **Panes and sets:** split sessions to any depth. Sessions made from splits stay together as a set. Side by side (⌃⌘B) shows a fan-out's sessions, or the ones you mark, in equal columns, then goes back to what you had.
 - **Terminals** sit beside agent sessions, and last the same way.
 - **Sessions that start sessions:** `acmd new` run inside a session, by you or its agent, starts the new one in the same group, under the session that started it.
 - **Harnesses:** run agents in Claude or Antigravity. Each harness has its own program, settings, other arguments and, for Claude, its own config folder, so two can use different accounts. Its settings are the flags used every day: the model, the effort, the permission mode, extra folders, skipping permissions and, for Antigravity, its sandbox. Any other flag goes in its other arguments.

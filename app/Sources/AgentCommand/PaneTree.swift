@@ -56,6 +56,23 @@ nonisolated struct PaneTree: Codable, Equatable {
         hidden = try container.decodeIfPresent(Set<String>.self, forKey: .hidden) ?? []
     }
 
+    /// The sessions in equal columns, left to right, with focus on the one
+    /// named, else the first. Each split gives its first column its share of
+    /// what's left: a third, then a half.
+    static func columns(_ sessions: [String], focus: String? = nil) -> PaneTree {
+        var tree = PaneTree()
+        guard !sessions.isEmpty else { return tree }
+        let ids = sessions.map { _ in UUID().uuidString }
+        func node(_ from: Int) -> PaneNode {
+            let leaf = PaneNode.leaf(id: ids[from], session: sessions[from])
+            guard from < sessions.count - 1 else { return leaf }
+            return .split(direction: .right, ratio: 1 / Double(sessions.count - from), first: leaf, second: node(from + 1))
+        }
+        tree.root = node(0)
+        tree.focused = ids[focus.flatMap { sessions.firstIndex(of: $0) } ?? 0]
+        return tree
+    }
+
     /// Every pane, shown or hidden.
     var leaves: [(id: String, session: String?)] { Self.leaves(root) }
 

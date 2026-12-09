@@ -56,6 +56,8 @@ nonisolated enum PaletteAction: Equatable {
     case closePane
     case focus(FocusDirection)
     case equalizePanes
+    /// Shows the marked sessions, or the fan-out's, side by side; or goes back.
+    case sideBySide
     /// A Ghostty binding run on the pane that's showing.
     case screen(binding: String)
     case inbox
@@ -122,6 +124,9 @@ struct PaletteState {
     /// What this app has muted.
     var muted = MuteList()
     var paneCount = 0
+    /// Whether side by side is showing, and how many sessions it would show.
+    var sideBySide = false
+    var sideBySideCount = 0
     /// Whether a terminal is showing, for the Screen commands.
     var showsScreen = false
     var speechOn = false
@@ -265,6 +270,12 @@ enum Palette {
                 list.append(PaletteEntry(section: "Panes", title: title, shortcut: shortcut, action: .focus(direction)))
             }
             list.append(PaletteEntry(section: "Panes", title: "Equalize panes", shortcut: keys.label(.equalize), action: .equalizePanes))
+        }
+        if state.sideBySide {
+            list.append(PaletteEntry(section: "Panes", title: "Leave side by side", shortcut: keys.label(.sideBySide), action: .sideBySide))
+        } else if state.sideBySideCount > 1 {
+            list.append(PaletteEntry(section: "Panes", title: "Side by side (\(state.sideBySideCount) sessions)", shortcut: keys.label(.sideBySide),
+                                     action: .sideBySide))
         }
         if state.showsScreen {
             for command in screenCommands {
