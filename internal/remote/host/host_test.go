@@ -255,10 +255,10 @@ func TestAuthorizedClient(t *testing.T) {
 		t.Errorf("logs:\n%s", logs)
 	}
 	_ = c.Close()
-	eventually(t, "the disconnect", func() bool { return f.h.Status().Connected == 0 })
-	if !strings.Contains(f.logs.String(), "disconnected") {
-		t.Errorf("logs lack the disconnect:\n%s", f.logs)
-	}
+	// The count drops before the line is logged: wait for both.
+	eventually(t, "the disconnect", func() bool {
+		return f.h.Status().Connected == 0 && strings.Contains(f.logs.String(), "disconnected")
+	})
 }
 
 func TestUnknownClientApproved(t *testing.T) {
