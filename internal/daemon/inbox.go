@@ -204,11 +204,10 @@ func answerKeys(it *core.InboxItem, s *core.Session, a ipc.InboxAnswer) ([][]byt
 		if s.Status != core.StatusDone && s.Status != core.StatusError {
 			return nil, errors.New("the session is busy: go to it to reply")
 		}
-		text := strings.ReplaceAll(a.Text, "\x1b", "")
-		if strings.TrimSpace(text) == "" {
+		if strings.TrimSpace(stripEscapes(a.Text)) == "" {
 			return nil, errors.New("the reply is empty")
 		}
-		return [][]byte{[]byte("\x1b[200~" + text + "\x1b[201~"), []byte("\r")}, nil
+		return promptKeys(a.Text), nil
 	}
 }
 

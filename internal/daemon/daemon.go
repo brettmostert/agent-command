@@ -614,11 +614,22 @@ func (d *Daemon) run(ctx context.Context, req ipc.Request) (any, error) {
 const layoutKey = "layout"
 
 // ApplyHook parses a hook event, finds or creates its session, applies the
-// state machine and persists the result.
+// state machine and persists the result. Claude's first hook says it's ready
+// for a held first prompt, which is typed in then, before the hook returns.
 func (d *Daemon) ApplyHook(ctx context.Context, ev ipc.HookEvent) error {
+	ready, err := d.applyHook(ctx, ev)
+	if ready != "" {
+		d.releasePrompt(ready)
+	}
+	return err
+}
+
+// applyHook is ApplyHook with d.mu held. ready is the session whose agent is now
+// ready for its first prompt ("" for none).
+func (d *Daemon) applyHook(ctx context.Context, ev ipc.HookEvent) (ready string, err error) {
 	e, err := core.ParseHook(ev.Name, ev.Payload, ev.At)
 	if err != nil {
-		return err
+		return "", err
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -627,29 +638,29 @@ func (d *Daemon) ApplyHook(ctx context.Context, ev ipc.HookEvent) error {
 	switch {
 	case e.Kind == core.EventSetupFailed: // its own host's: no agent ran
 		if sess == nil {
-			return nil
+			return "", nil
 		}
 	case sess != nil && sess.IsTerminal():
 		if !sess.TakeAgentEvent(e, ev.Context.ClaudePid) {
-			return nil
+			return "", nil
 		}
 	case sess != nil:
 		if !sess.FollowConversation(e) {
-			return nil
+			return "", nil
 		}
 	case core.IsAntigravityHook(ev.Name):
 		// agy only reports for the session it runs in; a row of its own would
 		// be taken for a Claude conversation.
-		return nil
+		return "", nil
 	default:
 		// A Claude acmd didn't start makes no session: only one it knows
 		// already, by its conversation, is followed.
 		sess, err = d.store.SessionByClaudeID(ctx, e.SessionID)
 		if errors.Is(err, store.ErrNotFound) {
-			return nil
+			return "", nil
 		}
 		if err != nil {
-			return err
+			return "", err
 		}
 	}
 	tr := core.Apply(sess, e)
@@ -677,10 +688,13 @@ func (d *Daemon) ApplyHook(ctx context.Context, ev ipc.HookEvent) error {
 		})
 	})
 	if err != nil {
-		return err
+		return "", err
 	}
 	d.transition(sess, tr) // after the commit: a notice for a change that was saved
-	return nil
+	if e.Kind == core.HookSessionStart && sess.HarnessKind == core.HarnessClaude && d.holdingPrompt(sess.ID) {
+		ready = sess.ID
+	}
+	return ready, nil
 }
 
 // hostedSessionOf is the session a hook's agent runs in, if it names one. This holds

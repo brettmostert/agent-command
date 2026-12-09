@@ -151,6 +151,17 @@ func (d *Daemon) hostSession(ctx context.Context, req ipc.NewRequest) (*core.Ses
 		ClaudeSession: s.ClaudeSessionID, Setup: setup}
 	if req.Resume != "" {
 		host.ClaudeSession, host.Resume = "", req.Resume
+	} else if req.Prompt != "" && holdsPrompt(kind) {
+		// Typed in once the agent is ready, past any trust dialog (heldprompt.go).
+		if err := d.holdPrompt(s.ID, req.Prompt); err != nil {
+			d.mu.Lock()
+			_ = d.store.DeleteSession(ctx, s.ID)
+			d.forget(s.ID)
+			d.mu.Unlock()
+			discard()
+			return nil, err
+		}
+		host.Prompt = ""
 	}
 	if err := d.startHost(ctx, host); err != nil {
 		d.mu.Lock()
@@ -198,6 +209,7 @@ func (d *Daemon) resumeHosted(ctx context.Context, s *core.Session, prompt strin
 		return nil, fmt.Errorf("this session runs on %s: resume it there", s.Host)
 	}
 	if !term.Running(d.cfg.Paths.HostSocket(s.ID)) {
+		d.dropPrompt(s.ID) // it was for the launch that ended
 		h, err := d.harnessForSession(ctx, s)
 		if err != nil {
 			return nil, err
@@ -226,6 +238,7 @@ func (d *Daemon) resumeHosted(ctx context.Context, s *core.Session, prompt strin
 func (d *Daemon) stopHost(s *core.Session) {
 	if s.Kind == core.KindHosted && !s.OnHost() { // a host's session is its own
 		_ = term.Kill(d.cfg.Paths.HostSocket(s.ID)) // not running: fine
+		d.dropPrompt(s.ID)                          // it was for this launch
 	}
 }
 

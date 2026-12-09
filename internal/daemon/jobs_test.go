@@ -243,7 +243,7 @@ func TestScheduledRuns(t *testing.T) {
 		t.Fatalf("run: %+v", run)
 	}
 	reqs := fh.requests()
-	if len(reqs) != 1 || reqs[0].Prompt != j.Prompt || reqs[0].Dir != dir || reqs[0].Name != "Morning brief" ||
+	if len(reqs) != 1 || reqs[0].Prompt != "" || heldPrompt(d.cfg.Paths, reqs[0].ID) != j.Prompt || reqs[0].Dir != dir || reqs[0].Name != "Morning brief" ||
 		!slices.Equal(sessionArgs(reqs[0]), []string{"--model", "opus", "--effort", "high", "--chrome"}) {
 		t.Errorf("host: %+v, args %q", reqs, sessionArgs(reqs[0]))
 	}
@@ -580,7 +580,7 @@ func TestRunAntigravityJob(t *testing.T) {
 		t.Fatalf("run: %+v", run)
 	}
 	r := fh.requests()
-	if len(r) != 1 || r[0].Kind != core.HarnessAntigravity || r[0].Prompt != job.Prompt || r[0].ClaudeSession != "" ||
+	if len(r) != 1 || r[0].Kind != core.HarnessAntigravity || r[0].Prompt != "" || heldPrompt(d.cfg.Paths, r[0].ID) != job.Prompt || r[0].ClaudeSession != "" ||
 		!slices.Equal(sessionArgs(r[0]), []string{"--effort", "high", "--mode", "accept-edits"}) {
 		t.Errorf("host: %+v", r)
 	}

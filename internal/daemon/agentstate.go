@@ -28,6 +28,12 @@ func (d *Daemon) agentStateOnce(ctx context.Context) (bool, error) {
 	for _, s := range sessions {
 		if s.IsAntigravity() && s.Kind == core.KindHosted && !s.OnHost() && !s.Stopped() && s.Status != core.StatusArchived {
 			if st, ok := d.cfg.HostAgent(s.ID); ok && st.Seq > 0 {
+				// Idle comes once agy is past its trust and sign-in screens: ready
+				// for a held first prompt. It can say done straight after, before a
+				// poll sees the idle.
+				if st.State == "idle" || st.State == "done" {
+					d.releasePrompt(s.ID)
+				}
 				reports[s.ID] = st
 				if st.Seq != seen[s.ID] && st.State == "blocked" && d.cfg.HostScreen != nil {
 					if text, ok := d.cfg.HostScreen(s.ID); ok {

@@ -124,3 +124,19 @@ private func widths(_ tree: PaneTree) -> [CGFloat] {
     p.equalize()
     #expect(widths(p.current) == [300, 300] && p.shown == p.current)
 }
+
+// The sidebar's menus offer Leave Side by Side while it shows: the store follows
+// the panes.
+@MainActor @Test func theStoreKnowsWhenSideBySideShows() throws {
+    try isolateFromTheRealDaemon()
+    let store = SessionStore()
+    var sets = PaneSets()
+    store.reflect(selected: nil, visible: [], closed: [], sideBySide: sets.sideBySide != nil)
+    #expect(!store.showsSideBySide)
+    sets.showSideBySide(["a", "b"], focus: nil)
+    store.reflect(selected: sets.shown.focusedSession, visible: sets.shown.visibleSessions, closed: [], sideBySide: sets.sideBySide != nil)
+    #expect(store.showsSideBySide)
+    sets.leaveSideBySide()
+    store.reflect(selected: nil, visible: [], closed: [], sideBySide: sets.sideBySide != nil)
+    #expect(!store.showsSideBySide)
+}

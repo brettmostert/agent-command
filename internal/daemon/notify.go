@@ -133,6 +133,7 @@ func (d *Daemon) addNotice(no ipc.Notice) {
 // forget drops what the notifier keeps about a session that has been deleted.
 // Call with d.mu held.
 func (d *Daemon) forget(id string) {
+	d.dropPrompt(id)
 	if n := d.notify; n != nil {
 		delete(n.busySince, id)
 		delete(n.last, id)

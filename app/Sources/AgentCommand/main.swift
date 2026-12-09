@@ -111,6 +111,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 fanOutAgain: { [weak self] group in self?.showFanOutAgain(group) },
                 showFanOutPrompt: { [weak self] group in self?.showFanOutPrompt(group) },
                 sideBySide: { [weak self] group in self?.showSideBySide(of: group) },
+                leaveSideBySide: { [weak self] in self?.pane?.leaveSideBySide() },
                 editWorkspace: { [weak self] workspace in self?.showWorkspaceForm(workspace) },
                 archiveWorkspace: { [weak self] workspace in self?.archiveWorkspace(workspace.key) },
                 unarchiveIntoNewWorkspace: { [weak self] session in
@@ -409,7 +410,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func reflect(_ sets: PaneSets) {
         store.reflect(
             selected: sets.shown.focusedSession, visible: sets.shown.visibleSessions,
-            closed: sets.closedSessions)
+            closed: sets.closedSessions, sideBySide: sets.sideBySide != nil)
     }
 
     /// Takes a session out of its set, in the daemon. Its pane goes now; the
@@ -710,8 +711,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 self?.store.report("Couldn't save where worktrees go: \(failed)")
             }
         }
-        let finished: (String?) -> Void = { [weak self] failed in
-            if failed == nil { self?.closePopup() }
+        // Its sessions show side by side, so a trust dialog shows where you
+        // answer it: each prompt is typed in once its agent is past it.
+        let finished: (String?, [String]) -> Void = { [weak self] failed, shown in
+            if failed == nil {
+                self?.closePopup()
+                if shown.count > 1 { self?.pane?.showSideBySide(shown, focus: shown.first) }
+            }
             done(failed)
         }
         if let add = draft.addRequest {
