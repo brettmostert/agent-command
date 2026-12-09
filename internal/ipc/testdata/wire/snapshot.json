@@ -188,7 +188,7 @@
               "model": [
                 "opus"
               ],
-              "permission_mode": [
+              "permission-mode": [
                 "auto"
               ]
             }
@@ -344,6 +344,14 @@
       "args": [
         "--chrome"
       ],
+      "fanout_settings": {
+        "model": [
+          "opus"
+        ],
+        "permission-mode": [
+          "auto"
+        ]
+      },
       "config_dir": "~/.claude-work",
       "folder": "/Users/me/.claude-work"
     },

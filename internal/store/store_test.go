@@ -811,11 +811,12 @@ func TestNoDefaultGroupMigration(t *testing.T) {
 // earlier migrations.
 var undoWorkspaces = []string{
 	`ALTER TABLE sessions DROP COLUMN worktree`, `ALTER TABLE groups DROP COLUMN worktree_setup`, // 0033
-	`ALTER TABLE sessions DROP COLUMN parent_session`, // 0034
-	`ALTER TABLE groups DROP COLUMN fanout`,           // 0035
-	`ALTER TABLE harnesses DROP COLUMN settings`,      // 0032
-	`ALTER TABLE sessions DROP COLUMN subagents`,      // 0031
-	`ALTER TABLE inbox_items DROP COLUMN answer`,      // 0030
+	`ALTER TABLE sessions DROP COLUMN parent_session`,   // 0034
+	`ALTER TABLE harnesses DROP COLUMN fanout_settings`, // 0036
+	`ALTER TABLE groups DROP COLUMN fanout`,             // 0035
+	`ALTER TABLE harnesses DROP COLUMN settings`,        // 0032
+	`ALTER TABLE sessions DROP COLUMN subagents`,        // 0031
+	`ALTER TABLE inbox_items DROP COLUMN answer`,        // 0030
 	`DROP TABLE workspaces`, `DROP INDEX groups_workspace`, `DROP INDEX sessions_workspace`, `DROP INDEX groups_live_name`,
 	`CREATE UNIQUE INDEX groups_live_name ON groups (lower(name)) WHERE archived_at = 0 AND job_id = ''`,
 	`ALTER TABLE groups DROP COLUMN workspace_id`, `ALTER TABLE sessions DROP COLUMN workspace_id`,

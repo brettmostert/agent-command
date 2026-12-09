@@ -2949,6 +2949,15 @@
           },
           "type": "array"
         },
+        "fanout_settings": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": "object"
+        },
         "config_dir": {
           "type": "string"
         },
@@ -3013,6 +3022,15 @@
         },
         "config_dir": {
           "type": "string"
+        },
+        "fanout_settings": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": "object"
         }
       },
       "type": "object"

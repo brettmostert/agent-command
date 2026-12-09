@@ -31,6 +31,9 @@ final class SessionStore {
     /// Sessions in a set whose pane is closed.
     private(set) var closedIDs: Set<String> = []
     private(set) var problem: String?
+    /// Asked before sessions leave a fan-out, which is for good: the sessions
+    /// and the fan-out. False keeps them where they are; with none, they move.
+    @ObservationIgnored var confirmLeavingFanOut: (([Session], SessionGroup) -> Bool)?
     /// The Inbox's queue: what's left to deal with, in arrival order.
     var queue: [InboxItem] = []
     /// Covers the panes, so you're not looking at what they show.
@@ -908,6 +911,7 @@ final class SessionStore {
     func createGroup(_ name: String, path: String? = nil, moving ids: [String] = [], on host: String = "", workspace: String? = nil,
                      made: @escaping (SessionGroup) -> Void = { _ in }) {
         let moving = targets(ids)
+        guard mayLeaveFanOuts(moving, to: nil) else { return }
         let host = moving.first?.host ?? host
         let space = workspace ?? ids.first.flatMap { session(id: $0)?.workspaceID }
             ?? contextWorkspace.flatMap { $0.host == host ? $0.id : nil }
@@ -1064,9 +1068,44 @@ final class SessionStore {
             return
         }
         let moving = targets(ids).filter { ($0.host ?? "") == host }
-        guard !moving.isEmpty else { return }
+        guard !moving.isEmpty, mayLeaveFanOuts(moving, to: groupID.map { SessionGroup.key(host, $0) }) else { return }
         mutateGroup(GroupMutation(kind: "session.move", on: host, group_id: groupID, targets: moving, workspace_id: space),
                     failure: "Couldn't move the sessions")
+    }
+
+    /// Whether moving sessions to the group keyed to (nil: none) goes ahead:
+    /// those leaving a fan-out are asked about first.
+    private func mayLeaveFanOuts(_ moving: [Target], to key: String?) -> Bool {
+        let leaving = sessions.filter { s in moving.contains { $0.id == s.id && ($0.host ?? "") == (s.host ?? "") } }
+        return SidebarLayout.leavingFanOuts(leaving, to: key, groups: groups).allSatisfy { confirmLeavingFanOut?($0.sessions, $0.fanOut) ?? true }
+    }
+
+    /// Shows why something didn't work, as the store's own failures do.
+    func report(_ problem: String) { self.problem = problem }
+
+    /// Makes a fan-out and starts a session in it for each run (fanout.new).
+    /// The first session is selected, and the runs that didn't start are the
+    /// app's problem. done gets why nothing started, or nil.
+    func startFanOut(_ request: FanOutRequest, done: @escaping (String?) -> Void) { sendFanOut("fanout.new", request, done) }
+
+    /// Runs a fan-out's prompt in more harnesses (fanout.add), as startFanOut.
+    func addToFanOut(_ request: FanOutAddRequest, done: @escaping (String?) -> Void) { sendFanOut("fanout.add", request, done) }
+
+    private func sendFanOut(_ op: String, _ body: some Encodable & Sendable, _ done: @escaping (String?) -> Void) {
+        queued(op, { conn in
+            let result: FanOutResult = try conn.call(op, body)
+            return result
+        }) { result in
+            switch result {
+            case .success(let answer):
+                answer.sessions.forEach(self.adopt)
+                if let first = answer.sessions.first { self.selectedID = first.id }
+                if let failed = answer.failureText { self.problem = failed }
+                done(nil)
+            case .failure(let error):
+                done(errorText(error))
+            }
+        }
     }
 
     /// Takes sessions out of their group: each to its own host's no group.

@@ -51,7 +51,7 @@ func sampleSnapshot() Snapshot {
 		// A fan-out inside g1: one prompt in two harnesses, each in a worktree.
 		{ID: "fo1", Name: "fix login", Color: "blue", SortKey: 20, ParentID: "g1", WorkspaceID: core.DefaultWorkspace, CreatedAt: at,
 			FanOut: &core.FanOut{Prompt: "Fix the login bug", Dir: "/w/api", Worktree: true, Runs: []core.FanOutRun{
-				{SessionID: "s6", HarnessID: "h-work", HarnessKind: core.HarnessClaude, Settings: map[string][]string{"model": {"opus"}, "permission_mode": {"auto"}}},
+				{SessionID: "s6", HarnessID: "h-work", HarnessKind: core.HarnessClaude, Settings: map[string][]string{"model": {"opus"}, "permission-mode": {"auto"}}},
 				{SessionID: "s7", HarnessKind: core.HarnessAntigravity}}}},
 	}
 	workspaces := []*core.Workspace{
@@ -85,7 +85,8 @@ func sampleSnapshot() Snapshot {
 			{Type: EntityHarness, ID: "h-claude", Name: "Claude", Kind: core.HarnessClaude, Title: "Claude", Icon: "claude", Order: 1, Installed: true, Folder: "/Users/me/.claude"},
 			{Type: EntityHarness, ID: "h-work", Name: "Work", Kind: core.HarnessClaude, Title: "Claude", Icon: "claude", Order: 2, Installed: true,
 				Settings: map[string][]string{"model": {"opus"}, "add-dir": {"~/docs"}, "skip-permissions": {"on"}},
-				Args:     []string{"--chrome"}, ConfigDir: "~/.claude-work", Folder: "/Users/me/.claude-work"},
+				Args:     []string{"--chrome"}, ConfigDir: "~/.claude-work", Folder: "/Users/me/.claude-work",
+				FanOutSettings: map[string][]string{"model": {"opus"}, "permission-mode": {"auto"}}},
 			{Type: EntityHarness, ID: "h-agy", Name: "Antigravity", Kind: core.HarnessAntigravity, Title: "Antigravity", Icon: "antigravity", Order: 3},
 		},
 		Settings: map[string]any{"speech.enabled": true, "remote.port": 7443},
@@ -123,6 +124,8 @@ func fixtures() map[string]any {
 			{Seq: 5, Kind: transcript.KindNote, Time: at, Text: "Interrupted"},
 			{Seq: 6, Kind: transcript.KindReply, Text: "Fixed."},
 		}, Subagents: sampleSubagents},
+		"fanout.json": FanOutResult{Group: snap.Groups[3], Sessions: []*Session{snap.Sessions[0]},
+			Failed: []FanOutFailure{{Harness: "Antigravity", Error: "Antigravity isn't installed on this host"}}},
 		"error.json": Response{Error: "build runs on studio, which can't send its screen yet", Code: CodeNotSupported},
 		// The daemon's hello: the version agreed, its range, and its ops.
 		"hello.json": Hello{Proto: 2, ProtoMin: 2, ProtoMax: 3, Version: "0.82.0", Pid: 42,
@@ -178,7 +181,7 @@ func checkNames(t *testing.T, file string, b []byte) {
 				if !snake.MatchString(k) {
 					t.Errorf("%s: %s.%s isn't snake_case", file, path, k)
 				}
-				if k == "settings" {
+				if k == "settings" || k == "fanout_settings" {
 					continue
 				}
 				walk(path+"."+k, e)

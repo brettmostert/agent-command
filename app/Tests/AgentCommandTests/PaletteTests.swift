@@ -13,9 +13,10 @@ private func entry(_ entries: [PaletteEntry], _ section: String, _ title: String
 @Test func paletteWithNothingShowingHasTheAppWideCommands() {
     let entries = Palette.entries(PaletteState())
     #expect(titles(entries, in: "New") == [
-        "Claude session", "Antigravity session", "Terminal", "New session…", "Resume a session…", "Group…", "Folder…",
+        "Claude session", "Antigravity session", "Terminal", "New session…", "Resume a session…", "Group…", "Folder…", "Fan-out…",
     ])
     #expect(entry(entries, "New", "Folder…")?.action == .newFolder([]))
+    #expect(entry(entries, "New", "Fan-out…")?.action == .newFanOut)
     #expect(entry(entries, "New", "Group…")?.action == .newGroup([]))
     #expect(entry(entries, "New", "Claude session")?.action == .newSession(harness: "kind:claude"))
     #expect(entry(entries, "New", "Claude session")?.shortcut == "⌘N")

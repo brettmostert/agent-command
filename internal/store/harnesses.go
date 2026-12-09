@@ -14,7 +14,7 @@ import (
 // "_" for a space.
 var ErrHarnessTaken = errors.New("another harness has that name")
 
-const harnessCols = `id, kind, name, position, command, args, settings, config_dir, created_at`
+const harnessCols = `id, kind, name, position, command, args, settings, config_dir, created_at, fanout_settings`
 
 // Harnesses lists the harnesses, in list order.
 func (s *Store) Harnesses(ctx context.Context) ([]core.Harness, error) {
@@ -47,11 +47,13 @@ func (s *Store) SaveHarness(ctx context.Context, h *core.Harness) error {
 	if err != nil {
 		return err
 	}
-	settings := []byte("{}")
-	if len(h.Settings) > 0 {
-		if settings, err = json.Marshal(h.Settings); err != nil {
-			return err
-		}
+	settings, err := settingsJSON(h.Settings)
+	if err != nil {
+		return err
+	}
+	fanOut, err := settingsJSON(h.FanOutSettings)
+	if err != nil {
+		return err
 	}
 	h.Name = strings.TrimSpace(h.Name)
 	slug := core.HarnessSlug(h.Name)
@@ -69,12 +71,12 @@ func (s *Store) SaveHarness(ctx context.Context, h *core.Harness) error {
 			if err := tx.QueryRowContext(ctx, `SELECT coalesce(max(position), 0) + 1 FROM harnesses`).Scan(&h.Order); err != nil {
 				return err
 			}
-			_, err = tx.ExecContext(ctx, `INSERT INTO harnesses (`+harnessCols+`, slug) VALUES (?,?,?,?,?,?,?,?,?,?)`,
-				h.ID, h.Kind, h.Name, h.Order, h.Command, string(args), string(settings), h.ConfigDir, ms(h.CreatedAt), slug)
+			_, err = tx.ExecContext(ctx, `INSERT INTO harnesses (`+harnessCols+`, slug) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+				h.ID, h.Kind, h.Name, h.Order, h.Command, string(args), settings, h.ConfigDir, ms(h.CreatedAt), fanOut, slug)
 			return err
 		}
-		res, err := tx.ExecContext(ctx, `UPDATE harnesses SET name = ?, slug = ?, command = ?, args = ?, settings = ?, config_dir = ? WHERE id = ?`,
-			h.Name, slug, h.Command, string(args), string(settings), h.ConfigDir, h.ID)
+		res, err := tx.ExecContext(ctx, `UPDATE harnesses SET name = ?, slug = ?, command = ?, args = ?, settings = ?, config_dir = ?, fanout_settings = ? WHERE id = ?`,
+			h.Name, slug, h.Command, string(args), settings, h.ConfigDir, fanOut, h.ID)
 		if err != nil {
 			return err
 		}
@@ -100,11 +102,11 @@ func (s *Store) RemoveHarness(ctx context.Context, id string) error {
 
 func scanHarness(row scanner) (*core.Harness, error) {
 	var (
-		h              core.Harness
-		args, settings string
-		created        int64
+		h                      core.Harness
+		args, settings, fanOut string
+		created                int64
 	)
-	err := row.Scan(&h.ID, &h.Kind, &h.Name, &h.Order, &h.Command, &args, &settings, &h.ConfigDir, &created)
+	err := row.Scan(&h.ID, &h.Kind, &h.Name, &h.Order, &h.Command, &args, &settings, &h.ConfigDir, &created, &fanOut)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -120,6 +122,18 @@ func scanHarness(row scanner) (*core.Harness, error) {
 	if err := json.Unmarshal([]byte(settings), &h.Settings); err != nil || len(h.Settings) == 0 {
 		h.Settings = nil
 	}
+	if err := json.Unmarshal([]byte(fanOut), &h.FanOutSettings); err != nil || len(h.FanOutSettings) == 0 {
+		h.FanOutSettings = nil
+	}
 	h.CreatedAt = fromMS(created)
 	return &h, nil
+}
+
+// settingsJSON is settings as a column keeps them: "{}" for none.
+func settingsJSON(settings map[string][]string) (string, error) {
+	if len(settings) == 0 {
+		return "{}", nil
+	}
+	b, err := json.Marshal(settings)
+	return string(b), err
 }

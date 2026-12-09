@@ -11,6 +11,13 @@ private func fixture(_ name: String) throws -> Data {
     return try Data(contentsOf: root.appendingPathComponent("internal/ipc/testdata/wire/\(name)"))
 }
 
+@Test func aFanOutsAnswerDecodesAsTheDaemonWritesIt() throws {
+    let answer = try JSONDecoder().decode(FanOutResult.self, from: fixture("fanout.json"))
+    #expect(answer.group?.isFanOut == true && answer.group?.name == "fix login" && answer.sessions.map(\.id) == ["s1"])
+    #expect(answer.failed == [FanOutResult.Failure(harness: "Antigravity", error: "Antigravity isn't installed on this host")])
+    #expect(answer.failureText == "Antigravity didn't start: Antigravity isn't installed on this host")
+}
+
 @Test func theSnapshotDecodesAsTheDaemonWritesIt() throws {
     let snap = try JSONDecoder().decode(Snapshot.self, from: fixture("snapshot.json"))
     let sessions = try #require(snap.sessions)
@@ -35,6 +42,7 @@ private func fixture(_ name: String) throws -> Data {
     // Harnesses, and each session's.
     let harnesses = try #require(snap.harnesses)
     #expect(harnesses.map(\.name) == ["Claude", "Work", "Antigravity"] && harnesses[1].configDir == "~/.claude-work" && !harnesses[2].installed)
+    #expect(harnesses[1].fanOutSettings == ["model": ["opus"], "permission-mode": ["auto"]] && harnesses[0].fanOutSettings.isEmpty)
     #expect(api.harnessID == "h-work" && api.harnessKind == "claude" && sessions[2].harnessKind == "terminal")
 
     let groups = try #require(snap.groups)
