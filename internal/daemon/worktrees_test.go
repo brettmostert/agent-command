@@ -52,7 +52,7 @@ func TestSessionInANewWorktree(t *testing.T) {
 	base := t.TempDir()
 	writeConfigFile(t, d, "[worktrees]\nfolder = \""+base+"\"\nsetup = \"make deps\"\n")
 
-	s, err := d.newSession(ctx, ipc.NewRequest{Cwd: repo, HarnessKind: core.HarnessClaude, Name: "Fix login", Worktree: "Fix login"})
+	s, err := d.newSession(ctx, ipc.NewRequest{Cwd: repo, HarnessKind: core.HarnessClaude, Name: "Fix login", Branch: "Fix login"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,9 +68,23 @@ func TestSessionInANewWorktree(t *testing.T) {
 		t.Errorf("no worktree: %v", err)
 	}
 	// Another of the same name gets the next number.
-	s2, err := d.newSession(ctx, ipc.NewRequest{Cwd: repo, HarnessKind: core.HarnessClaude, Worktree: "Fix login"})
+	s2, err := d.newSession(ctx, ipc.NewRequest{Cwd: repo, HarnessKind: core.HarnessClaude, Branch: "Fix login"})
 	if err != nil || filepath.Base(s2.Worktree) != "fix-login-2" {
 		t.Fatalf("second: %v %v", s2, err)
+	}
+	// With no branch, the worktree is named after the session, else its harness.
+	s3, err := d.newSession(ctx, ipc.NewRequest{Cwd: repo, HarnessKind: core.HarnessClaude, Name: "Docs pass", Worktree: true})
+	if err != nil || filepath.Base(s3.Worktree) != "docs-pass" {
+		t.Fatalf("named after the session: %v %v", s3, err)
+	}
+	s4, err := d.newSession(ctx, ipc.NewRequest{Cwd: repo, HarnessKind: core.HarnessTerminal, Worktree: true})
+	if err != nil || filepath.Base(s4.Worktree) != "terminal" {
+		t.Fatalf("named after the harness: %v %v", s4, err)
+	}
+	// Off, it starts in the folder itself.
+	s5, err := d.newSession(ctx, ipc.NewRequest{Cwd: repo, HarnessKind: core.HarnessClaude})
+	if err != nil || s5.Worktree != "" || s5.Cwd != repo {
+		t.Fatalf("no worktree asked for: %v %v", s5, err)
 	}
 }
 
@@ -80,7 +94,7 @@ func TestFailedStartDiscardsTheWorktree(t *testing.T) {
 	ctx := context.Background()
 	repo := gitRepo(t)
 	fh.fail = errors.New("no pty")
-	if _, err := d.newSession(ctx, ipc.NewRequest{Cwd: repo, HarnessKind: core.HarnessClaude, Worktree: "broken"}); err == nil {
+	if _, err := d.newSession(ctx, ipc.NewRequest{Cwd: repo, HarnessKind: core.HarnessClaude, Branch: "broken"}); err == nil {
 		t.Fatal("started")
 	}
 	dir := filepath.Join(d.cfg.Paths.StateDir, "worktrees", "shop", "broken")
@@ -96,7 +110,7 @@ func TestFailedStartDiscardsTheWorktree(t *testing.T) {
 // A folder outside a repo can't have a worktree, and nothing starts.
 func TestWorktreeNeedsARepo(t *testing.T) {
 	d, fh, _, _ := jobDaemon(t)
-	_, err := d.newSession(context.Background(), ipc.NewRequest{Cwd: t.TempDir(), HarnessKind: core.HarnessClaude, Worktree: "x"})
+	_, err := d.newSession(context.Background(), ipc.NewRequest{Cwd: t.TempDir(), HarnessKind: core.HarnessClaude, Worktree: true})
 	if !errors.Is(err, worktree.ErrNotRepo) || len(fh.requests()) != 0 {
 		t.Fatalf("err %v, %d started", err, len(fh.requests()))
 	}
@@ -155,7 +169,7 @@ func TestDeletingASessionRemovesItsWorktree(t *testing.T) {
 	ctx := context.Background()
 	repo := gitRepo(t)
 	start := func(name string) *core.Session {
-		s, err := d.newSession(ctx, ipc.NewRequest{Cwd: repo, HarnessKind: core.HarnessClaude, Worktree: name})
+		s, err := d.newSession(ctx, ipc.NewRequest{Cwd: repo, HarnessKind: core.HarnessClaude, Branch: name})
 		must(t, err)
 		s.Status, s.ArchivedAt = core.StatusArchived, time.Now()
 		must(t, d.store.UpdateSession(ctx, s))

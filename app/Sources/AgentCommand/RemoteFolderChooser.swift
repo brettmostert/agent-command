@@ -73,10 +73,20 @@ nonisolated enum NewSessionGroupRow: Equatable, Identifiable {
         didSet { groupCursor = 0 }
     }
     private(set) var groupCursor = 0
+    /// Whether it starts in a new git worktree (⌘B), on its own branch.
+    private(set) var worktree = false
+    /// The branch's name, as acmd/<branch>: "" is the session's name.
+    var branch = ""
+    /// Whether what's typed names the branch, instead of searching the harnesses.
+    private(set) var namingBranch = false
+
+    /// Whether it offers a worktree: a new session does, a split doesn't.
+    let offersWorktree: Bool
 
     init(hosts: [String], host: String? = nil, client: RemoteHostsClient = RemoteHostsClient(),
-         groups: [SessionGroup] = [], group: SessionGroup? = nil) {
+         groups: [SessionGroup] = [], group: SessionGroup? = nil, offersWorktree: Bool = false) {
         self.hosts = hosts
+        self.offersWorktree = offersWorktree
         self.client = client
         self.groups = groups
         setHost(host.flatMap { hosts.contains($0) ? $0 : nil })
@@ -85,6 +95,36 @@ nonisolated enum NewSessionGroupRow: Equatable, Identifiable {
 
     /// What opens and closes the group list.
     static let groupKey = KeyCombo("cmd+g")
+    /// What turns the worktree on, and off.
+    static let worktreeKey = KeyCombo("cmd+b")
+
+    /// ⌘B turns the worktree on and names its branch; again, it's done
+    /// naming; again, it's off.
+    func toggleWorktree() {
+        if !worktree {
+            worktree = true
+            namingBranch = true
+        } else if namingBranch {
+            namingBranch = false
+        } else {
+            worktree = false
+            branch = ""
+        }
+    }
+
+    /// Done naming the branch: the worktree stays on.
+    func stopNamingBranch() { namingBranch = false }
+
+    /// The worktree line's text.
+    var worktreeTitle: String {
+        guard worktree else { return "Off" }
+        let name = branch.trimmingCharacters(in: .whitespaces)
+        return "In a new worktree, on acmd/" + (name.isEmpty ? "<the session's name>" : name)
+    }
+
+    /// What the new session asks for: nil for no worktree, else the branch's
+    /// name ("" is the session's).
+    var worktreeRequest: String? { worktree ? branch.trimmingCharacters(in: .whitespaces) : nil }
 
     /// The chosen host's groups, in order, each one's children after it.
     var hostGroups: [SessionGroup] { SidebarLayout.nestedGroups(groups).map(\.group).filter { $0.host == (host ?? "") } }
@@ -213,11 +253,15 @@ nonisolated enum NewSessionGroupRow: Equatable, Identifiable {
     /// ⌘G opens or closes the group list. tab and shift-tab change where; so do
     /// left and right with nothing typed.
     func handle(_ combo: KeyCombo) -> Bool {
-        if combo == Self.groupKey, !groups.isEmpty {
+        if combo == Self.worktreeKey, offersWorktree, !choosingGroup {
+            toggleWorktree()
+            return true
+        }
+        if combo == Self.groupKey, !groups.isEmpty, !namingBranch {
             toggleGroups()
             return true
         }
-        guard !hosts.isEmpty, !choosingGroup else { return false }
+        guard !hosts.isEmpty, !choosingGroup, !namingBranch else { return false }
         if combo == KeyCombo("tab") { movePlace(1); return true }
         if combo == KeyCombo("shift+tab") { movePlace(-1); return true }
         guard choice.search.isEmpty else { return false }

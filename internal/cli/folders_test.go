@@ -48,6 +48,14 @@ func TestFoldersFromTheCLI(t *testing.T) {
 		t.Errorf("new: %+v", news)
 	}
 
+	// A worktree is off unless asked for; --branch names it, and asks for it.
+	mustRun(t, "new", "--group", "g1", "--harness", "terminal", "--worktree")
+	mustRun(t, "new", "--group", "g1", "--harness", "terminal", "--branch", "fix-login")
+	if a, b := news[2], news[3]; news[0].Worktree || !a.Worktree || a.Branch != "" || !b.Worktree || b.Branch != "fix-login" {
+		t.Errorf("new --worktree, --branch: %+v %+v", a, b)
+	}
+	news = news[:2]
+
 	mustRun(t, "new", "--new-group", "fresh", "--harness", "terminal")
 	if m := muts[len(muts)-1]; m.Kind != ipc.MutGroupCreate || m.Text != "fresh" || len(news) != 3 || news[2].GroupID != "g3" {
 		t.Errorf("new --new-group: %+v %+v", m, news)

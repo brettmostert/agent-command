@@ -522,6 +522,10 @@ func TestNewOn(t *testing.T) {
 	if !f.calledWith(ipc.OpRemoteNew, `"dir":"~"`, `"prompt":"fix it"`, `"group_id":"g1"`) {
 		t.Errorf("new --on with a group: %v", f.called())
 	}
+	mustRun(t, "new", "--on", "studio", "--branch", "fix-login")
+	if !f.calledWith(ipc.OpRemoteNew, `"worktree":true`, `"branch":"fix-login"`) {
+		t.Errorf("new --on --branch: %v", f.called())
+	}
 	mustRun(t, "new", "--on", "studio", "--new-group", "New")
 	if !f.calledWith(ipc.OpRemoteNew, `"group_id":"g2"`) || !f.calledWith(ipc.OpMutate, `"kind":"group.create"`, `"host":"studio"`) {
 		t.Errorf("new --on created no group on studio: %v", f.called())

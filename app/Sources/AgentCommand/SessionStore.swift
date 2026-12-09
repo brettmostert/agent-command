@@ -1168,8 +1168,10 @@ final class SessionStore {
     /// setWith puts it in a set with that session, for a split.
     /// group is the id of the group it goes in; nil is no group.
     /// workspace is the id of the workspace it goes in when it's in no group.
+    /// worktree starts it in a new git worktree, on branch acmd/<worktree>:
+    /// "" is named after the session. nil: none.
     func newSession(harness: Harness, in folder: String, remote: Bool? = nil, setWith: String? = nil, group: String? = nil,
-                    workspace: String? = nil, mute: Bool = false, placed: ((Session) -> Void)? = nil) {
+                    workspace: String? = nil, worktree: String? = nil, mute: Bool = false, placed: ((Session) -> Void)? = nil) {
         nonisolated struct New: Encodable {
             let cwd: String
             let harness_id: String
@@ -1178,12 +1180,15 @@ final class SessionStore {
             let set_with: String?
             let group_id: String?
             let workspace_id: String?
+            var worktree: Bool?
+            var branch: String?
         }
         let (id, kind) = harness.request
         let space = workspace?.nilIfEmpty
         run(failure: "Couldn't start the session") { conn in
             let session: Session = try conn.call("new", New(cwd: folder, harness_id: id, harness_kind: kind, remote: remote, set_with: setWith,
-                                                            group_id: group, workspace_id: space))
+                                                            group_id: group, workspace_id: space, worktree: worktree.map { _ in true },
+                                                            branch: worktree?.nilIfEmpty))
             return session
         } done: { session in
             self.adopt(session)
@@ -1221,10 +1226,10 @@ final class SessionStore {
     /// setWith puts it in a set with that session from the same host, and placed
     /// then puts it in the panes instead of selecting it: a split.
     func newRemoteSession(host: String, dir: String, harness: Harness?, setWith: String? = nil, group: String? = nil,
-                          workspace: String? = nil, mute: Bool = false, placed: ((Session) -> Void)? = nil,
+                          workspace: String? = nil, worktree: String? = nil, mute: Bool = false, placed: ((Session) -> Void)? = nil,
                           done: ((String?) -> Void)? = nil) {
         remoteClient.newSession(host: host, dir: dir, harness: harness?.request, setWith: setWith, group: group,
-                                workspace: workspace) { [weak self] result in
+                                workspace: workspace, worktree: worktree) { [weak self] result in
             switch result {
             case .success(let session):
                 if mute { self?.setMuted([session.id], true) }
