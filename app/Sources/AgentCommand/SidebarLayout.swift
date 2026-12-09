@@ -159,21 +159,31 @@ nonisolated enum SidebarRow: Equatable, Identifiable {
     case workspace(WorkspaceHeader)
     case header(GroupHeader)
     case noGroup(NoGroupHeader)
-    /// depth: how many levels in it sits, one more than its group's header.
-    /// A session in no group, or in list view, is at 0.
-    case session(Session, link: SetLink, depth: Int)
+    /// depth: how many levels in it sits, one more than its group's header,
+    /// and one more than its parent session's. A session in no group, or in
+    /// list view, is at 0. children: the sessions it started that are listed
+    /// under it.
+    case session(Session, link: SetLink, depth: Int, children: Children = .none)
+
+    /// The sessions a session started, listed under it: none, shown, or
+    /// hidden by its disclosure, with how many.
+    enum Children: Equatable {
+        case none
+        case shown(Int)
+        case hidden(Int)
+    }
 
     var id: String {
         switch self {
         case .workspace(let header): header.dropKey
         case .header(let header): "group:" + header.group.key
         case .noGroup(let header): header.dropKey
-        case .session(let session, _, _): session.id
+        case .session(let session, _, _, _): session.id
         }
     }
 
     var session: Session? {
-        if case .session(let session, _, _) = self { return session }
+        if case .session(let session, _, _, _) = self { return session }
         return nil
     }
 }
@@ -211,9 +221,10 @@ enum SidebarLayout {
     static func rows(sessions: [Session], groups: [SessionGroup], sets: [[String]], options: SidebarOptions,
                      filtering: Bool = false, workspace: String? = nil, indent: Int = 0) -> [SidebarRow] {
         let sorted = sort(sessions, by: options.sort, descending: options.descending)
+        let hidden = filtering ? [] : options.collapsed // while filtering, every match shows
         let ordered = orderedGroups(groups)
         let hosts = machines(sorted.map(\.hostName) + ordered.map(\.host))
-        guard options.mode == .groups, !ordered.isEmpty || hosts.count > 1 else { return sessionRows(sorted, sets: sets, depth: indent) }
+        guard options.mode == .groups, !ordered.isEmpty || hosts.count > 1 else { return sessionRows(sorted, sets: sets, depth: indent, hidden: hidden) }
 
         // Each session in its group, on its own host. One whose group isn't
         // known is in no group.
@@ -235,7 +246,7 @@ enum SidebarLayout {
             let collapsed = options.collapsed.contains(group.key) && !filtering
             rows.append(.header(GroupHeader(group: group, count: all.count, urgent: mostUrgent(all), collapsed: collapsed, depth: depth + indent)))
             if collapsed { return } // a collapsed parent hides its children too
-            rows += sessionRows(byGroup[group.key] ?? [], sets: sets, depth: depth + indent + 1)
+            rows += sessionRows(byGroup[group.key] ?? [], sets: sets, depth: depth + indent + 1, hidden: hidden)
             for child in inside { add(child, depth: depth + 1) }
         }
         for host in hosts {
@@ -245,7 +256,7 @@ enum SidebarLayout {
             if let loose = byGroup[noGroupKey(host)], !loose.isEmpty {
                 rows.append(.noGroup(NoGroupHeader(host: host, count: loose.count, workspace: workspace ?? "", inWorkspace: workspace != nil,
                                                    depth: indent)))
-                rows += sessionRows(loose, sets: sets, depth: indent)
+                rows += sessionRows(loose, sets: sets, depth: indent, hidden: hidden)
             }
         }
         return rows
@@ -451,11 +462,53 @@ enum SidebarLayout {
         return (purged, outer.sorted(by: inOrder))
     }
 
-    private static func sessionRows(_ sessions: [Session], sets: [[String]], depth: Int = 0) -> [SidebarRow] {
+    /// The deepest a session sits under the sessions that started it.
+    static let maxChildDepth = 4
+
+    /// The key that hides a session's children, in SidebarOptions.collapsed.
+    nonisolated static func childrenKey(_ session: Session) -> String {
+        "children:" + session.hostName + "\u{1E}" + session.id
+    }
+
+    /// The rows for one list of sessions: sets together, and each session a
+    /// listed session started (that's in no set) right under it, a level
+    /// in, unless its parent's children are hidden.
+    private static func sessionRows(_ sessions: [Session], sets: [[String]], depth: Int = 0, hidden: Set<String> = []) -> [SidebarRow] {
         let byID = Dictionary(sessions.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        return PaneSets.rows(order: sessions.map(\.id), sets: sets).compactMap { row in
-            byID[row.id].map { SidebarRow.session($0, link: row.link, depth: depth) }
+        let inSets = Set(sets.joined())
+        var children: [String: [Session]] = [:]
+        var tops: [Session] = []
+        for session in sessions {
+            if let parent = byID[session.parentSession], parent.id != session.id, parent.hostName == session.hostName, !inSets.contains(session.id) {
+                children[parent.id, default: []].append(session)
+            } else {
+                tops.append(session)
+            }
         }
+        var rows: [SidebarRow] = []
+        var placed: Set<String> = []
+        func add(_ session: Session, link: SetLink, level: Int) {
+            guard placed.insert(session.id).inserted else { return }
+            let mine = (children[session.id] ?? []).filter { !placed.contains($0.id) }
+            let shut = hidden.contains(childrenKey(session))
+            let state: SidebarRow.Children = mine.isEmpty ? .none : (shut ? .hidden(mine.count) : .shown(mine.count))
+            rows.append(.session(session, link: link, depth: depth + level, children: state))
+            if shut {
+                mine.forEach { hide($0) }
+                return
+            }
+            for child in mine { add(child, link: .none, level: min(level + 1, maxChildDepth)) }
+        }
+        func hide(_ session: Session) { // under a hidden disclosure, with its own children
+            guard placed.insert(session.id).inserted else { return }
+            (children[session.id] ?? []).forEach { hide($0) }
+        }
+        for row in PaneSets.rows(order: tops.map(\.id), sets: sets) {
+            if let session = byID[row.id] { add(session, link: row.link, level: 0) }
+        }
+        // Sessions that are each other's parents, which shouldn't happen, show at the top.
+        for session in sessions where !placed.contains(session.id) { add(session, link: .none, level: 0) }
+        return rows
     }
 
     /// Live groups in the order you arranged them: this Mac's, then each

@@ -122,6 +122,7 @@ func (d *Daemon) hostSession(ctx context.Context, req ipc.NewRequest) (*core.Ses
 	if wt != nil {
 		s.Worktree = wt.Path
 	}
+	s.ParentSession = req.Parent
 	err = d.store.CreateSession(ctx, s)
 	d.mu.Unlock()
 	if err != nil {

@@ -20,6 +20,8 @@ type foundSession struct {
 	Host   string      `json:"host,omitempty"`
 	Group  string      `json:"group,omitempty"` // the group's id
 	Status core.Status `json:"status"`
+	// ParentSession is the session that started it (acmd new inside it).
+	ParentSession string `json:"parent_session,omitempty"`
 }
 
 // foundSubagent is a sub-agent as acmd find --agents --json has it.
@@ -64,7 +66,7 @@ func newFindCmd() *cobra.Command {
 				found := make([]foundSession, len(matches))
 				for i, s := range matches {
 					ids[i] = s.ID
-					found[i] = foundSession{ID: s.ID, Name: s.Name, Host: s.Host, Group: s.GroupID, Status: s.Status}
+					found[i] = foundSession{ID: s.ID, Name: s.Name, Host: s.Host, Group: s.GroupID, Status: s.Status, ParentSession: s.ParentSession}
 				}
 				return printFound(cmd, ids, found, "session", args[0])
 			})

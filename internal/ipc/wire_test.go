@@ -35,7 +35,7 @@ func sampleSnapshot() Snapshot {
 			ClaudeSessionID: "c-1", Status: core.StatusWaiting, StatusDetail: "Allow Bash?", Unseen: true, Kind: core.KindHosted,
 			HarnessKind: core.HarnessClaude, HarnessID: "h-work", HarnessName: "Work", Pid: 4242, Remote: true, CreatedAt: at, LastEventAt: at.Add(time.Minute), StatusSince: at.Add(time.Minute),
 			Subagents: sampleSubagents},
-		{ID: "s2", Name: "docs", GroupID: "g1", WorkspaceID: core.DefaultWorkspace, Cwd: "/w/docs", Worktree: "/state/worktrees/docs/docs", Status: core.StatusBusy, Kind: core.KindHosted, HarnessKind: core.HarnessClaude, HarnessID: "h-gone",
+		{ID: "s2", Name: "docs", GroupID: "g1", WorkspaceID: core.DefaultWorkspace, Cwd: "/w/docs", Worktree: "/state/worktrees/docs/docs", ParentSession: "s1", Status: core.StatusBusy, Kind: core.KindHosted, HarnessKind: core.HarnessClaude, HarnessID: "h-gone",
 			SetID: "set1", SetOrder: 2, CreatedAt: at},
 		// In no group, in the Clients workspace.
 		{ID: "s3", Name: "shell", WorkspaceID: "w2", Cwd: "/w", Status: core.StatusDone, Kind: core.KindHosted, HarnessKind: core.HarnessTerminal,

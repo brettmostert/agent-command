@@ -167,8 +167,8 @@ struct SidebarView: View {
                             groupHeader(header)
                         case .noGroup(let header):
                             noGroupLine(header)
-                        case .session(let session, let link, let depth):
-                            sessionRow(session, link: link, depth: depth)
+                        case .session(let session, let link, let depth, let children):
+                            sessionRow(session, link: link, depth: depth, children: children)
                         }
                     }
                     if store.shownWorkspace == nil ? !store.archivedBlocks.isEmpty : !store.archivedSections.isEmpty {
@@ -435,7 +435,7 @@ struct SidebarView: View {
         }
     }
 
-    @ViewBuilder private func sessionRow(_ session: Session, link: SetLink, depth: Int) -> some View {
+    @ViewBuilder private func sessionRow(_ session: Session, link: SetLink, depth: Int, children: SidebarRow.Children = .none) -> some View {
                         let row = (session: session, link: link)
                         let place = store.place(of: session, clients: attached)
                         if row.link == .first {
@@ -458,7 +458,10 @@ struct SidebarView: View {
                             depth: depth,
                             place: place,
                             scheduled: session.scheduledNote(jobs: store.jobs),
-                            muted: store.muteReason(session))
+                            muted: store.muteReason(session),
+                            startedFrom: store.startedFrom(session),
+                            children: children,
+                            toggleChildren: { store.toggleCollapsed(SidebarLayout.childrenKey(session)) })
                             .id(session.id)
                             .contentShape(Rectangle())
                             .simultaneousGesture(TapGesture().onEnded { clickRow(session) })
@@ -896,11 +899,33 @@ struct SessionRow: View {
     var scheduled: String? = nil
     /// Why it's muted here, if it is: a crossed-out bell beside its name.
     var muted: MuteList.Reason? = nil
+    /// The session that started it, said in its tooltip.
+    var startedFrom: String? = nil
+    /// The sessions it started that are listed under it, behind an arrow.
+    var children: SidebarRow.Children = .none
+    var toggleChildren: () -> Void = {}
 
     private var theme: AppTheme { .shared }
 
     private var help: String {
-        [session.details, scheduled, place?.help].compactMap { $0 }.joined(separator: "\n")
+        [session.details, startedFrom, scheduled, place?.help].compactMap { $0 }.joined(separator: "\n")
+    }
+
+    /// The arrow that shows or hides the sessions it started.
+    @ViewBuilder private var childrenArrow: some View {
+        switch children {
+        case .none: EmptyView()
+        case .shown(let n), .hidden(let n):
+            let shown = children == .shown(n)
+            let what = n == 1 ? "the session it started" : "the \(n) sessions it started"
+            Text(shown ? "▾" : "▸").foregroundStyle(isSelected ? theme.bg : theme.dim)
+                .frame(width: GroupHeaderRow.arrowWidth, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture(perform: toggleChildren)
+                .help(shown ? "Hide \(what)" : "Show \(what)")
+                .accessibilityLabel(shown ? "Hide \(what)" : "Show \(what)")
+                .accessibilityAddTraits(.isButton)
+        }
     }
 
     private var accessibilityName: String {
@@ -923,7 +948,8 @@ struct SessionRow: View {
             }
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
-                    mark
+                    // In the margin, so its icon lines up with its siblings'.
+                    mark.overlay(alignment: .leading) { childrenArrow.offset(x: -GroupHeaderRow.arrowWidth - 2) }
                     Text(session.displayName)
                         .fontWeight(isSelected ? .bold : .regular)
                         .foregroundStyle(isSelected ? theme.bg : theme.fg)
@@ -1023,7 +1049,7 @@ nonisolated struct SetLinkMark: Shape {
 /// What a key does while the sidebar has the keyboard.
 enum SidebarKey: Equatable {
     case up, down, toggleMark, open, leave
-    /// On a group's header: collapse it, or expand it.
+    /// On a group's header, or a session with sessions it started: collapse it, or expand it.
     case collapse, expand
     /// Shows the session with this number, from 1.
     case number(Int)

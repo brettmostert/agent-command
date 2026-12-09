@@ -135,6 +135,9 @@ pub const Session = struct {
     /// The git worktree acmd made for it ("" for none), removed when it's
     /// deleted unless it has changes.
     worktree: []const u8 = "",
+    /// The session that started it (acmd new inside it), by id on the same
+    /// host; "" for none. This UI doesn't nest it under its parent yet.
+    parent_session: []const u8 = "",
 };
 
 /// Mirrors Go `core.Subagent`: a sub-agent a session's agent started. It has
@@ -883,6 +886,9 @@ test "decodes the daemon's snapshot fixture" {
     try std.testing.expectEqualStrings("make deps", groups[1].worktree_setup);
     try std.testing.expectEqualStrings("/state/worktrees/docs/docs", sessions[1].worktree);
     try std.testing.expectEqualStrings("", sessions[0].worktree);
+    // docs was started from api.
+    try std.testing.expectEqualStrings("s1", sessions[1].parent_session);
+    try std.testing.expectEqualStrings("", sessions[0].parent_session);
     // s3 is in no group: there's no group or parent to follow.
     try std.testing.expect(snap.value.groupOf(sessions[2]) == null);
 }

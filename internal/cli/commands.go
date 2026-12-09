@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -35,13 +36,15 @@ type newOptions struct {
 	description string
 	prompt      string
 	harness     string
-	remote      *bool // nil: [remote] new_sessions_remote
+	remote      *bool  // nil: [remote] new_sessions_remote
+	parent      string // the session starting it: ACMD_SESSION_ID
 }
 
 func newNewCmd() *cobra.Command {
 	var (
 		o                newOptions
 		remote, noRemote bool
+		noParent         bool
 		on               remoteNewOptions
 	)
 	cmd := &cobra.Command{
@@ -54,6 +57,9 @@ func newNewCmd() *cobra.Command {
 			"default; --harness terminal starts a shell. The harness's own arguments are added to the session's.\n" +
 			"--remote makes it a Remote session (clients of Hosting can use it), --no-remote a local one;\n" +
 			"without either, [remote] new_sessions_remote in acmd's config decides.\n\n" +
+			"Run inside a session, the new one is that session's child: it starts in its parent's group\n" +
+			"(unless --group or --workspace says where), and the app shows it under its parent.\n" +
+			"--no-parent starts it on its own. With --host or --on it has no parent.\n\n" +
 			"--on <host> starts it on a Remote host instead (see acmd remote list), in --dir there\n" +
 			"(default: the host's home), and adds it here. It's a Remote session on the host; the\n" +
 			"--harness names one of the host's harnesses. See acmd remote --help for exit codes.",
@@ -87,6 +93,9 @@ func newNewCmd() *cobra.Command {
 			if o.cwd == "" && o.group == "" && o.newGroup == "" && o.workspace == "" {
 				o.cwd = defaultCwd()
 			}
+			if !noParent && targetHost == "" { // its parent is a session on this machine
+				o.parent = os.Getenv("ACMD_SESSION_ID")
+			}
 			s, err := startSession(cmd.Context(), o)
 			if err != nil {
 				return err
@@ -105,6 +114,7 @@ func newNewCmd() *cobra.Command {
 	f.StringVar(&o.harness, "harness", "", "the harness it runs in, by name; a kind (claude, antigravity) for its default; or terminal")
 	f.BoolVar(&remote, "remote", false, "make it a Remote session (default: [remote] new_sessions_remote)")
 	f.BoolVar(&noRemote, "no-remote", false, "make it a local session, not Remote")
+	f.BoolVar(&noParent, "no-parent", false, "inside a session, start it on its own, not as that session's child")
 	f.StringVar(&o.prompt, "prompt", "", "the first prompt (or give it after --)")
 	f.StringVar(&on.host, "on", "", "start it on this Remote host, and add it here")
 	f.StringVar(&on.dir, "dir", "", "with --on: the folder on the host (default: its home)")
@@ -221,6 +231,11 @@ func startOnHost(ctx context.Context, o newOptions, dir string) (*core.Session, 
 	var s ipc.Session
 	err := withClient(ctx, func(c *client, snap snapshot) error {
 		req := ipc.NewRequest{Cwd: dir, Name: o.name, Description: o.description, Prompt: o.prompt, Remote: o.remote}
+		// ACMD_SESSION_ID is a session of this machine's daemon, unless the
+		// shell outlived it or runs against another one: then it has no parent.
+		if i := slices.IndexFunc(snap.Sessions, func(s *core.Session) bool { return s.ID == o.parent && !s.OnHost() }); o.parent != "" && i >= 0 {
+			req.Parent = o.parent
+		}
 		var err error
 		if req.HarnessID, req.HarnessKind, err = pickHarness(harnessChoices(snap.Harnesses), o.harness); err != nil {
 			return err

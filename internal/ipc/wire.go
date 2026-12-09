@@ -54,11 +54,14 @@ type Session struct {
 	JobID       string `json:"job_id,omitempty"`
 	// Worktree is the git worktree acmd made for it, removed when it's
 	// deleted unless it has changes.
-	Worktree    string    `json:"worktree,omitempty"`
-	CreatedAt   time.Time `json:"created_at,omitzero"`
-	LastEventAt time.Time `json:"last_event_at,omitzero"`
-	StatusSince time.Time `json:"status_since,omitzero"`
-	ArchivedAt  time.Time `json:"archived_at,omitzero"`
+	Worktree string `json:"worktree,omitempty"`
+	// ParentSession is the session that started it (acmd new inside it), on
+	// the same host; none when nothing did. Parent is its set or group.
+	ParentSession string    `json:"parent_session,omitempty"`
+	CreatedAt     time.Time `json:"created_at,omitzero"`
+	LastEventAt   time.Time `json:"last_event_at,omitzero"`
+	StatusSince   time.Time `json:"status_since,omitzero"`
+	ArchivedAt    time.Time `json:"archived_at,omitzero"`
 	// Attention is why it needs you, if it does.
 	Attention *Attention `json:"attention,omitempty"`
 	// What it runs, its name to show, and what can be done with it (core/caps.go).
@@ -182,7 +185,7 @@ func SessionOf(s *core.Session) *Session {
 		NameSource: s.NameSource, Cwd: s.Cwd, ClaudeSessionID: s.ClaudeSessionID, ClaudeHistory: s.ClaudeHistory,
 		TranscriptPath: s.TranscriptPath, Subagents: s.Subagents, Status: s.Status, StatusDetail: s.StatusDetail, Unseen: s.Unseen,
 		Kind: s.Kind, HarnessKind: s.HarnessKind, HarnessID: s.HarnessID, Pid: s.Pid, Remote: s.Remote, Host: s.Host,
-		RemoteID: s.RemoteID, HostGone: s.HostGone, JobID: s.JobID, Worktree: s.Worktree,
+		RemoteID: s.RemoteID, HostGone: s.HostGone, JobID: s.JobID, Worktree: s.Worktree, ParentSession: s.ParentSession,
 		CreatedAt: s.CreatedAt, LastEventAt: s.LastEventAt, StatusSince: s.StatusSince, ArchivedAt: s.ArchivedAt,
 		HarnessName: cmp.Or(s.HarnessName, core.KindTitle(s.HarnessKind)),
 		Agent:       s.Agent(), DisplayName: s.DisplayName(), Capabilities: s.Capabilities(),
@@ -207,7 +210,7 @@ func (w *Session) Core() *core.Session {
 		Cwd: w.Cwd, ClaudeSessionID: w.ClaudeSessionID, ClaudeHistory: w.ClaudeHistory,
 		TranscriptPath: w.TranscriptPath, Subagents: w.Subagents, Status: w.Status, StatusDetail: w.StatusDetail, Unseen: w.Unseen,
 		Kind: w.Kind, HarnessKind: w.HarnessKind, HarnessID: w.HarnessID, HarnessName: w.HarnessName, Pid: w.Pid,
-		Remote: w.Remote, Host: w.Host, RemoteID: w.RemoteID, HostGone: w.HostGone, JobID: w.JobID, Worktree: w.Worktree,
+		Remote: w.Remote, Host: w.Host, RemoteID: w.RemoteID, HostGone: w.HostGone, JobID: w.JobID, Worktree: w.Worktree, ParentSession: w.ParentSession,
 		CreatedAt: w.CreatedAt, LastEventAt: w.LastEventAt, StatusSince: w.StatusSince, ArchivedAt: w.ArchivedAt,
 	}
 	if w.Order > 0 {

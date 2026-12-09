@@ -221,3 +221,32 @@ func TestNewInAWorkspace(t *testing.T) {
 		t.Errorf("asked %+v", news)
 	}
 }
+
+// acmd new inside a session makes the new one its child: its parent is
+// ACMD_SESSION_ID, unless --no-parent says it's on its own. One the daemon
+// doesn't have (a shell that outlived its session, or another daemon's) is
+// left out.
+func TestNewInsideASessionIsItsChild(t *testing.T) {
+	f := newFakeDaemon(t)
+	f.reply(ipc.OpSnapshot, ipc.Snapshot{Sessions: []*ipc.Session{ipc.SessionOf(&core.Session{ID: "01PARENT", Name: "api"}),
+		ipc.SessionOf(&core.Session{ID: "01FAR", Name: "far", Host: "studio"})}})
+	var news []ipc.NewRequest
+	f.handle(ipc.OpNew, func(raw json.RawMessage) (any, error) {
+		var r ipc.NewRequest
+		must(t, json.Unmarshal(raw, &r))
+		news = append(news, r)
+		return ipc.SessionOf(&core.Session{ID: "s", Name: "s", Cwd: r.Cwd, ParentSession: r.Parent}), nil
+	})
+	t.Setenv("ACMD_SESSION_ID", "01PARENT")
+	mustRun(t, "new", "--harness", "terminal")
+	mustRun(t, "new", "--harness", "terminal", "--no-parent")
+	t.Setenv("ACMD_SESSION_ID", "")
+	mustRun(t, "new", "--harness", "terminal")
+	t.Setenv("ACMD_SESSION_ID", "01GONE")
+	mustRun(t, "new", "--harness", "terminal")
+	t.Setenv("ACMD_SESSION_ID", "01FAR")
+	mustRun(t, "new", "--harness", "terminal")
+	if len(news) != 5 || news[0].Parent != "01PARENT" || news[1].Parent != "" || news[2].Parent != "" || news[3].Parent != "" || news[4].Parent != "" {
+		t.Errorf("asked %+v", news)
+	}
+}

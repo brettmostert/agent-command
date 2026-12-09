@@ -484,8 +484,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             guard let id = store.cursorID else { return }
             if let group = SidebarLayout.groupKey(cursor: id) { store.toggleCollapsed(group) } else { openSidebarRow(id) }
         case .collapse, .expand:
-            // On a group's header only.
-            if let group = store.cursorID.flatMap(SidebarLayout.groupKey(cursor:)) { store.setCollapsed(group, key == .collapse) }
+            // On a group's header, or a session with sessions it started under it.
+            if let group = store.cursorID.flatMap(SidebarLayout.groupKey(cursor:)) {
+                store.setCollapsed(group, key == .collapse)
+            } else if let session = store.cursorID.flatMap(store.session(id:)) {
+                store.setCollapsed(SidebarLayout.childrenKey(session), key == .collapse)
+            }
         case .number(let n): showSession(number: n)
         case .nextAttention: showNextAttention()
         }

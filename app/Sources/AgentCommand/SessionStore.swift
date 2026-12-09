@@ -543,6 +543,14 @@ final class SessionStore {
         sessions.first { $0.id == id } ?? archived.first { $0.id == id }
     }
 
+    /// The session that started this one, said for its tooltip: "Started
+    /// from api". nil when none did, or it's gone.
+    func startedFrom(_ session: Session) -> String? {
+        guard !session.parentSession.isEmpty else { return nil }
+        let parent = (sessions + archived).first { $0.id == session.parentSession && $0.hostName == session.hostName }
+        return parent.map { "Started from \($0.displayName)" }
+    }
+
     /// Sessions as ops name them: each on its host.
     func targets(_ ids: [String]) -> [Target] {
         ids.map { id in session(id: id)?.target ?? Target(id: id) }

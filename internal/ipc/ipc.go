@@ -469,6 +469,11 @@ type NewRequest struct {
 	// SetWith is a session to put it in a set with: that session's set, right
 	// after it, or a new set of the two. It goes in that session's group.
 	SetWith string `json:"set_with,omitempty"`
+	// Parent is the session starting it (acmd new fills it from
+	// ACMD_SESSION_ID), on this machine. The new session keeps it as its
+	// ParentSession, and starts in its parent's group unless given a group
+	// or workspace.
+	Parent string `json:"parent,omitempty"`
 	// JobID is the scheduled job starting it, and Settings the job's
 	// settings, in place of its harness's. The daemon sets them for its own
 	// runs; they aren't taken from clients.
