@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.119.0](https://github.com/brettmostert/agent-command/compare/v0.118.0...v0.119.0) (2026-12-09)
+
+
+### Features
+
+* the app's New Fan-out form runs one prompt in several harnesses, with settings for each and a saved default per harness ([#292](https://github.com/brettmostert/agent-command/issues/292)) ([2e4cf0d](https://github.com/brettmostert/agent-command/commit/2e4cf0d5fb49891188cbc77a4cf9a8415807688e))
+
 ## [0.118.0](https://github.com/brettmostert/agent-command/compare/v0.117.0...v0.118.0) (2026-12-09)
 
 
