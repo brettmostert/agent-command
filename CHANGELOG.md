@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.118.0](https://github.com/brettmostert/agent-command/compare/v0.117.0...v0.118.0) (2026-12-09)
+
+
+### Features
+
+* acmd fanout runs one prompt in several harnesses at once, each in its own worktree, here or on a Remote host ([#289](https://github.com/brettmostert/agent-command/issues/289)) ([0b6e92a](https://github.com/brettmostert/agent-command/commit/0b6e92ae10c19b3069cf3e676231b74b126f72fa))
+
 ## [0.117.0](https://github.com/brettmostert/agent-command/compare/v0.116.0...v0.117.0) (2026-12-09)
 
 
