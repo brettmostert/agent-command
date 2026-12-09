@@ -80,6 +80,33 @@ func TestAntigravityGetsItsFirstPromptWhenReady(t *testing.T) {
 	}
 }
 
+// A held prompt is for the launch it came with: stopping the session drops
+// it, and so does a resume after its agent ended by itself, so an old prompt
+// isn't typed into the resumed one.
+func TestAStoppedSessionDropsItsPrompt(t *testing.T) {
+	sessionsHere(t)
+	p := testPaths(t)
+	fh := &fakeHosts{paths: p}
+	start(t, p, func(c *Config) { c.Hosts = fh })
+	c := dial(t, p)
+	s := newSess(t, c, ipc.NewRequest{Cwd: "/w/api", Prompt: "go"})
+	if heldPrompt(p, s.ID) != "go" {
+		t.Fatal("no prompt held")
+	}
+	mutate(t, c, ipc.Mutation{Kind: ipc.MutFinish, Targets: ipc.Here(s.ID)})
+	waitHost(t, p, s.ID, false)
+	if heldPrompt(p, s.ID) != "" {
+		t.Error("finishing kept the prompt")
+	}
+
+	must(t, os.WriteFile(p.HeldPrompt(s.ID), []byte("go"), 0o600)) // as if its agent quit on the trust dialog
+	must(t, c.Call(ipc.OpResume, ipc.Mutation{Targets: ipc.Here(s.ID)}, nil))
+	waitHost(t, p, s.ID, true)
+	if heldPrompt(p, s.ID) != "" {
+		t.Error("the resume kept the old prompt")
+	}
+}
+
 // A deleted session's held prompt goes with it.
 func TestADeletedSessionDropsItsPrompt(t *testing.T) {
 	sessionsHere(t)
