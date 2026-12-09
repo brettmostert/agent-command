@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -13,6 +14,7 @@ import (
 
 // A setup command that works runs, then the agent starts in its place.
 func TestSetupThenTheAgent(t *testing.T) {
+	setupHere(t)
 	var out bytes.Buffer
 	var started []string
 	err := runSetup(strings.NewReader(""), &out, "echo installing", []string{"claude", "--model", "opus"},
@@ -30,6 +32,7 @@ func TestSetupThenTheAgent(t *testing.T) {
 
 // A setup command that fails stops the agent, says why, and waits for Enter.
 func TestSetupThatFailsStopsTheAgent(t *testing.T) {
+	setupHere(t)
 	var out bytes.Buffer
 	var reported string
 	err := runSetup(strings.NewReader("\n"), &out, "echo broken >&2; exit 3", []string{"claude"},
@@ -57,5 +60,14 @@ func TestHostServeArgsCarrySetup(t *testing.T) {
 	want := []string{"/bin/acmd", "host", "setup", "--session", "s1", "--run", "npm ci", "--", "claude", "--model", "opus"}
 	if !slices.Equal(argv, want) {
 		t.Errorf("argv %q", argv)
+	}
+}
+
+// setupHere skips a test that runs a setup command: Windows is client-only,
+// so it runs no sessions and no setup commands.
+func setupHere(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("runs a setup command with /bin/sh; Windows is client-only")
 	}
 }
