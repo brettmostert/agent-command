@@ -27,7 +27,7 @@ private func render(_ rows: [SidebarRow]) -> String {
         case .workspace(let h): "<\(h.workspace.name)\(h.collapsed ? "+" : "")>"
         case .header(let h): "[\(h.group.name)\(h.collapsed ? "+" : "")]"
         case .noGroup(let h): "[\(h.title)]"
-        case .session(let s, _, _): s.id
+        case .session(let s, _, _, _): s.id
         }
     }.joined(separator: " ")
 }
@@ -89,7 +89,7 @@ private func render(_ rows: [SidebarRow]) -> String {
     let rows = SidebarLayout.rows(sessions: sessions, groups: [], sets: [["a", "b"]], options: options)
     // By name: b (a), x (b), a (c). The set a,b goes where b sorts, in the set's order.
     #expect(render(rows) == "a b x")
-    let links: [SetLink] = rows.compactMap { if case .session(_, let link, _) = $0 { link } else { nil } }
+    let links: [SetLink] = rows.compactMap { if case .session(_, let link, _, _) = $0 { link } else { nil } }
     #expect(links == [SetLink.first, .last, .none])
 }
 
@@ -340,7 +340,7 @@ extension UsesSharedSpeech.GroupCallsTests {
             case .workspace(let h): current = h.dropKey
             case .header(let h): current = h.group.key
             case .noGroup(let h): current = h.dropKey
-            case .session(let s, _, _): under[current, default: []].append(s.id)
+            case .session(let s, _, _, _): under[current, default: []].append(s.id)
             }
         }
         #expect(under["nogroup:"] == ["a"] && under["nogroup:studio"] == ["h"])
@@ -513,11 +513,11 @@ private let family = [
     let sessions = try [session("a", group: "p"), session("b", group: "c"), session("n")]
     let rows = SidebarLayout.rows(sessions: sessions, groups: family, sets: [], options: SidebarOptions())
     let depths = rows.compactMap { row -> String? in
-        if case .session(let s, _, let depth) = row { "\(s.id)\(depth)" } else { nil }
+        if case .session(let s, _, let depth, _) = row { "\(s.id)\(depth)" } else { nil }
     }
     #expect(depths == ["a1", "b2", "n0"], "a session in no group is at the edge")
     let list = SidebarLayout.rows(sessions: sessions, groups: [], sets: [], options: SidebarOptions())
-    #expect(list.allSatisfy { if case .session(_, _, 0) = $0 { true } else { false } }, "with no groups, all are at the edge")
+    #expect(list.allSatisfy { if case .session(_, _, 0, _) = $0 { true } else { false } }, "with no groups, all are at the edge")
 }
 
 @Test func groupsNestTwoLevelsAndMoveAmongTheirSiblings() {
@@ -604,4 +604,63 @@ private let family = [
 
     let decoded = try JSONDecoder().decode(SessionGroup.self, from: Data(#"{"id":"n","name":"Nightly","job_id":"J1"}"#.utf8))
     #expect(decoded.jobID == "J1" && decoded.isSchedule)
+}
+
+/// A session that started from another, in the same group.
+private func child(_ id: String, of parent: String, group: String? = nil, status: String = "done") throws -> Session {
+    var s = try session(id, group: group, status: status)
+    s.parentSession = parent
+    return s
+}
+
+/// Rows as "id:depth" with "+" for hidden children and "-" for shown ones.
+private func tree(_ rows: [SidebarRow]) -> String {
+    rows.compactMap { row -> String? in
+        guard case .session(let s, _, let depth, let children) = row else { return nil }
+        let mark = switch children { case .none: ""; case .shown: "-"; case .hidden: "+" }
+        return "\(s.id):\(depth)\(mark)"
+    }.joined(separator: " ")
+}
+
+@Test func aSessionsChildrenAreUnderItALevelIn() throws {
+    // b and c started from a, d from c; e is on its own. Sorted by status,
+    // a child still follows its parent.
+    let sessions = try [child("c", of: "a", group: "api", status: "waiting"), session("a", group: "api"), session("e", group: "api", status: "busy"),
+                        child("b", of: "a", group: "api"), child("d", of: "c", group: "api")]
+    var options = SidebarOptions()
+    options.sort = .status
+    let rows = SidebarLayout.rows(sessions: sessions, groups: groups, sets: [], options: options)
+    #expect(render(rows) == "[api] e a c d b [web]")
+    #expect(tree(rows) == "e:1 a:1- c:2- d:3 b:2")
+    guard case .session(_, _, _, let children) = rows[2] else { Issue.record("no a"); return }
+    #expect(children == .shown(2))
+
+    // Hidden: a's arrow says how many, and they aren't numbered.
+    options.collapsed = [SidebarLayout.childrenKey(sessions[1])]
+    let hidden = SidebarLayout.rows(sessions: sessions, groups: groups, sets: [], options: options)
+    #expect(tree(hidden) == "e:1 a:1+")
+    #expect(SidebarLayout.sessionIDs(hidden) == ["e", "a"])
+    // While filtering, every match shows.
+    #expect(tree(SidebarLayout.rows(sessions: sessions, groups: groups, sets: [], options: options, filtering: true)) == "e:1 a:1- c:2- d:3 b:2")
+}
+
+@Test func aChildElsewhereShowsThereOnItsOwn() throws {
+    // Moved to another group, or in a set, or its parent gone: it's a session like any other.
+    let sessions = try [session("a", group: "api"), child("b", of: "a", group: "web"), child("c", of: "a", group: "api"),
+                        child("d", of: "gone", group: "api")]
+    let rows = SidebarLayout.rows(sessions: sessions, groups: groups, sets: [["a", "c"]], options: SidebarOptions())
+    #expect(tree(rows) == "a:1 c:1 d:1 b:1", "c is in a's set, so it stays in the set")
+    // Each other's parents, which shouldn't happen, still show.
+    let loop = try [child("x", of: "y"), child("y", of: "x")]
+    #expect(tree(SidebarLayout.rows(sessions: loop, groups: [], sets: [], options: SidebarOptions())) == "x:0- y:1")
+    // A child on another host isn't its child.
+    var far = try child("z", of: "a", group: nil)
+    far.host = "studio"
+    #expect(tree(SidebarLayout.rows(sessions: try [session("a"), far], groups: [], sets: [], options: SidebarOptions())) == "a:0 z:0")
+    // In list view too, and deep chains stop going in.
+    var chain = [try session("s0")]
+    for i in 1...6 { chain.append(try child("s\(i)", of: "s\(i - 1)")) }
+    var list = SidebarOptions()
+    list.mode = .list
+    #expect(tree(SidebarLayout.rows(sessions: chain, groups: groups, sets: [], options: list)) == "s0:0- s1:1- s2:2- s3:3- s4:4- s5:4- s6:4")
 }

@@ -465,6 +465,9 @@ nonisolated struct Session: Decodable, Identifiable, Equatable {
     /// The git worktree acmd made for it, removed when it's deleted unless it
     /// has changes; "" for none.
     var worktree = ""
+    /// The session that started it (acmd new inside it), by id on the same
+    /// host; "" for none. The sidebar shows it under that session.
+    var parentSession = ""
     /// What contains it: its set if it's in one, else its group. order is its
     /// place in its set, from 1.
     var parent: String?
@@ -502,7 +505,7 @@ nonisolated struct Session: Decodable, Identifiable, Equatable {
         case harnessKind = "harness_kind", harnessID = "harness_id"
         case claudeSessionID = "claude_session_id", statusDetail = "status_detail", remoteID = "remote_id"
         case hostGone = "host_gone", jobID = "job_id", groupID = "group_id", lastEventAt = "last_event_at", workspaceID = "workspace_id"
-        case worktree
+        case worktree, parentSession = "parent_session"
     }
 
     /// The daemon leaves out what isn't set (internal/ipc.Session).
@@ -525,6 +528,7 @@ nonisolated struct Session: Decodable, Identifiable, Equatable {
         hostGone = try c.decodeIfPresent(Bool.self, forKey: .hostGone)
         jobID = try c.decodeIfPresent(String.self, forKey: .jobID)
         worktree = try c.decodeIfPresent(String.self, forKey: .worktree) ?? ""
+        parentSession = try c.decodeIfPresent(String.self, forKey: .parentSession) ?? ""
         parent = try c.decodeIfPresent(String.self, forKey: .parent)
         order = try c.decodeIfPresent(Int.self, forKey: .order)
         groupID = try c.decodeIfPresent(String.self, forKey: .groupID)

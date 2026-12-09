@@ -33,7 +33,7 @@ private func render(_ rows: [SidebarRow]) -> String {
         case .workspace(let h): "<\(h.workspace.title)\(h.collapsed ? "+" : "") \(h.count)>"
         case .header(let h): "[\(h.group.name)]"
         case .noGroup(let h): "[\(h.title)]"
-        case .session(let s, _, _): s.id
+        case .session(let s, _, _, _): s.id
         }
     }.joined(separator: " ")
 }
@@ -69,7 +69,7 @@ private func render(_ rows: [SidebarRow]) -> String {
         switch row {
         case .header(let h): h.depth
         case .noGroup(let h): h.depth
-        case .session(_, _, let depth): depth
+        case .session(_, _, let depth, _): depth
         case .workspace: nil
         }
     }

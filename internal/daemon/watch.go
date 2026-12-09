@@ -10,6 +10,7 @@ import (
 
 	"github.com/brettmostert/agent-command/internal/core"
 	"github.com/brettmostert/agent-command/internal/ipc"
+	"github.com/brettmostert/agent-command/internal/store"
 )
 
 const maxWait = 30 * time.Second
@@ -69,6 +70,11 @@ func (d *Daemon) newSession(ctx context.Context, req ipc.NewRequest) (*core.Sess
 		s   *core.Session
 		err error
 	)
+	if req.Parent != "" {
+		if err := d.childOf(ctx, &req); err != nil {
+			return nil, err
+		}
+	}
 	if req.GroupID == "" && req.WorkspaceID != "" {
 		d.mu.Lock()
 		_, err := liveWorkspace(ctx, d.store, req.WorkspaceID)
@@ -99,6 +105,27 @@ func (d *Daemon) newSession(ctx context.Context, req ipc.NewRequest) (*core.Sess
 		return nil, err
 	}
 	return d.joinSet(ctx, s, req.SetWith), nil
+}
+
+// childOf checks a new session's parent, which must be a session on this
+// machine, and puts the new one in its parent's group or workspace when
+// it's given neither. hostSession moves it out of a schedule group.
+func (d *Daemon) childOf(ctx context.Context, req *ipc.NewRequest) error {
+	d.mu.Lock()
+	p, err := d.store.Session(ctx, req.Parent)
+	d.mu.Unlock()
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return badRequest("there's no session %s to be its parent", req.Parent)
+	case err != nil:
+		return err
+	case p.OnHost():
+		return badRequest("session %s runs on %s: a new session's parent must be on the machine it starts on", req.Parent, p.Host)
+	}
+	if req.GroupID == "" && req.WorkspaceID == "" && p.Status != core.StatusArchived {
+		req.GroupID, req.WorkspaceID = p.GroupID, p.WorkspaceID
+	}
+	return nil
 }
 
 // resume starts a stopped session again in a new host, continuing its

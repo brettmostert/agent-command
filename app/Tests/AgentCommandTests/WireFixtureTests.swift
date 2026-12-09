@@ -28,6 +28,7 @@ private func fixture(_ name: String) throws -> Data {
     #expect(docs.parent == "set1" && docs.order == 2 && !docs.unseen && docs.statusDetail == nil, "left out: not set")
     #expect(docs.worktree == "/state/worktrees/docs/docs" && api.worktree.isEmpty && docs.folderHelp.contains("A worktree acmd made"))
     #expect(api.folderHelp == "/w/api")
+    #expect(docs.parentSession == "s1" && api.parentSession.isEmpty, "docs was started from api")
     let build = sessions[3]
     #expect(build.isOnHost && build.hostName == "studio" && build.remoteID == "r9" && build.jobID == "j1")
     #expect(snap.sets?.first?.id == "set1" && snap.sets?.first?.parent == "g1")

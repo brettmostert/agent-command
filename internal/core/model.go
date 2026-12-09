@@ -122,6 +122,10 @@ type Session struct {
 	// Worktree is the git worktree acmd made for it ("" for none): its own
 	// folder, removed when the session is deleted, if nothing in it changed.
 	Worktree string
+	// ParentSession is the session that started it ("" for none), on the
+	// same machine: acmd new run inside that session. Its parent's group is
+	// where it starts, unless it's given one.
+	ParentSession string
 	// JobID is the scheduled job that started it ("" if none did). A job that
 	// continues an existing session leaves it as it was.
 	JobID       string

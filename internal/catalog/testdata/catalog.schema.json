@@ -3402,6 +3402,9 @@
         },
         "set_with": {
           "type": "string"
+        },
+        "parent": {
+          "type": "string"
         }
       },
       "type": "object",
@@ -4195,6 +4198,9 @@
           "type": "string"
         },
         "worktree": {
+          "type": "string"
+        },
+        "parent_session": {
           "type": "string"
         },
         "created_at": {
