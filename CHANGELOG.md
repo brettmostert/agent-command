@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.121.0](https://github.com/brettmostert/agent-command/compare/v0.120.0...v0.121.0) (2026-12-09)
+
+
+### ⚠ BREAKING CHANGES
+
+* a new session can ask for its own worktree. An acmd host older than this version ignores the request and starts the session in the folder itself. Update the host and every client to this version or later together.
+
+### Features
+
+* any new session can start in its own git worktree, with ⌘B in ⇧⌘N's picker or acmd new --worktree ([#296](https://github.com/brettmostert/agent-command/issues/296)) ([7b138e7](https://github.com/brettmostert/agent-command/commit/7b138e7d0a8512a6e4e45c2aa55c0c57a10501f2))
+
 ## [0.120.0](https://github.com/brettmostert/agent-command/compare/v0.119.0...v0.120.0) (2026-12-09)
 
 
