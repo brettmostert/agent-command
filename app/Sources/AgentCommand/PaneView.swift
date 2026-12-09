@@ -6,7 +6,7 @@ import AppKit
 final class PaneView: NSView {
     private(set) var sets = PaneSets()
     /// The panes showing now.
-    var tree: PaneTree { sets.current }
+    var tree: PaneTree { sets.shown }
     private var surfaces: [String: SurfaceView] = [:]
     private var slots: [String: PaneSlot] = [:]
     private var dividers: [PaneDivider] = []
@@ -77,11 +77,22 @@ final class PaneView: NSView {
     }
 
     func focus(_ direction: FocusDirection) {
-        change { $0.editCurrent { $0.focus(direction) } }
+        change { $0.editShown { $0.focus(direction) } }
     }
 
     func equalize() {
-        change { $0.editCurrent { $0.equalize() } }
+        change { $0.equalize() }
+    }
+
+    /// Shows the sessions side by side in equal columns, in place of what's
+    /// showing.
+    func showSideBySide(_ sessions: [String], focus: String?) {
+        change { $0.showSideBySide(sessions, focus: focus) }
+    }
+
+    /// Goes back to what was showing before side by side.
+    func leaveSideBySide() {
+        change { $0.leaveSideBySide() }
     }
 
     /// Brings back saved panes.
@@ -172,7 +183,7 @@ final class PaneView: NSView {
     }
 
     private func paneClicked(_ id: String) {
-        change { $0.editCurrent { $0.focus(id) } }
+        change { $0.editShown { $0.focus(id) } }
         guard let sessionID = tree.focusedSession, surfaces[sessionID] == nil, let session = session(sessionID) else { return }
         if isDisconnected(session) {
             onConnect?(session.hostName)
@@ -204,7 +215,7 @@ final class PaneView: NSView {
             return
         }
         var next = sets
-        next.editCurrent { $0.focus(leaf.id) }
+        next.editShown { $0.focus(leaf.id) }
         apply(next, takeFocus: false)
     }
 
@@ -236,7 +247,7 @@ final class PaneView: NSView {
     }
 
     private func dividerMoved(path: [Bool], ratio: Double) {
-        sets.editCurrent { $0.setRatio(at: path, to: ratio) }
+        sets.editShown { $0.setRatio(at: path, to: ratio) }
         placeSlots()
         onChange?(sets)
     }

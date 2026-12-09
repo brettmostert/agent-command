@@ -264,6 +264,7 @@ enum KeyAction: String, CaseIterable, Identifiable {
     case focusUp = "panes.focus-up"
     case focusRight = "panes.focus-right"
     case equalize = "panes.equalize"
+    case sideBySide = "panes.side-by-side"
 
     case nextAttention = "go.next-attention"
     case nextWorkspace = "go.next-workspace"
@@ -302,7 +303,7 @@ enum KeyAction: String, CaseIterable, Identifiable {
 
     /// What acts on the panes, which mean nothing while the Inbox or Scheduled covers them.
     static let paneActions: [KeyAction] = [.splitRight, .splitDown, .splitRightAgent, .splitDownAgent,
-                                           .splitRightAsk, .splitDownAsk, .focusLeft, .focusDown, .focusUp, .focusRight, .equalize]
+                                           .splitRightAsk, .splitDownAsk, .focusLeft, .focusDown, .focusUp, .focusRight, .equalize, .sideBySide]
 
     var section: KeySection {
         switch rawValue.split(separator: ".").first {
@@ -350,6 +351,7 @@ enum KeyAction: String, CaseIterable, Identifiable {
         case .focusUp: "Focus the pane above"
         case .focusRight: "Focus the pane on the right"
         case .equalize: "Equalize panes"
+        case .sideBySide: "Show side by side, or go back"
         case .nextAttention: "Next session needing attention"
         case .nextWorkspace: "Show the next workspace"
         case .previousWorkspace: "Show the workspace before"
@@ -429,6 +431,7 @@ enum KeyAction: String, CaseIterable, Identifiable {
         case .focusUp: ["ctrl+cmd+k"]
         case .focusRight: ["ctrl+cmd+l"]
         case .equalize: ["ctrl+cmd+="]
+        case .sideBySide: ["ctrl+cmd+b"]
         case .nextAttention: ["shift+cmd+a"]
         case .nextWorkspace: ["ctrl+cmd+down"]
         case .previousWorkspace: ["ctrl+cmd+up"]

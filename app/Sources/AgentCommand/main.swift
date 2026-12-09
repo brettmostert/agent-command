@@ -110,6 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 newFanOut: { [weak self] in self?.showNewFanOut() },
                 fanOutAgain: { [weak self] group in self?.showFanOutAgain(group) },
                 showFanOutPrompt: { [weak self] group in self?.showFanOutPrompt(group) },
+                sideBySide: { [weak self] group in self?.showSideBySide(of: group) },
                 editWorkspace: { [weak self] workspace in self?.showWorkspaceForm(workspace) },
                 archiveWorkspace: { [weak self] workspace in self?.archiveWorkspace(workspace.key) },
                 unarchiveIntoNewWorkspace: { [weak self] session in
@@ -407,7 +408,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     private func reflect(_ sets: PaneSets) {
         store.reflect(
-            selected: sets.current.focusedSession, visible: sets.current.visibleSessions,
+            selected: sets.shown.focusedSession, visible: sets.shown.visibleSessions,
             closed: sets.closedSessions)
     }
 
@@ -775,6 +776,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc private func focusUp() { pane?.focus(.up) }
     @objc private func focusDown() { pane?.focus(.down) }
     @objc private func equalizePanes() { pane?.equalize() }
+
+    /// Shows the marked sessions, or the fan-out you're in, side by side; or,
+    /// while side by side shows, goes back to what was showing.
+    @objc private func toggleSideBySide() {
+        guard let pane else { return }
+        if pane.sets.sideBySide != nil {
+            pane.leaveSideBySide()
+            return
+        }
+        let ids = sideBySideSessions()
+        guard ids.count > 1 else {
+            store.report("Mark two or more sessions, or choose a fan-out, to see them side by side.")
+            return
+        }
+        pane.showSideBySide(ids, focus: store.selected.map(\.id))
+    }
+
+    /// The sessions side by side would show now.
+    private func sideBySideSessions() -> [String] {
+        SidebarLayout.sideBySide(marked: store.markedIDs, selected: store.selected, group: store.selectedGroupKey.flatMap(store.group(key:)),
+                                 sessions: store.sessions, groups: store.groups)
+    }
+
+    /// Shows a fan-out's sessions side by side, from its header's menu.
+    private func showSideBySide(of group: SessionGroup) {
+        let ids = SidebarLayout.sideBySide(marked: [], selected: nil, group: group, sessions: store.sessions, groups: store.groups)
+        guard ids.count > 1 else {
+            store.report("\(group.title) has fewer than two sessions to show side by side.")
+            return
+        }
+        showMainWindow()
+        pane?.showSideBySide(ids, focus: nil)
+    }
 
     /// Activating a stopped session resumes it; anything else just shows.
     private func activate(_ session: Session?) {
@@ -1595,7 +1629,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             group: store.selectedGroupKey.flatMap(store.group(key:))
                 ?? (targets.count == 1 ? targets[0].groupKey.flatMap(store.group(key:)) : nil),
             focusedGroup: store.focusedGroup, workspaces: store.workspaces, shownWorkspace: store.shownWorkspace, muted: store.muted,
-            paneCount: pane?.tree.shownLeaves.count ?? 0, showsScreen: pane?.shown != nil,
+            paneCount: pane?.tree.shownLeaves.count ?? 0, sideBySide: pane?.sets.sideBySide != nil, sideBySideCount: sideBySideSessions().count,
+            showsScreen: pane?.shown != nil,
             speechOn: speech.isEnabled, speaking: speech.isSpeaking, agentRemoteControl: AgentRemoteControlSetting.isOn,
             hostingOn: remote.hostingOn,
             hosts: store.remoteHosts.map(\.name),
@@ -1656,6 +1691,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case .closePane: closePane()
         case .focus(let direction): pane?.focus(direction)
         case .equalizePanes: equalizePanes()
+        case .sideBySide: toggleSideBySide()
         case .screen(let binding): pane?.shown?.perform(binding: binding)
         case .inbox: showInbox(.queue)
         case .scheduled: showScheduled()
@@ -1810,6 +1846,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             ("Focus Up", #selector(focusUp), .focusUp),
             ("Focus Right", #selector(focusRight), .focusRight),
             ("Equalize", #selector(equalizePanes), .equalize),
+            ("Side by Side", #selector(toggleSideBySide), .sideBySide),
         ]
         for (title, action, key) in items {
             view.submenu?.addItem(menuItem(title, action, key))
@@ -1942,6 +1979,9 @@ extension AppDelegate: NSMenuItemValidation {
         }
         if item.action == #selector(showNextAttention) {
             return store.nextAttentionID != nil
+        }
+        if item.action == #selector(toggleSideBySide) {
+            item.state = pane?.sets.sideBySide != nil ? .on : .off
         }
         return true
     }

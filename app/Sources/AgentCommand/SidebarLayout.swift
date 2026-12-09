@@ -334,6 +334,24 @@ enum SidebarLayout {
         return out
     }
 
+    /// What side by side shows: the marked sessions, if two or more are, in
+    /// the list's order. Else the sessions in the fan-out that's selected, or
+    /// that the selected session is in, in the order its prompt ran in them.
+    /// Archived sessions are left out. Fewer than two: nothing.
+    static func sideBySide(marked: Set<String>, selected: Session?, group: SessionGroup?, sessions: [Session],
+                           groups: [SessionGroup]) -> [String] {
+        let live = sessions.filter { !$0.isArchived }
+        let picked = live.filter { marked.contains($0.id) }.map(\.id)
+        if picked.count > 1 { return picked }
+        let fanOut = group.flatMap { $0.isFanOut ? $0 : nil }
+            ?? selected?.groupKey.flatMap { key in groups.first { $0.key == key && $0.isFanOut } }
+        guard let fanOut else { return [] }
+        let members = live.filter { $0.groupKey == fanOut.key }
+        let ran = fanOut.fanOut?.runs.map(\.sessionID) ?? []
+        let ordered = members.sorted { (ran.firstIndex(of: $0.id) ?? .max) < (ran.firstIndex(of: $1.id) ?? .max) }.map(\.id)
+        return ordered.count > 1 ? ordered : []
+    }
+
     nonisolated static func noGroupKey(_ host: String, workspace: String = "") -> String {
         "nogroup:" + host + (workspace.isEmpty ? "" : "\u{1E}" + workspace)
     }

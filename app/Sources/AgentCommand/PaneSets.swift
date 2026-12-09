@@ -21,6 +21,38 @@ struct PaneSets: Codable, Equatable {
     /// The set showing now, if it is one.
     private(set) var currentSetID: String?
     private(set) var others: [SessionSet] = []
+    /// Sessions side by side in equal columns, shown in place of current
+    /// until you go back to it. It's this window's only: not a set, never
+    /// saved, and the daemon isn't told.
+    private(set) var sideBySide: PaneTree?
+
+    private enum CodingKeys: String, CodingKey {
+        case current, currentSetID, others
+    }
+
+    /// The panes on screen: side by side, else current.
+    var shown: PaneTree { sideBySide ?? current }
+
+    /// Shows the sessions side by side, focused on focus, else the first, in
+    /// place of what's showing, which comes back as it was. Fewer than two
+    /// change nothing.
+    mutating func showSideBySide(_ sessions: [String], focus: String? = nil) {
+        guard sessions.count > 1 else { return }
+        sideBySide = PaneTree.columns(sessions, focus: focus)
+    }
+
+    /// Goes back to what was showing before side by side, focused as it was.
+    mutating func leaveSideBySide() { sideBySide = nil }
+
+    /// Puts the panes back in equal sizes: side by side, equal columns again.
+    mutating func equalize() {
+        if let tree = sideBySide {
+            let sessions = tree.leaves.compactMap(\.session)
+            sideBySide = PaneTree.columns(sessions, focus: tree.focusedSession)
+        } else {
+            current.equalize()
+        }
+    }
 
     /// Each set's sessions, in pane order.
     var members: [[String]] {
@@ -36,6 +68,12 @@ struct PaneSets: Codable, Equatable {
     /// Shows a session along with the rest of its set, or alone if it has none.
     /// What was showing is kept as it was, never replaced. A hidden pane comes back.
     mutating func select(session: String) {
+        if var tree = sideBySide, tree.sessions.contains(session) {
+            tree.show(session: session)
+            sideBySide = tree
+            return
+        }
+        sideBySide = nil
         bringForward(session)
         current.show(session: session)
     }
@@ -43,12 +81,21 @@ struct PaneSets: Codable, Equatable {
     /// Shows the set a session is in, focused as it was left. If all its panes
     /// were closed, they all come back.
     mutating func showSet(containing session: String) {
+        sideBySide = nil
         bringForward(session)
         if current.shownLeaves.isEmpty { current.showAll() }
     }
 
     /// Closes the focused pane. Its session keeps running, in its set if it has one.
     mutating func closeFocused() {
+        if let tree = sideBySide, let session = tree.focusedSession {
+            // The columns left stay equal; the focus goes to the next one.
+            let all = tree.leaves.compactMap(\.session)
+            let index = all.firstIndex(of: session) ?? 0
+            let rest = all.filter { $0 != session }
+            sideBySide = rest.count > 1 ? PaneTree.columns(rest, focus: rest[min(index, rest.count - 1)]) : nil
+            return
+        }
         let inSet = currentSetID != nil
         editCurrent { tree in
             if inSet {
@@ -76,6 +123,7 @@ struct PaneSets: Codable, Equatable {
     /// in. With nothing showing, the session simply shows alone. One already here
     /// (the daemon's set reached us first) just gets the focus.
     mutating func split(_ direction: SplitDirection, session: String, setID: String? = nil) {
+        sideBySide = nil
         if current.sessions.contains(session) {
             current.show(session: session)
             return
@@ -171,6 +219,17 @@ struct PaneSets: Codable, Equatable {
         settleCurrent()
     }
 
+    /// Changes the panes on screen, such as their focus or a divider: side
+    /// by side's, else current's.
+    mutating func editShown(_ edit: (inout PaneTree) -> Void) {
+        if var tree = sideBySide {
+            edit(&tree)
+            sideBySide = tree
+        } else {
+            editCurrent(edit)
+        }
+    }
+
     /// Takes a session out of its set. It keeps running, on its own.
     mutating func moveOut(session: String) {
         if current.sessions.contains(session), currentSetID != nil {
@@ -183,6 +242,10 @@ struct PaneSets: Codable, Equatable {
 
     /// Drops the panes of sessions that are gone.
     mutating func keep(sessions: Set<String>) {
+        if let tree = sideBySide {
+            let left = tree.leaves.compactMap(\.session).filter(sessions.contains)
+            sideBySide = left.count > 1 ? PaneTree.columns(left, focus: tree.focusedSession) : nil
+        }
         editCurrent { $0.keep(sessions: sessions) }
         for index in others.indices { others[index].tree.keep(sessions: sessions) }
         removeOthersTooSmall()
