@@ -185,7 +185,7 @@ func (d *Daemon) runJob(ctx context.Context, j *core.Job, due time.Time) core.Jo
 		return fail("Couldn't make its schedule group: %s", sentence(err))
 	}
 	s, err := d.hostSession(ctx, ipc.NewRequest{GroupID: g.ID, Cwd: j.Cwd, HarnessID: h.ID,
-		Name: j.Name, Description: j.Description, Prompt: prompt, JobID: j.ID, Settings: j.Settings, Worktree: wt})
+		Name: j.Name, Description: j.Description, Prompt: prompt, JobID: j.ID, Settings: j.Settings, Worktree: wt != "", Branch: wt})
 	if err != nil {
 		return fail("Couldn't start the session: %s.", err)
 	}

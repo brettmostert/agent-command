@@ -76,6 +76,12 @@ private func connected(_ names: String...) -> [RemoteHost] { names.map { RemoteH
     #expect(fake.ops.last == "remote.new" && fake.last as? [String: String] == ["host": "studio", "dir": "~/src", "harness_id": "HW", "harness_kind": "claude"])
     c.newSession(host: "studio", dir: "/w", harness: nil) { note($0) }
     #expect(fake.last as? [String: String] == ["host": "studio", "dir": "/w"], "no harness is the host's default")
+    c.newSession(host: "studio", dir: "/w", harness: nil, worktree: "fix-login") { note($0) }
+    let asked = try #require(fake.last as? [String: Any])
+    #expect(asked["worktree"] as? Bool == true && asked["branch"] as? String == "fix-login", "a worktree on its branch")
+    c.newSession(host: "studio", dir: "/w", harness: nil, worktree: "") { note($0) }
+    let unnamed = try #require(fake.last as? [String: Any])
+    #expect(unnamed["worktree"] as? Bool == true && unnamed["branch"] == nil, "named after the session")
     c.recentFolders(host: "studio") { note($0) }
     #expect(fake.ops.last == "remote.folders.recent" && fake.last as? [String: String] == ["host": "studio"])
     c.listFolders(host: "studio", path: "") { note($0) }
@@ -86,7 +92,7 @@ private func connected(_ names: String...) -> [RemoteHost] { names.map { RemoteH
     #expect(fake.ops.last == "remote.folders.mkdir" && fake.last as? [String: String] == ["host": "studio", "path": "/w/new"])
     c.harnesses(host: "studio") { note($0) }
     #expect(fake.ops.last == "remote.harnesses" && fake.last as? [String: String] == ["host": "studio"])
-    #expect(results.allSatisfy { $0 == "ok" } && results.count == 13)
+    #expect(results.allSatisfy { $0 == "ok" } && results.count == 15)
 
     fake.failures["remote.browse"] = "there's no Remote host named \"x\""
     var message = ""

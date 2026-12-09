@@ -264,7 +264,7 @@ func (d *Daemon) startRuns(ctx context.Context, g *core.Group, runs []ipc.FanOut
 			}
 			nr := ipc.NewRequest{Cwd: f.Dir, HarnessID: h.ID, Name: name, Prompt: f.Prompt, GroupID: g.ID, FanOut: g.ID, Settings: settings}
 			if f.Worktree {
-				nr.Worktree, nr.WorktreeFolder = name, f.WorktreeFolder
+				nr.Worktree, nr.Branch, nr.WorktreeFolder = true, name, f.WorktreeFolder
 			}
 			results[i].run = core.FanOutRun{HarnessID: h.ID, HarnessKind: h.Kind, Settings: settings}
 			s, err := d.newSession(ctx, nr)

@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"fmt"
@@ -52,6 +53,15 @@ func newUUID() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
 
+// harnessName is what a worktree is named after when nothing else names it:
+// the harness, or "terminal".
+func harnessName(h *core.Harness) string {
+	if h == nil {
+		return core.HarnessTerminal
+	}
+	return h.Name
+}
+
 // hostSession records a new hosted session and starts its host. Claude's
 // session id is chosen here, so its hooks find the row from the first one.
 func (d *Daemon) hostSession(ctx context.Context, req ipc.NewRequest) (*core.Session, error) {
@@ -90,9 +100,10 @@ func (d *Daemon) hostSession(ctx context.Context, req ipc.NewRequest) (*core.Ses
 		wt    *worktree.Worktree
 		setup string
 	)
-	if req.Worktree != "" {
+	if req.Worktree || req.Branch != "" {
+		name := cmp.Or(req.Branch, req.Name, harnessName(h))
 		d.worktreeMu.Lock() // it picks a free name: one at a time
-		wt, err = worktree.Add(ctx, req.Cwd, d.worktreesBase(req.WorktreeFolder), req.Worktree)
+		wt, err = worktree.Add(ctx, req.Cwd, d.worktreesBase(req.WorktreeFolder), name)
 		d.worktreeMu.Unlock()
 		if err != nil {
 			return nil, err

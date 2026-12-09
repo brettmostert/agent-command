@@ -464,7 +464,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             title: direction == .right ? "Split right with" : "Split down with",
             picker: NewSessionPicker(hosts: host.map { [$0] } ?? [], host: host, client: store.remoteClient),
             close: { [weak self] in self?.closePopup() },
-            choose: { [weak self] harness, _, _, _ in
+            choose: { [weak self] harness, _, _, _, _ in
                 self?.closePopup()
                 self?.splitPane(direction, harness: harness)
             }
@@ -976,32 +976,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             title: "New session",
             offersDefault: DefaultHarness.current == nil,
             picker: NewSessionPicker(hosts: hosts, host: start, client: store.remoteClient,
-                                     groups: firstTime ? [] : store.groups, group: group),
+                                     groups: firstTime ? [] : store.groups, group: group, offersWorktree: !firstTime),
             close: { [weak self] in self?.closePopup() },
-            choose: { [weak self] harness, makeDefault, host, group in
+            choose: { [weak self] harness, makeDefault, host, group, worktree in
                 self?.closePopup()
                 if makeDefault { self?.setDefaultHarness(harness) }
                 if firstTime {
                     // ⌘N's first time asks only what to start: the rest is ⌘N's.
                     DispatchQueue.main.async { self?.newInContext(harness: harness) }
                 } else if let host {
-                    self?.chooseRemoteFolder(host: host, harness: harness, group: group)
+                    self?.chooseRemoteFolder(host: host, harness: harness, group: group, worktree: worktree)
                 } else {
                     // After closing, as the folder panel is modal.
-                    DispatchQueue.main.async { self?.newSession(harness: harness, asksRemote: true, group: group) }
+                    DispatchQueue.main.async { self?.newSession(harness: harness, asksRemote: true, group: group, worktree: worktree) }
                 }
             }
         ))
     }
 
     /// The host's folders, for a session on it. It's created there, Remote, and shown here.
-    private func chooseRemoteFolder(host: String, harness: Harness, group: NewSessionGroup = .existing(nil)) {
+    private func chooseRemoteFolder(host: String, harness: Harness, group: NewSessionGroup = .existing(nil), worktree: String? = nil) {
         let chooser = RemoteFolderChooser(host: host, client: store.remoteClient)
         chooser.startPath = startPath(group, on: host)
         chooser.offersMute = true
         chooser.choose = { [weak self, weak chooser] dir in
             self?.withGroup(group, on: host, at: dir) { id, space in
-                self?.store.newRemoteSession(host: host, dir: dir, harness: harness, group: id, workspace: space,
+                self?.store.newRemoteSession(host: host, dir: dir, harness: harness, group: id, workspace: space, worktree: worktree,
                                              mute: chooser?.mute == true, done: { failure in
                     if let failure, let chooser {
                         chooser.fail(failure)
@@ -1027,7 +1027,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// The folder panel, then the session. asksRemote adds the Remote checkbox, which
     /// starts from `new_sessions_remote`; without it (⌘N) the daemon uses that setting.
     /// group is the group it goes in.
-    private func newSession(harness: Harness, asksRemote: Bool = false, group: NewSessionGroup = .existing(nil)) {
+    private func newSession(harness: Harness, asksRemote: Bool = false, group: NewSessionGroup = .existing(nil), worktree: String? = nil) {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -1058,7 +1058,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let remote = asksRemote ? remoteBox.state == .on : nil
         let mute = muteBox.state == .on
         withGroup(group, on: "", at: url.path) { [weak self] id, space in
-            self?.store.newSession(harness: harness, in: url.path, remote: remote, group: id, workspace: space, mute: mute)
+            self?.store.newSession(harness: harness, in: url.path, remote: remote, group: id, workspace: space, worktree: worktree, mute: mute)
         }
     }
 

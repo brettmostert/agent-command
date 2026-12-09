@@ -484,9 +484,12 @@ type NewRequest struct {
 	// runs; they aren't taken from clients.
 	JobID    string              `json:"-"`
 	Settings map[string][]string `json:"-"`
-	// Worktree starts it in a new git worktree of Cwd's repo, named after
-	// this. The daemon sets it for its own runs; it isn't taken from clients.
-	Worktree string `json:"-"`
+	// Worktree starts it in a new git worktree of Cwd's repo, on a new
+	// branch acmd/<name>, numbered when that's taken. Off by default.
+	Worktree bool `json:"worktree,omitempty"`
+	// Branch is that name, and turns Worktree on: "" is the session's name,
+	// else its harness's.
+	Branch string `json:"branch,omitempty"`
 	// WorktreeFolder is where it goes (worktrees.folder's values): "" is
 	// worktrees.folder.
 	WorktreeFolder string `json:"-"`

@@ -38,6 +38,8 @@ type newOptions struct {
 	harness     string
 	remote      *bool  // nil: [remote] new_sessions_remote
 	parent      string // the session starting it: ACMD_SESSION_ID
+	worktree    bool   // start it in a new worktree, on branch acmd/<branch>
+	branch      string
 }
 
 func newNewCmd() *cobra.Command {
@@ -60,6 +62,9 @@ func newNewCmd() *cobra.Command {
 			"Run inside a session, the new one is that session's child: it starts in its parent's group\n" +
 			"(unless --group or --workspace says where), and the app shows it under its parent.\n" +
 			"--no-parent starts it on its own. With --host or --on it has no parent.\n\n" +
+			"--worktree starts it in a new git worktree of the folder's repo, on a new branch acmd/<name>,\n" +
+			"where worktrees.folder says. --branch names it (and implies --worktree); by default it's named\n" +
+			"after the session, else the harness, numbered when the name is taken. It fails outside a repo.\n\n" +
 			"--on <host> starts it on a Remote host instead (see acmd remote list), in --dir there\n" +
 			"(default: the host's home), and adds it here. It's a Remote session on the host; the\n" +
 			"--harness names one of the host's harnesses. See acmd remote --help for exit codes.",
@@ -68,6 +73,7 @@ func newNewCmd() *cobra.Command {
 			if o.prompt, err = promptOf(o.prompt, args); err != nil {
 				return err
 			}
+			o.worktree = o.worktree || o.branch != ""
 			if on.host != "" && targetHost != "" {
 				return errors.New("--on adds a host's session here; --host runs on the host: give one")
 			}
@@ -115,6 +121,8 @@ func newNewCmd() *cobra.Command {
 	f.BoolVar(&remote, "remote", false, "make it a Remote session (default: [remote] new_sessions_remote)")
 	f.BoolVar(&noRemote, "no-remote", false, "make it a local session, not Remote")
 	f.BoolVar(&noParent, "no-parent", false, "inside a session, start it on its own, not as that session's child")
+	f.BoolVar(&o.worktree, "worktree", false, "start it in a new git worktree of the folder's repo, on its own branch")
+	f.StringVar(&o.branch, "branch", "", "with a worktree: its name, as acmd/<name> (default: the session's name, else the harness's); implies --worktree")
 	f.StringVar(&o.prompt, "prompt", "", "the first prompt (or give it after --)")
 	f.StringVar(&on.host, "on", "", "start it on this Remote host, and add it here")
 	f.StringVar(&on.dir, "dir", "", "with --on: the folder on the host (default: its home)")
@@ -138,7 +146,7 @@ type remoteNewOptions struct{ host, dir string }
 
 // startRemoteSession starts a session on a Remote host, and adds it here.
 func startRemoteSession(cmd *cobra.Command, o newOptions, on remoteNewOptions) error {
-	req := ipc.RemoteNewRequest{Host: on.host, Dir: cmp.Or(on.dir, "~"), Name: o.name, Prompt: o.prompt}
+	req := ipc.RemoteNewRequest{Host: on.host, Dir: cmp.Or(on.dir, "~"), Name: o.name, Prompt: o.prompt, Worktree: o.worktree, Branch: o.branch}
 	var w ipc.Session
 	err := withDaemon(cmd, func(c *client) error {
 		if sel := strings.ToLower(o.harness); sel == core.HarnessTerminal || core.IsHarnessKind(sel) {
@@ -230,7 +238,8 @@ func workspacePath(snap snapshot, id string) string {
 func startOnHost(ctx context.Context, o newOptions, dir string) (*core.Session, error) {
 	var s ipc.Session
 	err := withClient(ctx, func(c *client, snap snapshot) error {
-		req := ipc.NewRequest{Cwd: dir, Name: o.name, Description: o.description, Prompt: o.prompt, Remote: o.remote}
+		req := ipc.NewRequest{Cwd: dir, Name: o.name, Description: o.description, Prompt: o.prompt, Remote: o.remote,
+			Worktree: o.worktree, Branch: o.branch}
 		// ACMD_SESSION_ID is a session of this machine's daemon, unless the
 		// shell outlived it or runs against another one: then it has no parent.
 		if i := slices.IndexFunc(snap.Sessions, func(s *core.Session) bool { return s.ID == o.parent && !s.OnHost() }); o.parent != "" && i >= 0 {

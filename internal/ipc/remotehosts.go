@@ -140,6 +140,10 @@ type RemoteNewRequest struct {
 	// SetWith puts it in a set with a session added from the same host, as
 	// NewRequest.SetWith.
 	SetWith string `json:"set_with,omitempty"`
+	// Worktree and Branch start it in a new worktree of the host's repo, as
+	// NewRequest's.
+	Worktree bool   `json:"worktree,omitempty"`
+	Branch   string `json:"branch,omitempty"`
 }
 
 // RemoteFolderRequest is a folder on a host (api.FolderPath).

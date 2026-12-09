@@ -3634,6 +3634,12 @@
         },
         "parent": {
           "type": "string"
+        },
+        "worktree": {
+          "type": "boolean"
+        },
+        "branch": {
+          "type": "string"
         }
       },
       "type": "object",
@@ -4067,6 +4073,12 @@
           "type": "string"
         },
         "set_with": {
+          "type": "string"
+        },
+        "worktree": {
+          "type": "boolean"
+        },
+        "branch": {
           "type": "string"
         }
       },

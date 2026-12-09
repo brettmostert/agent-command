@@ -11,8 +11,9 @@ struct HarnessPickerView: View {
     let offersDefault: Bool
     let close: () -> Void
     /// The harness picked, whether to make it the default, the host, if not this
-    /// Mac, and the group.
-    let choose: (Harness, Bool, String?, NewSessionGroup) -> Void
+    /// Mac, the group, and the worktree's branch (nil: no worktree; "": the
+    /// session's name).
+    let choose: (Harness, Bool, String?, NewSessionGroup, String?) -> Void
 
     @State private var picker: NewSessionPicker
     @State private var search = ""
@@ -20,7 +21,7 @@ struct HarnessPickerView: View {
     @State private var makeDefault = false
 
     init(title: String = "New session", offersDefault: Bool = false, picker: NewSessionPicker = NewSessionPicker(hosts: []),
-         close: @escaping () -> Void, choose: @escaping (Harness, Bool, String?, NewSessionGroup) -> Void) {
+         close: @escaping () -> Void, choose: @escaping (Harness, Bool, String?, NewSessionGroup, String?) -> Void) {
         self.title = title
         self.offersDefault = offersDefault
         self.close = close
@@ -42,7 +43,8 @@ struct HarnessPickerView: View {
     private var showsDefault: Bool { Self.showsDefault(offered: offersDefault, host: picker.host) }
 
     private func pick(_ harness: Harness) {
-        choose(harness, Self.makesDefault(harness, checked: makeDefault, offered: offersDefault, host: picker.host), picker.host, picker.group)
+        choose(harness, Self.makesDefault(harness, checked: makeDefault, offered: offersDefault, host: picker.host), picker.host, picker.group,
+               picker.worktreeRequest)
     }
 
     private var theme: AppTheme { .shared }
@@ -52,11 +54,16 @@ struct HarnessPickerView: View {
         let list = choice.matches
         PopupBox(
             title: title,
-            placeholder: picker.choosingGroup ? "Search the groups, or type a new one's name"
+            placeholder: picker.namingBranch ? "Name the branch, then press return: empty is the session's name"
+                : picker.choosingGroup ? "Search the groups, or type a new one's name"
                 : picker.hosts.isEmpty ? "Search, or press a number" : "Search, or press a number; tab changes where",
             search: Binding(
-                get: { picker.choosingGroup ? picker.groupSearch : search },
+                get: { picker.namingBranch ? picker.branch : picker.choosingGroup ? picker.groupSearch : search },
                 set: { text in
+                    if picker.namingBranch {
+                        picker.branch = text
+                        return
+                    }
                     if picker.choosingGroup {
                         picker.groupSearch = text
                         return
@@ -65,10 +72,20 @@ struct HarnessPickerView: View {
                     if let picked = picker.setSearch(text) { pick(picked) }
                 }),
             // Escape closes the group list first.
-            close: { if picker.choosingGroup { picker.toggleGroups() } else { close() } },
+            close: {
+                if picker.namingBranch {
+                    picker.stopNamingBranch()
+                } else if picker.choosingGroup {
+                    picker.toggleGroups()
+                } else {
+                    close()
+                }
+            },
             onMove: { if picker.choosingGroup { picker.moveGroupCursor($0) } else { picker.move($0) } },
             onSubmit: {
-                if picker.choosingGroup {
+                if picker.namingBranch {
+                    picker.stopNamingBranch()
+                } else if picker.choosingGroup {
                     picker.pickGroupAtCursor()
                 } else if let picked = picker.choice.chosen {
                     pick(picked)
@@ -87,6 +104,7 @@ struct HarnessPickerView: View {
             VStack(alignment: .leading, spacing: 0) {
                 if !picker.hosts.isEmpty { whereLine }
                 if !picker.groups.isEmpty { groupLine }
+                if picker.offersWorktree { worktreeLine }
                 if picker.choosingGroup {
                     groupList
                 } else {
@@ -157,6 +175,25 @@ struct HarnessPickerView: View {
     }
 
     static let groupKeyLabel = "⌘G"
+
+    /// Whether it starts in a new worktree, and its branch. ⌘B changes it.
+    private var worktreeLine: some View {
+        HStack(spacing: 4) {
+            Text("Worktree").foregroundStyle(theme.dim)
+            Text(picker.worktreeTitle)
+                .fontWeight(picker.worktree ? .bold : .regular)
+                .foregroundStyle(picker.namingBranch ? theme.yellow : theme.fg)
+                .padding(.horizontal, 6)
+                .contentShape(Rectangle())
+                .onTapGesture { picker.toggleWorktree() }
+            Spacer(minLength: 0)
+            Text("⌘B").foregroundStyle(theme.dim)
+        }
+        .lineLimit(1)
+        .help("Starts it in a new git worktree of the folder's repo, on its own branch, where Settings → Worktrees says.")
+        .padding(.horizontal, 24)
+        .padding(.bottom, 12)
+    }
 
     /// The host's groups, and a new one.
     private var groupList: some View {
