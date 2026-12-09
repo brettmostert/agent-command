@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.115.0](https://github.com/brettmostert/agent-command/compare/v0.114.0...v0.115.0) (2026-12-09)
+
+
+### ⚠ BREAKING CHANGES
+
+* setting a folder's or workspace's worktree setup command is a new op. A Remote host must be on this version or later to accept it. Scheduled jobs that run in a worktree now get one acmd makes, in acmd's state folder, instead of Claude's own.
+
+### Features
+
+* acmd makes git worktrees itself, runs a setup command in each, and removes them when their session is deleted ([#284](https://github.com/brettmostert/agent-command/issues/284)) ([3f4860f](https://github.com/brettmostert/agent-command/commit/3f4860f63d7cc2aa671ed5bbc1b9b222b960b193))
+
 ## [0.114.0](https://github.com/brettmostert/agent-command/compare/v0.113.0...v0.114.0) (2026-12-08)
 
 
