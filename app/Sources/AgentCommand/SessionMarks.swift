@@ -136,6 +136,10 @@ struct PaneHeader: View {
                         Text(description).foregroundStyle(theme.dim).lineLimit(1).truncationMode(.tail)
                     }
                     Spacer(minLength: 8)
+                    IDTag(label: "acmd", id: session.id, title: "acmd session ID")
+                    if let agent = session.agentID {
+                        IDTag(label: agent.agent.idLabel, id: agent.id, title: agent.agent.conversationTitle + " ID")
+                    }
                     Text((session.cwd as NSString).abbreviatingWithTildeInPath)
                         .foregroundStyle(theme.dim)
                         .lineLimit(1)
@@ -154,5 +158,39 @@ struct PaneHeader: View {
         .background(theme.bg)
         .contentShape(Rectangle())
         .onTapGesture(perform: onTap)
+    }
+}
+
+/// One of a session's ids over its pane: its label and the id's last 8
+/// characters. Hovering shows it whole; clicking copies it whole.
+struct IDTag: View {
+    let label: String
+    let id: String
+    let title: String
+    @State private var copied = false
+    private var theme: AppTheme { .shared }
+
+    /// The part shown: the last 8 characters, the id's most random.
+    static func short(_ id: String) -> String { String(id.suffix(8)).lowercased() }
+
+    var body: some View {
+        Text(copied ? "copied" : "\(label) \(Self.short(id))")
+            .foregroundStyle(copied ? theme.green : theme.dim)
+            .lineLimit(1)
+            .fixedSize()
+            .help("\(title): \(id). Click to copy it.")
+            .onTapGesture {
+                Clipboard.copy(id)
+                copied = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { copied = false }
+            }
+    }
+}
+
+/// The pasteboard, for copying text.
+enum Clipboard {
+    static func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
     }
 }

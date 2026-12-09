@@ -508,6 +508,10 @@ struct SidebarView: View {
                                     Button("Move Out of Set") { moveOut(session) }
                                 }
                                 Button("Inbox") { openInbox(session) }
+                                Button("Copy Session ID") { Clipboard.copy(session.id) }
+                                if let agent = session.agentID {
+                                    Button("Copy \(agent.agent.idMenuTitle)") { Clipboard.copy(agent.id) }
+                                }
                                 Button("View Transcript") { openTranscript(session) }
                                     .disabled(!session.can(.transcript))
                                 if !session.isOnHost {

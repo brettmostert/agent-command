@@ -20,6 +20,7 @@ Run Claude Code and Antigravity sessions, and terminals, side by side, in a nati
 - **Terminals** sit beside agent sessions, and last the same way.
 - **Sessions that start sessions:** `acmd new` run inside a session, by you or its agent, starts the new one in the same group, under the session that started it.
 - **Harnesses:** run agents in Claude or Antigravity. Each harness has its own program, settings, other arguments and, for Claude, its own config folder, so two can use different accounts. Its settings are the flags used every day: the model, the effort, the permission mode, extra folders, skipping permissions and, for Antigravity, its sandbox. Any other flag goes in its other arguments.
+- **Session ids:** each pane's bar shows the session's acmd id and its agent's id, shortened. Click one to copy it, or use Copy Session ID in its menu.
 - **Resume** a stopped or archived session, here or on a Remote host, or a Claude or Antigravity session acmd never ran.
 - **Agent Remote Control:** start sessions with `--remote-control`, to use them from claude.ai, the Claude app or Antigravity.
 

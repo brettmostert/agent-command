@@ -75,6 +75,12 @@ nonisolated struct Harness: Hashable, Identifiable {
     /// What its conversation is called in an id's label: "Claude session", "Antigravity conversation".
     var conversationTitle: String { isClaude ? "Claude session" : "\(kindTitle) conversation" }
 
+    /// Its id's name in a menu: "Claude Session ID", "Antigravity Conversation ID".
+    var idMenuTitle: String { isClaude ? "Claude Session ID" : "\(kindTitle) Conversation ID" }
+
+    /// Its id's short label over a pane: "claude", "agy".
+    var idLabel: String { isClaude ? "claude" : "agy" }
+
     /// The folder panel's button.
     var panelPrompt: String { isAgent ? "Start Session" : "Open Terminal" }
 

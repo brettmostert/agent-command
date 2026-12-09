@@ -222,6 +222,7 @@ enum Palette {
                     section: section, title: "Open in editor", shortcut: keys.label(.openInEditor), action: .openInEditor(session)))
             }
             list.append(PaletteEntry(section: section, title: "Copy folder path", action: .copy(session.cwd)))
+            list.append(PaletteEntry(section: section, title: "Copy session ID", action: .copy(session.id)))
             // Its agent's conversation id, once a hook has given it.
             if let agent = session.runningAgent, !session.claudeSessionID.isEmpty {
                 let what = agent == .claude ? "Claude session ID" : "\(agent.title) conversation ID"
