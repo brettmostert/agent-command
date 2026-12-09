@@ -54,6 +54,8 @@ struct SidebarView: View {
     var sideBySide: (SessionGroup) -> Void = { _ in }
     /// Goes back from side by side to the panes that were showing.
     var leaveSideBySide: () -> Void = {}
+    /// Opens the form that fans out the marked sessions.
+    var fanOutMarked: () -> Void = {}
     /// Asks for a workspace's new name, description, path and links.
     var editWorkspace: (Workspace) -> Void = { _ in }
     /// Asks, then archives a workspace, its groups and its sessions.
@@ -496,6 +498,10 @@ struct SidebarView: View {
                             .contextMenu {
                                 if store.showsSideBySide {
                                     Button("Leave Side by Side") { leaveSideBySide() }
+                                    Divider()
+                                }
+                                if store.markedIDs.count > 1 && store.markedIDs.contains(session.id) {
+                                    Button("Fan Out \(store.markedIDs.count) Marked Sessions…") { fanOutMarked() }
                                     Divider()
                                 }
                                 if row.link != .none {

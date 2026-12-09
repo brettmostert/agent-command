@@ -97,6 +97,9 @@ func (d *Daemon) fanOutNew(ctx context.Context, req ipc.FanOutNewRequest) (*ipc.
 	if req.Prompt == "" {
 		return nil, badRequest("a fan-out needs a prompt")
 	}
+	if len(req.Sessions) > 0 {
+		return d.fanOutFrom(ctx, req)
+	}
 	if err := checkRuns(req.Runs); err != nil {
 		return nil, err
 	}

@@ -34,17 +34,23 @@ func newFanOutCmd() *cobra.Command {
 
 func newFanOutNewCmd() *cobra.Command {
 	var (
-		runs                []string
+		runs, sessions      []string
 		dir, group, ws, nm  string
 		on, wtFolder        string
 		prompt              string
 		noWorktree, worktre bool
 	)
 	cmd := &cobra.Command{
-		Use:   "new --run <harness[:key=value,…]> --run … [--dir <folder>] [--no-worktree] [-- <prompt>]",
-		Short: "Make a fan-out: start the prompt in each --run's harness",
+		Use:   "new (--run <harness[:key=value,…]> --run … | --session <id> --session …) [--dir <folder>] [--no-worktree] [-- <prompt>]",
+		Short: "Make a fan-out: start the prompt in each --run's harness, or send it to each --session",
+		Long: "Make a fan-out: start the prompt in each --run's harness, a new session each, or send it to\n" +
+			"sessions that are there already, by --session id (acmd find gives ids). Each one moves into the\n" +
+			"fan-out, in its own folder, and is sent the prompt: typed in when it's done, or as it resumes\n" +
+			"when it's stopped. One that can't take a prompt now (busy, waiting for you, a terminal) is left\n" +
+			"out, and says why. It needs two that can. The fan-out goes in the first one's group.",
 		Example: `  acmd fanout new --run claude:model=opus --run claude:model=sonnet --run antigravity -- Fix the login bug
-  acmd fanout new --run claude --run agy --dir ~/shop --no-worktree --prompt "Review the README"`,
+  acmd fanout new --run claude --run agy --dir ~/shop --no-worktree --prompt "Review the README"
+  acmd fanout new --session 01M9D8779TV7M41HBWKTHXME4T --session 01M9D877DCPMV943AK087EFNJB -- Fix the login bug`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var err error
 			if prompt, err = promptOf(prompt, args); err != nil {
@@ -56,7 +62,15 @@ func newFanOutNewCmd() *cobra.Command {
 			if worktre && noWorktree {
 				return usageError{errors.New("give --worktree or --no-worktree, not both")}
 			}
-			req := ipc.FanOutNewRequest{Name: nm, Prompt: prompt, GroupID: group, WorktreeFolder: wtFolder}
+			switch {
+			case len(runs) == 0 && len(sessions) == 0:
+				return usageError{errors.New("give a --run for each harness, or a --session for each session")}
+			case len(runs) > 0 && len(sessions) > 0:
+				return usageError{errors.New("give --run or --session, not both")}
+			case len(sessions) > 0 && (worktre || noWorktree || wtFolder != ""):
+				return usageError{errors.New("sessions that are there already keep their folders: --session takes no worktree flags")}
+			}
+			req := ipc.FanOutNewRequest{Name: nm, Prompt: prompt, GroupID: group, WorktreeFolder: wtFolder, Sessions: sessions}
 			switch {
 			case noWorktree:
 				req.Worktree = new(false)
@@ -84,7 +98,7 @@ func newFanOutNewCmd() *cobra.Command {
 					return err
 				}
 			}
-			if dir == "" && group == "" && ws == "" {
+			if dir == "" && group == "" && ws == "" && len(sessions) == 0 {
 				req.Dir = defaultCwd()
 				if targetHost != "" {
 					req.Dir = "~" // the host's home
@@ -101,12 +115,16 @@ func newFanOutNewCmd() *cobra.Command {
 				if err := c.call(ipc.OpFanOutNew, req, &out); err != nil {
 					return err
 				}
-				return reportFanOut(cmd, out, "Started")
+				if len(sessions) > 0 {
+					return reportFanOut(cmd, out, "Sent the prompt in", "was left out")
+				}
+				return reportFanOut(cmd, out, "Started", "didn't start")
 			})
 		},
 	}
 	f := cmd.Flags()
 	f.StringArrayVar(&runs, "run", nil, "a harness to run the prompt in, with its settings (repeat it)")
+	f.StringArrayVar(&sessions, "session", nil, "a session to send the prompt to, by id, in place of --run (repeat it)")
 	f.StringVar(&dir, "dir", "", "the folder its sessions start from (default: the current folder, or --group's path)")
 	f.StringVar(&group, "group", "", "the id of the top-level group or folder it goes in (default: the top of its workspace)")
 	f.StringVar(&ws, "workspace", "", "the workspace it goes in, by id, when it's in no group (default: the default workspace)")
@@ -116,7 +134,6 @@ func newFanOutNewCmd() *cobra.Command {
 	f.StringVar(&on, "on", "", "make it on this Remote host: its folder, harnesses and groups are the host's")
 	f.StringVar(&wtFolder, "worktree-folder", "", `where the worktrees go: a folder, "beside" the repo or "inside" it (default: the worktrees.folder setting)`)
 	f.BoolVar(&worktre, "worktree", false, "give each session its own worktree, and fail if the folder isn't in a git repo (default: when it is)")
-	_ = cmd.MarkFlagRequired("run")
 	return cmd
 }
 
@@ -148,7 +165,7 @@ func newFanOutAddCmd() *cobra.Command {
 				if err := c.call(ipc.OpFanOutAdd, req, &out); err != nil {
 					return err
 				}
-				return reportFanOut(cmd, out, "Added")
+				return reportFanOut(cmd, out, "Added", "didn't start")
 			})
 		},
 	}
@@ -199,7 +216,10 @@ func fanOutRuns(snap snapshot, flags []string) ([]ipc.FanOutRun, error) {
 
 // reportFanOut prints what a fan-out op did: the fan-out, its new sessions
 // and the runs that didn't start. With every run failed, it fails.
-func reportFanOut(cmd *cobra.Command, out ipc.FanOutResult, verb string) error {
+// reportFanOut prints the fan-out and its sessions: verb is what was done
+// ("Started"), and missed what happened to a run or session that failed
+// ("didn't start").
+func reportFanOut(cmd *cobra.Command, out ipc.FanOutResult, verb, missed string) error {
 	if done, err := emitJSON(cmd, out); done {
 		return err
 	}
@@ -219,10 +239,10 @@ func reportFanOut(cmd *cobra.Command, out ipc.FanOutResult, verb string) error {
 		fmt.Fprintf(w, "  %s  %s%s\n", s.ID, s.Name, where)
 	}
 	for _, f := range out.Failed {
-		fmt.Fprintf(cmd.ErrOrStderr(), "  %s didn't start: %s\n", f.Harness, f.Error)
+		fmt.Fprintf(cmd.ErrOrStderr(), "  %s %s: %s\n", f.Harness, missed, f.Error)
 	}
 	if len(out.Failed) > 0 {
-		return fmt.Errorf("%d of %d didn't start", len(out.Failed), len(out.Failed)+len(out.Sessions))
+		return fmt.Errorf("%d of %d %s", len(out.Failed), len(out.Failed)+len(out.Sessions), missed)
 	}
 	return nil
 }

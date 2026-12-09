@@ -2775,12 +2775,17 @@
             "$ref": "#/$defs/ipc.FanOutRun"
           },
           "type": "array"
+        },
+        "sessions": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "type": "object",
       "required": [
-        "prompt",
-        "runs"
+        "prompt"
       ]
     },
     "ipc.FanOutResult": {

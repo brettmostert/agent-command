@@ -101,13 +101,25 @@ nonisolated struct FanOutRow: Identifiable, Equatable {
     }
 }
 
-/// What the New Fan-out form edits: a new fan-out, or more harnesses for one
-/// (Fan Out to Another Harness…).
+/// A marked session a fan-out is made from: what the form shows of it, and
+/// why it would be left out (nil when it can take the prompt).
+nonisolated struct FanOutMember: Equatable, Identifiable {
+    let id: String
+    let name: String
+    let harness: String
+    let folder: String
+    let leftOut: String?
+}
+
+/// What the New Fan-out form edits: a new fan-out, more harnesses for one
+/// (Fan Out to Another Harness…), or a fan-out of the marked sessions.
 nonisolated struct FanOutDraft: Equatable {
-    /// A new fan-out, or more runs of fan-out groupID's prompt.
+    /// A new fan-out, more runs of fan-out groupID's prompt, or a fan-out of
+    /// sessions that are there already (members).
     enum Mode: Equatable {
         case new
         case add(groupID: String, name: String, prompt: String)
+        case sessions
     }
 
     var mode = Mode.new
@@ -124,8 +136,42 @@ nonisolated struct FanOutDraft: Equatable {
     var placeFolder = ""
     /// Saves place as the worktrees.folder setting.
     var savePlace = false
+    /// The marked sessions, for a fan-out of them.
+    var members: [FanOutMember] = []
 
     var isNew: Bool { mode == .new }
+    var isFromSessions: Bool { mode == .sessions }
+
+    /// A fan-out of the marked sessions, in the order given. Each keeps its
+    /// folder; one that can't take a prompt now is shown, with why.
+    @MainActor init(marked sessions: [Session]) {
+        mode = .sessions
+        members = sessions.map {
+            FanOutMember(id: $0.id, name: $0.displayName, harness: $0.harnessTitle, folder: $0.cwd, leftOut: Self.whyLeftOut($0))
+        }
+        folder = members.first { $0.leftOut == nil }?.folder ?? ""
+        worktree = false
+    }
+
+    /// Why session s can't take a fan-out's prompt now, as the daemon says it
+    /// (Go whyNoPrompt), or nil when it can: an agent acmd runs on this Mac,
+    /// done with its turn or stopped.
+    static func whyLeftOut(_ s: Session) -> String? {
+        if s.isArchived { return "it's archived" }
+        if s.isTerminal { return "it's a terminal" }
+        if s.isOnHost { return "it runs on \(s.hostName)" }
+        if s.kind != "hosted" { return "acmd didn't start it, so it can't send it a prompt" }
+        switch s.status {
+        case "done", "error", "paused", "finished": return nil
+        case "busy": return "it's busy"
+        case "waiting": return "it's waiting for you"
+        case "starting": return "it hasn't started yet"
+        default: return "it can't take a prompt now"
+        }
+    }
+
+    /// The sessions it sends the prompt to: the members that can take it.
+    var memberIDs: [String] { members.filter { $0.leftOut == nil }.map(\.id) }
 
     /// A new fan-out from folder, in group or workspace, with a row for each
     /// harness, and the worktrees where worktrees.folder puts them.
@@ -193,6 +239,10 @@ nonisolated struct FanOutDraft: Equatable {
     /// What stops it starting, or nil. inRepo says whether the folder is in a
     /// git repo.
     func problem(inRepo: Bool) -> String? {
+        if isFromSessions {
+            if prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "Write the prompt." }
+            return memberIDs.count < 2 ? "Mark two or more sessions that can take a prompt." : nil
+        }
         if rows.isEmpty { return "Add a harness to run the prompt in." }
         guard isNew else { return nil }
         if prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "Write the prompt." }
@@ -230,6 +280,10 @@ nonisolated struct FanOutDraft: Equatable {
 
     /// fanout.new's request (internal/ipc.FanOutNewRequest).
     func newRequest(inRepo: Bool, stateDir: String) -> FanOutRequest {
+        if isFromSessions {
+            return FanOutRequest(name: name.trimmingCharacters(in: .whitespaces).nilIfEmpty, prompt: prompt, dir: "", worktree: false,
+                                 runs: [], sessions: memberIDs)
+        }
         let wt = worktrees(inRepo: inRepo)
         return FanOutRequest(name: name.trimmingCharacters(in: .whitespaces).nilIfEmpty, prompt: prompt,
                              dir: folder.trimmingCharacters(in: .whitespaces), worktree: wt,
@@ -276,6 +330,8 @@ nonisolated struct FanOutRequest: Encodable, Equatable, Sendable {
     var group_id: String?
     var workspace_id: String?
     var runs: [Run]
+    /// Sessions that are there already, in place of runs.
+    var sessions: [String]?
 }
 
 /// fanout.add's request (internal/ipc.FanOutAddRequest).
