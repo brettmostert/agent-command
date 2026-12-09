@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.122.0](https://github.com/brettmostert/agent-command/compare/v0.121.0...v0.122.0) (2026-12-09)
+
+
+### ⚠ BREAKING CHANGES
+
+* a fan-out made from sessions you have needs acmd and the app at this version or later, on the machine that makes it. An older acmd refuses `acmd fanout new --session`.
+
+### Features
+
+* a new session's first prompt waits until its agent is past its trust dialog, and a new fan-out opens side by side ([#298](https://github.com/brettmostert/agent-command/issues/298)) ([95ea8ce](https://github.com/brettmostert/agent-command/commit/95ea8ce8b21c9885116e5fcd8d1b5f465b4947aa))
+* mark sessions you have and press ⌥⌘N to fan them out with one prompt, or acmd fanout new --session ([#299](https://github.com/brettmostert/agent-command/issues/299)) ([b633359](https://github.com/brettmostert/agent-command/commit/b63335906b360d19de94370759861c531cacd2bb))
+* see a session's acmd and agent ids over its pane, and copy them from there or its menu ([#304](https://github.com/brettmostert/agent-command/issues/304)) ([6a8770e](https://github.com/brettmostert/agent-command/commit/6a8770e1b0515cf6647b387377b1fa6e8fd3a165))
+
 ## [0.121.0](https://github.com/brettmostert/agent-command/compare/v0.120.0...v0.121.0) (2026-12-09)
 
 
