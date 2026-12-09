@@ -487,27 +487,26 @@ enum SidebarLayout {
         }
         var rows: [SidebarRow] = []
         var placed: Set<String> = []
-        func add(_ session: Session, link: SetLink, level: Int) {
-            guard placed.insert(session.id).inserted else { return }
-            let mine = (children[session.id] ?? []).filter { !placed.contains($0.id) }
-            let shut = hidden.contains(childrenKey(session))
-            let state: SidebarRow.Children = mine.isEmpty ? .none : (shut ? .hidden(mine.count) : .shown(mine.count))
-            rows.append(.session(session, link: link, depth: depth + level, children: state))
-            if shut {
-                mine.forEach { hide($0) }
-                return
-            }
-            for child in mine { add(child, link: .none, level: min(level + 1, maxChildDepth)) }
-        }
-        func hide(_ session: Session) { // under a hidden disclosure, with its own children
-            guard placed.insert(session.id).inserted else { return }
-            (children[session.id] ?? []).forEach { hide($0) }
-        }
-        for row in PaneSets.rows(order: tops.map(\.id), sets: sets) {
-            if let session = byID[row.id] { add(session, link: row.link, level: 0) }
-        }
+        // Depth first, with a stack of what's to place next: (session, its
+        // set link, its level, hidden under a closed arrow).
+        var starts = PaneSets.rows(order: tops.map(\.id), sets: sets).compactMap { row in byID[row.id].map { ($0, row.link) } }
         // Sessions that are each other's parents, which shouldn't happen, show at the top.
-        for session in sessions where !placed.contains(session.id) { add(session, link: .none, level: 0) }
+        starts += sessions.filter { s in !tops.contains { $0.id == s.id } }.map { ($0, SetLink.none) }
+        for (start, link) in starts {
+            var stack: [(session: Session, link: SetLink, level: Int, hidden: Bool)] = [(start, link, 0, false)]
+            while let next = stack.popLast() {
+                guard placed.insert(next.session.id).inserted else { continue }
+                let mine = (children[next.session.id] ?? []).filter { !placed.contains($0.id) }
+                let shut = next.hidden || hidden.contains(childrenKey(next.session))
+                if !next.hidden {
+                    let state: SidebarRow.Children = mine.isEmpty ? .none : (shut ? .hidden(mine.count) : .shown(mine.count))
+                    rows.append(.session(next.session, link: next.link, depth: depth + next.level, children: state))
+                }
+                for child in mine.reversed() { // so the first is placed first
+                    stack.append((child, .none, min(next.level + 1, maxChildDepth), shut))
+                }
+            }
+        }
         return rows
     }
 
