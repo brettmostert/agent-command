@@ -642,6 +642,14 @@ nonisolated struct Session: Decodable, Identifiable, Equatable {
         return Harness.agent(agent)
     }
 
+    /// Its agent and the agent's own id for it, once a hook has given it:
+    /// Claude's session id, or Antigravity's conversation id. nil before then,
+    /// and for a terminal with no agent running.
+    @MainActor var agentID: (agent: Harness, id: String)? {
+        guard !claudeSessionID.isEmpty else { return nil }
+        return (runningAgent ?? Harness(kind: harnessKind == "antigravity" ? "antigravity" : "claude"), claudeSessionID)
+    }
+
     /// The row's tooltip: everything about the session on a few lines.
     var details: String {
         var lines = [displayName, statusLine]

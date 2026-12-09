@@ -1738,10 +1738,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
-    private static func copyToPasteboard(_ text: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-    }
+    private static func copyToPasteboard(_ text: String) { Clipboard.copy(text) }
 
     /// ⌘W closes the pane and leaves its session running and in its set, so
     /// selecting the session again brings the pane back.
