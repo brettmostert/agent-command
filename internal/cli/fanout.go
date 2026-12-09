@@ -236,7 +236,7 @@ func reportFanOut(cmd *cobra.Command, out ipc.FanOutResult, verb, missed string)
 		if s.Worktree != "" {
 			where = ", in worktree " + setup.Tilde(s.Worktree, homeDir())
 		}
-		fmt.Fprintf(w, "  %s  %s%s\n", s.ID, s.Name, where)
+		fmt.Fprintf(w, "  %s  %s%s\n", s.ID, cmpOr(s.Name, "(unnamed)"), where)
 	}
 	for _, f := range out.Failed {
 		fmt.Fprintf(cmd.ErrOrStderr(), "  %s %s: %s\n", f.Harness, missed, f.Error)
