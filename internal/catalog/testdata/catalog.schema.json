@@ -139,6 +139,44 @@
       }
     },
     {
+      "name": "fanout.add",
+      "description": "Runs a fan-out's prompt in more harnesses, adding a session to it for each.",
+      "scope": "act",
+      "kind": "change",
+      "grant": "entities",
+      "needs_sessions": true,
+      "runs_code": true,
+      "retryable": true,
+      "transport": {
+        "op": "fanout.add"
+      },
+      "input": {
+        "$ref": "#/$defs/ipc.FanOutAddRequest"
+      },
+      "output": {
+        "$ref": "#/$defs/ipc.FanOutResult"
+      }
+    },
+    {
+      "name": "fanout.new",
+      "description": "Makes a fan-out: one prompt run in several harnesses, a session each, from one folder, each in its own git worktree when the folder is in a repo. A run that can't start is said in failed; the others start.",
+      "scope": "act",
+      "kind": "change",
+      "grant": "entities",
+      "needs_sessions": true,
+      "runs_code": true,
+      "retryable": true,
+      "transport": {
+        "op": "fanout.new"
+      },
+      "input": {
+        "$ref": "#/$defs/ipc.FanOutNewRequest"
+      },
+      "output": {
+        "$ref": "#/$defs/ipc.FanOutResult"
+      }
+    },
+    {
       "name": "folders.list",
       "description": "Lists a folder's subfolders here, and with files its Markdown and text files.",
       "scope": "read",
@@ -2084,6 +2122,9 @@
         "worktree": {
           "type": "boolean"
         },
+        "worktree_folder": {
+          "type": "string"
+        },
         "runs": {
           "items": {
             "$ref": "#/$defs/core.FanOutRun"
@@ -2672,6 +2713,119 @@
         "rev",
         "type"
       ]
+    },
+    "ipc.FanOutAddRequest": {
+      "properties": {
+        "group_id": {
+          "type": "string"
+        },
+        "runs": {
+          "items": {
+            "$ref": "#/$defs/ipc.FanOutRun"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object",
+      "required": [
+        "group_id",
+        "runs"
+      ]
+    },
+    "ipc.FanOutFailure": {
+      "properties": {
+        "harness": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "required": [
+        "harness",
+        "error"
+      ]
+    },
+    "ipc.FanOutNewRequest": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "dir": {
+          "type": "string"
+        },
+        "worktree": {
+          "type": "boolean"
+        },
+        "worktree_folder": {
+          "type": "string"
+        },
+        "group_id": {
+          "type": "string"
+        },
+        "workspace_id": {
+          "type": "string"
+        },
+        "runs": {
+          "items": {
+            "$ref": "#/$defs/ipc.FanOutRun"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object",
+      "required": [
+        "prompt",
+        "runs"
+      ]
+    },
+    "ipc.FanOutResult": {
+      "properties": {
+        "group": {
+          "$ref": "#/$defs/ipc.Group"
+        },
+        "sessions": {
+          "items": {
+            "$ref": "#/$defs/ipc.Session"
+          },
+          "type": "array"
+        },
+        "failed": {
+          "items": {
+            "$ref": "#/$defs/ipc.FanOutFailure"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object",
+      "required": [
+        "group",
+        "sessions"
+      ]
+    },
+    "ipc.FanOutRun": {
+      "properties": {
+        "harness_id": {
+          "type": "string"
+        },
+        "harness_kind": {
+          "type": "string"
+        },
+        "settings": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
     },
     "ipc.Features": {
       "properties": {

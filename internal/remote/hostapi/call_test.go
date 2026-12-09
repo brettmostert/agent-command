@@ -120,6 +120,32 @@ func TestCallStartsSessionsInTheHostsFolders(t *testing.T) {
 	wantCode(t, "bad new", f.call(api.OpCall, api.CallRequest{Op: ipc.OpNew, Data: json.RawMessage(`[]`)}, nil), wire.CodeBadRequest)
 }
 
+// A fan-out's folder is on the host too, and each run's harness must be
+// installed there.
+func TestCallMakesFanOutsInTheHostsFolders(t *testing.T) {
+	f := newFixture(t)
+	must(t, os.Mkdir(filepath.Join(f.home, "api"), 0o750))
+	runs := []ipc.FanOutRun{{HarnessKind: "claude", Settings: map[string][]string{"model": {"opus"}}}, {HarnessID: "hc"}}
+	must(t, f.call(api.OpCall, callReq(t, ipc.OpFanOutNew, ipc.FanOutNewRequest{Prompt: "go", Dir: "~/api", Runs: runs}), nil))
+	var got ipc.FanOutNewRequest
+	must(t, json.Unmarshal(f.b.calls[0].Data, &got))
+	if got.Dir != filepath.Join(f.home, "api") || got.Prompt != "go" || got.Runs[0].HarnessID != "hc" || got.Runs[0].Settings["model"][0] != "opus" || got.Runs[1].HarnessKind != "claude" {
+		t.Errorf("fanout.new = %+v", got)
+	}
+	must(t, f.call(api.OpCall, callReq(t, ipc.OpFanOutAdd, ipc.FanOutAddRequest{GroupID: "g1", Runs: runs[:1]}), nil))
+	var add ipc.FanOutAddRequest
+	must(t, json.Unmarshal(f.b.calls[1].Data, &add))
+	if add.GroupID != "g1" || add.Runs[0].HarnessID != "hc" {
+		t.Errorf("fanout.add = %+v", add)
+	}
+	wantCode(t, "no folder", f.call(api.OpCall, callReq(t, ipc.OpFanOutNew, ipc.FanOutNewRequest{Prompt: "go", Dir: "~/nope", Runs: runs}), nil), wire.CodeNotFound)
+	wantCode(t, "not installed", f.call(api.OpCall, callReq(t, ipc.OpFanOutAdd, ipc.FanOutAddRequest{GroupID: "g1", Runs: []ipc.FanOutRun{{HarnessKind: "antigravity"}}}), nil),
+		wire.CodeNotFound)
+	wantCode(t, "terminal", f.call(api.OpCall, callReq(t, ipc.OpFanOutNew, ipc.FanOutNewRequest{Prompt: "go", Runs: []ipc.FanOutRun{{HarnessKind: "terminal"}}}), nil),
+		wire.CodeBadRequest)
+	wantCode(t, "bad fan-out", f.call(api.OpCall, api.CallRequest{Op: ipc.OpFanOutNew, Data: json.RawMessage(`[]`)}, nil), wire.CodeBadRequest)
+}
+
 // A paired device follows the host daemon's event stream, as on its socket.
 func TestSubscribeStreamsTheHost(t *testing.T) {
 	f := newFixture(t)

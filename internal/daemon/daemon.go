@@ -170,8 +170,10 @@ type Daemon struct {
 	requests requests // the results of retryable ops that carried a request id
 	ln       net.Listener
 	mu       sync.Mutex // serializes state changes
-	stop     chan struct{}
-	once     sync.Once
+	// worktreeMu makes new worktrees one at a time: each picks a free name.
+	worktreeMu sync.Mutex
+	stop       chan struct{}
+	once       sync.Once
 
 	changes     changes           // bumped on every state change (OpWatch)
 	transcripts transcript.Reader // what was read of transcripts (transcript.go)
@@ -414,7 +416,7 @@ func (d *Daemon) serve(ctx context.Context, c net.Conn) {
 // changesState reports whether a successful request may have changed state.
 func changesState(op string) bool {
 	switch op {
-	case ipc.OpEvent, ipc.OpMutate, ipc.OpNew, ipc.OpResume, ipc.OpInboxAnswer,
+	case ipc.OpEvent, ipc.OpMutate, ipc.OpNew, ipc.OpFanOutNew, ipc.OpFanOutAdd, ipc.OpResume, ipc.OpInboxAnswer,
 		ipc.OpJobSave, ipc.OpJobDelete, ipc.OpJobPause, ipc.OpJobRun,
 		ipc.OpHarnessAdd, ipc.OpHarnessUpdate, ipc.OpHarnessRemove:
 		return true
@@ -521,6 +523,18 @@ func (d *Daemon) run(ctx context.Context, req ipc.Request) (any, error) {
 			return nil, err
 		}
 		return d.newSession(ctx, n)
+	case ipc.OpFanOutNew:
+		n, err := decode[ipc.FanOutNewRequest](req.Data)
+		if err != nil {
+			return nil, err
+		}
+		return d.fanOutNew(ctx, n)
+	case ipc.OpFanOutAdd:
+		n, err := decode[ipc.FanOutAddRequest](req.Data)
+		if err != nil {
+			return nil, err
+		}
+		return d.fanOutAdd(ctx, n)
 	case ipc.OpSessionList:
 		var r ipc.SessionListRequest
 		if len(req.Data) > 0 {

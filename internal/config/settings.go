@@ -131,7 +131,7 @@ var Specs = []Spec{
 		get:         func(c Config) any { return c.Archive.ClearAfter }},
 
 	{Key: "worktrees.folder", Type: TypeString, Default: "", Where: WhereHost,
-		Description: `Where new git worktrees go, a folder for each repo inside it. Empty puts them in acmd's state folder. A worktree is removed when its session is deleted, unless it has changes; its branch is kept.`,
+		Description: `Where new git worktrees go: a folder, with a folder for each repo inside it; "beside", next to the repo in <repo>.worktrees; or "inside", in the repo's .worktrees folder, which git is told to ignore. Empty puts them in acmd's state folder. A worktree is removed when its session is deleted, unless it has changes; its branch is kept.`,
 		get:         func(c Config) any { return c.Worktrees.Folder }},
 	{Key: "worktrees.setup", Type: TypeString, Default: "", Where: WhereHost, RunsCode: true,
 		Description: `A command run in each new worktree before its agent starts, such as "npm install". A workspace or folder can have its own. Its output shows in the session; if it fails, the agent doesn't start.`,

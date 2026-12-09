@@ -31,7 +31,7 @@ func withOwnHosts(ops []Op) []Op {
 // editor. A client-only daemon (Windows) answers not_supported for them. Ops
 // on sessions already here (rename, attach, the Inbox) aren't listed: on a
 // client-only daemon the only sessions are a host's.
-var sessionOps = []string{ipc.OpEvent, ipc.OpNew,
+var sessionOps = []string{ipc.OpEvent, ipc.OpNew, ipc.OpFanOutNew, ipc.OpFanOutAdd,
 	ipc.OpJobSave, ipc.OpJobCheck, ipc.OpJobPromptRead, ipc.OpJobPromptWrite, ipc.OpJobDelete, ipc.OpJobPause,
 	ipc.OpJobRun, ipc.OpJobRuns, ipc.OpHarnessSettings, ipc.OpWakeSet,
 	ipc.OpFoldersRecent, ipc.OpFoldersList, ipc.OpFoldersMkdir,
@@ -115,6 +115,8 @@ func localOps() []Op {
 		// Sessions.
 		act(ipc.OpNew, "Starts a session in the background, in a folder, with a harness.", entities, ipc.NewRequest{}, ipc.Session{}).runsCode().retryable(),
 		act(ipc.OpResume, "Resumes a paused session.", entities, ipc.Mutation{}, ipc.Session{}).runsCode(),
+		act(ipc.OpFanOutNew, "Makes a fan-out: one prompt run in several harnesses, a session each, from one folder, each in its own git worktree when the folder is in a repo. A run that can't start is said in failed; the others start.", entities, ipc.FanOutNewRequest{}, ipc.FanOutResult{}).runsCode().retryable(),
+		act(ipc.OpFanOutAdd, "Runs a fan-out's prompt in more harnesses, adding a session to it for each.", entities, ipc.FanOutAddRequest{}, ipc.FanOutResult{}).runsCode().retryable(),
 		read(ipc.OpSessionList, "Lists sessions, here and on the known hosts, the most recently active first, narrowed by a filter: where, resumable, harness, group, workspace, status, archived. Resumable adds the agents' own sessions acmd doesn't have, with no acmd id. A host that doesn't answer is named as unreached.", entities, ipc.SessionListRequest{}, ipc.SessionPage{}),
 		// rename, archive, unarchive, move, purge, remote and remove_added take
 		// many ids (IDs), and return a result for each.

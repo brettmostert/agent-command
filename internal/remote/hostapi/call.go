@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/brettmostert/agent-command/internal/catalog"
+	"github.com/brettmostert/agent-command/internal/core"
 	"github.com/brettmostert/agent-command/internal/ipc"
 	"github.com/brettmostert/agent-command/internal/remote/api"
 	"github.com/brettmostert/agent-command/internal/remote/wire"
@@ -124,6 +125,12 @@ func (a *API) call(ctx context.Context, c *wire.Call) (any, error) {
 			return nil, err
 		}
 	}
+	if name == ipc.OpFanOutNew || name == ipc.OpFanOutAdd {
+		var err error
+		if req.Data, err = a.fanOutHere(name, req.Data); err != nil {
+			return nil, err
+		}
+	}
 	ctx = ipc.WithClient(ipc.WithRequestID(ctx, req.RequestID), req.Client)
 	data, err := a.b.Call(ctx, req.Op, req.Data)
 	if err != nil {
@@ -168,4 +175,42 @@ func AllowByCatalog(ctx context.Context, name string) error {
 	}
 	c, _ := CallerOf(ctx)
 	return c.Allow(op)
+}
+
+// fanOutHere is a fan-out request as this host runs it, as new is: its
+// folder on this host ("~" and relative paths start at its home), and each
+// run's harness installed here, its default for a kind.
+func (a *API) fanOutHere(name string, data json.RawMessage) (json.RawMessage, error) {
+	var (
+		n   ipc.FanOutNewRequest
+		add ipc.FanOutAddRequest
+		err error
+	)
+	runs := &n.Runs
+	if name == ipc.OpFanOutAdd {
+		runs = &add.Runs
+		err = json.Unmarshal(data, &add)
+	} else {
+		err = json.Unmarshal(data, &n)
+	}
+	if err != nil {
+		return nil, wire.Errorf(wire.CodeBadRequest, "%s: %v", name, err)
+	}
+	if n.Dir != "" {
+		if n.Dir, err = a.folder(n.Dir); err != nil {
+			return nil, err
+		}
+	}
+	for i, r := range *runs {
+		if r.HarnessKind == core.HarnessTerminal {
+			return nil, wire.Errorf(wire.CodeBadRequest, "a fan-out runs its prompt in an agent, not a terminal")
+		}
+		if (*runs)[i].HarnessID, (*runs)[i].HarnessKind, err = a.harness(r.HarnessID, r.HarnessKind); err != nil {
+			return nil, err
+		}
+	}
+	if name == ipc.OpFanOutAdd {
+		return json.Marshal(add)
+	}
+	return json.Marshal(n)
 }
