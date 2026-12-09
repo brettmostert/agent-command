@@ -28,6 +28,8 @@ nonisolated struct AcmdSettings: Equatable {
         var hostCert = ""
         var clientCert = ""
         var clearAfter = "336h"
+        var worktreesFolder = ""
+        var worktreesSetup = ""
 
         enum CodingKeys: String, CodingKey {
             case agentRemoteControl = "agent_remote_control"
@@ -40,6 +42,7 @@ nonisolated struct AcmdSettings: Equatable {
             case hostListen = "remote.host.listen", hostPort = "remote.host.port", hostPortFallback = "remote.host.port_fallback"
             case hostCert = "remote.host.cert", clientCert = "remote.client.cert"
             case clearAfter = "archive.clear_after"
+            case worktreesFolder = "worktrees.folder", worktreesSetup = "worktrees.setup"
         }
 
         init() {}
@@ -70,6 +73,8 @@ nonisolated struct AcmdSettings: Equatable {
             hostCert = try c.decodeIfPresent(String.self, forKey: .hostCert) ?? d.hostCert
             clientCert = try c.decodeIfPresent(String.self, forKey: .clientCert) ?? d.clientCert
             clearAfter = try c.decodeIfPresent(String.self, forKey: .clearAfter) ?? d.clearAfter
+            worktreesFolder = try c.decodeIfPresent(String.self, forKey: .worktreesFolder) ?? d.worktreesFolder
+            worktreesSetup = try c.decodeIfPresent(String.self, forKey: .worktreesSetup) ?? d.worktreesSetup
         }
     }
 

@@ -1,13 +1,13 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -18,6 +18,7 @@ import (
 	"github.com/brettmostert/agent-command/internal/ipc"
 	"github.com/brettmostert/agent-command/internal/schedule"
 	"github.com/brettmostert/agent-command/internal/store"
+	"github.com/brettmostert/agent-command/internal/worktree"
 )
 
 // Scheduled jobs: the daemon checks them every ScheduleEvery and starts the
@@ -162,7 +163,7 @@ func (d *Daemon) runJob(ctx context.Context, j *core.Job, due time.Time) core.Jo
 	if err != nil {
 		return fail("%s", sentence(err))
 	}
-	var args []string
+	var wt string
 	switch j.Where {
 	case core.WhereFolder, core.WhereWorktree:
 	default:
@@ -175,7 +176,7 @@ func (d *Daemon) runJob(ctx context.Context, j *core.Job, due time.Time) core.Jo
 		if err := inGitRepo(ctx, j.Cwd); err != nil {
 			return fail("%s", sentence(err))
 		}
-		args = append(args, "--worktree", worktreeName(j, due.In(d.cfg.Location)))
+		wt = worktreeName(j, due.In(d.cfg.Location))
 	}
 	d.mu.Lock()
 	g, err := d.scheduleGroup(ctx, d.store, j, j.WorkspaceID, j.GroupID)
@@ -184,7 +185,7 @@ func (d *Daemon) runJob(ctx context.Context, j *core.Job, due time.Time) core.Jo
 		return fail("Couldn't make its schedule group: %s", sentence(err))
 	}
 	s, err := d.hostSession(ctx, ipc.NewRequest{GroupID: g.ID, Cwd: j.Cwd, HarnessID: h.ID,
-		Name: j.Name, Description: j.Description, Prompt: prompt, Args: args, JobID: j.ID, Settings: j.Settings})
+		Name: j.Name, Description: j.Description, Prompt: prompt, JobID: j.ID, Settings: j.Settings, Worktree: wt})
 	if err != nil {
 		return fail("Couldn't start the session: %s.", err)
 	}
@@ -261,7 +262,7 @@ func inGitRepo(ctx context.Context, dir string) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	c := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--is-inside-work-tree") // #nosec G204 -- fixed git arguments
-	c.Env = withoutGitVars(os.Environ())
+	c.Env = worktree.WithoutGitVars(os.Environ())
 	out, err := c.Output()
 	if err != nil || strings.TrimSpace(string(out)) != "true" {
 		return fmt.Errorf("%s isn't in a git repository, so a worktree can't be made from it", dir)
@@ -269,30 +270,9 @@ func inGitRepo(ctx context.Context, dir string) error {
 	return nil
 }
 
-// withoutGitVars drops GIT_DIR and the like, which would point git at another
-// repo (as in a git hook) instead of the folder it's asked about.
-func withoutGitVars(env []string) []string {
-	var out []string
-	for _, kv := range env {
-		if !strings.HasPrefix(kv, "GIT_") {
-			out = append(out, kv)
-		}
-	}
-	return out
-}
-
-var unsafeName = regexp.MustCompile(`[^a-z0-9]+`)
-
 // worktreeName names a run's worktree after the job and when it ran.
 func worktreeName(j *core.Job, at time.Time) string {
-	slug := strings.Trim(unsafeName.ReplaceAllString(strings.ToLower(j.Name), "-"), "-")
-	if len(slug) > 40 {
-		slug = strings.Trim(slug[:40], "-")
-	}
-	if slug == "" {
-		slug = "job"
-	}
-	return slug + "-" + at.Format("20060102-1504")
+	return cmp.Or(worktree.Slug(j.Name), "job") + "-" + at.Format("20060102-1504")
 }
 
 // --- checking and saving ----------------------------------------------------

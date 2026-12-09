@@ -203,6 +203,7 @@ private struct GeneralSettings: View {
             }
             .disabled(model.busy == "archive.clear_after")
         }
+        WorktreeSettings(model: model)
         Section("Warnings") {
             LabeledContent("Warnings you've dismissed") {
                 Button("Show Them Again") { notifier.restoreDismissedWarnings() }
@@ -219,6 +220,55 @@ private struct GeneralSettings: View {
             loginError = "Couldn't change it: \(error.localizedDescription)"
         }
         atLogin = SMAppService.mainApp.status == .enabled
+    }
+}
+
+/// Where new worktrees go, and the command run in each before its agent
+/// starts. Each is typed, then saved.
+struct WorktreeSettings: View {
+    let model: SettingsModel
+    @State private var folder = ""
+    @State private var setup = ""
+
+    var body: some View {
+        Section("Worktrees") {
+            LabeledContent {
+                HStack {
+                    TextField("Folder", text: $folder, prompt: Text("acmd's state folder")).labelsHidden().textFieldStyle(.roundedBorder).multilineTextAlignment(.leading).frame(minWidth: 220)
+                    Button("Choose…", action: chooseFolder)
+                    Button("Save") { model.set("worktrees.folder", folder.trimmingCharacters(in: .whitespaces)) }
+                        .disabled(folder.trimmingCharacters(in: .whitespaces) == model.values.worktreesFolder)
+                }
+            } label: {
+                Text("Folder")
+                Text("Where new worktrees go, a folder for each repo inside it. Empty puts them in acmd's state folder. A worktree is removed when its session is deleted, unless it has changes; its branch is kept.")
+            }
+            .disabled(model.busy == "worktrees.folder")
+            LabeledContent {
+                HStack {
+                    TextField("Setup command", text: $setup, prompt: Text("npm install")).labelsHidden().textFieldStyle(.roundedBorder).multilineTextAlignment(.leading).frame(minWidth: 220)
+                    Button("Save") { model.set("worktrees.setup", setup.trimmingCharacters(in: .whitespaces)) }
+                        .disabled(setup.trimmingCharacters(in: .whitespaces) == model.values.worktreesSetup)
+                }
+            } label: {
+                Text("Setup command")
+                Text("Runs in each new worktree before its agent starts, and its output shows in the session. If it fails, the agent doesn't start. A workspace or folder can have its own.")
+            }
+            .disabled(model.busy == "worktrees.setup")
+        }
+        .onAppear { (folder, setup) = (model.values.worktreesFolder, model.values.worktreesSetup) }
+        .onChange(of: model.values.worktreesFolder) { folder = model.values.worktreesFolder }
+        .onChange(of: model.values.worktreesSetup) { setup = model.values.worktreesSetup }
+    }
+
+    private func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Use Folder"
+        panel.message = "Choose where new worktrees go."
+        if panel.runModal() == .OK, let url = panel.url { folder = url.path }
     }
 }
 

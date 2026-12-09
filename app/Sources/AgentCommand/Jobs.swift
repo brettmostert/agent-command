@@ -145,6 +145,13 @@ struct Job: Codable, Identifiable, Equatable {
 
 /// One time a job was due (internal/core.JobRun).
 extension Session {
+    /// What its folder line's tooltip says: its folder, and whether acmd made
+    /// it as a worktree.
+    var folderHelp: String {
+        worktree.isEmpty ? cwd
+            : "\(cwd)\nA worktree acmd made: it's removed when the session is deleted, unless it has changes. Its branch is kept."
+    }
+
     /// The scheduled job behind it, for the clock beside its name: the job
     /// whose run it is. nil for none.
     func scheduledNote(jobs: [Job]) -> String? {

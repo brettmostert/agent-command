@@ -45,13 +45,15 @@ func newHostCmd() *cobra.Command {
 		Hidden: true,
 		Args:   cobra.NoArgs,
 	}
-	cmd.AddCommand(newHostServeCmd(), newHostAttachCmd())
+	cmd.AddCommand(newHostServeCmd(), newHostAttachCmd(), newHostSetupCmd())
 	return cmd
 }
 
 // hostOptions say what a host runs.
 type hostOptions struct {
 	ID, Dir, Name, Prompt, Resume, ClaudeSession, Harness string
+	// Setup is a new worktree's setup command, run before the harness.
+	Setup string
 	// Command and ConfigDir are the harness's program and, for Claude, its
 	// CLAUDE_CONFIG_DIR ("" for Claude's standard folder).
 	Command, ConfigDir string
@@ -183,7 +185,15 @@ func newHostServeCmd() *cobra.Command {
 			}
 			defer os.Remove(p.HostIDFile(o.ID))
 			env = append(hostEnv(env, o), "ACMD_SESSION_ID="+o.ID)
-			srv := &term.Server{Socket: p.HostSocket(o.ID), Shell: hostArgv(h, o), Dir: o.Dir, Env: env}
+			argv := hostArgv(h, o)
+			if o.Setup != "" {
+				exe, err := executable()
+				if err != nil {
+					return err
+				}
+				argv = setupArgv(exe, o.ID, o.Setup, argv)
+			}
+			srv := &term.Server{Socket: p.HostSocket(o.ID), Shell: argv, Dir: o.Dir, Env: env}
 			err = srv.Serve(ctx)
 			// A terminal whose shell exited by itself is over. One ended by a
 			// signal isn't: after a reboot it comes back as a new shell.
@@ -202,6 +212,7 @@ func newHostServeCmd() *cobra.Command {
 	f.StringVar(&o.Name, "name", "", "the session's name")
 	f.StringVar(&o.Prompt, "prompt", "", "the first prompt")
 	f.StringVar(&o.ClaudeSession, "claude-session", "", "the Claude session id to start with (a UUID)")
+	f.StringVar(&o.Setup, "setup", "", "a new worktree's setup command, run in the session before the harness")
 	f.StringVar(&o.Resume, "resume", "", "continue this conversation (Claude's session id, or agy's conversation id) instead of starting a new one")
 	return cmd
 }
@@ -267,6 +278,9 @@ func hostServeArgs(r daemon.HostRequest) []string {
 	}
 	if r.Resume != "" {
 		args = append(args, "--resume", r.Resume)
+	}
+	if r.Setup != "" {
+		args = append(args, "--setup", r.Setup)
 	}
 	args = append(args, "--")
 	args = append(args, sessionArgs...)

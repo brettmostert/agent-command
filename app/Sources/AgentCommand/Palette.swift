@@ -434,8 +434,11 @@ enum Palette {
     /// The question and note of the alert that confirms deleting an archived
     /// session for good.
     static func purgePrompt(_ session: Session) -> (title: String, note: String) {
-        let note = session.isTerminal ? "This can't be undone."
+        var note = session.isTerminal ? "This can't be undone."
             : "This can't be undone. The agent's conversation is kept, so you can still resume it from Resume session."
+        if !session.worktree.isEmpty {
+            note += " Its worktree is removed too, unless it has changes; its branch is kept."
+        }
         return ("Delete \(session.displayName) for good?", note)
     }
 

@@ -33,7 +33,7 @@ func TestCheckArgs(t *testing.T) {
 		{"claude", []string{"--resume=abc"}, "can't have --resume"},
 		{"claude", []string{"--name", "x"}, "acmd names the session"},
 		{"claude", []string{"--bg"}, "hosts the session"},
-		{"claude", []string{"-w"}, "its own worktree"},
+		{"claude", []string{"-w"}, "makes worktrees itself"},
 		{"antigravity", []string{"--sandbox"}, "set Sandbox"},
 		{"antigravity", []string{"--mode", "plan"}, "set Mode"},
 		{"antigravity", []string{"--conversation", "x"}, "resumes a session"},

@@ -611,6 +611,10 @@ func (d *Daemon) ApplyHook(ctx context.Context, ev ipc.HookEvent) error {
 
 	sess := d.hostedSessionOf(ctx, ev.Context)
 	switch {
+	case e.Kind == core.EventSetupFailed: // its own host's: no agent ran
+		if sess == nil {
+			return nil
+		}
 	case sess != nil && sess.IsTerminal():
 		if !sess.TakeAgentEvent(e, ev.Context.ClaudePid) {
 			return nil

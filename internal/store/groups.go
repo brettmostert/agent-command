@@ -17,7 +17,7 @@ var (
 	ErrEmptyName     = errors.New("group name is empty")
 )
 
-const groupCols = `id, name, color, sort_key, created_at, archived_at, path, parent_id, job_id, workspace_id`
+const groupCols = `id, name, color, sort_key, created_at, archived_at, path, parent_id, job_id, workspace_id, worktree_setup`
 
 // CreateGroup adds a group to workspace ws ("" the default). An empty color
 // is the next of the theme's colors (core.ThemeColors); new groups sort
@@ -41,8 +41,8 @@ func (s *Store) CreateGroup(ctx context.Context, ws, name, color string) (*core.
 			g.Color = core.ThemeColors[count%len(core.ThemeColors)]
 		}
 		g.SortKey = maxKey + 10
-		_, err = tx.ExecContext(ctx, `INSERT INTO groups (`+groupCols+`) VALUES (?,?,?,?,?,?,?,?,?,?)`,
-			g.ID, g.Name, g.Color, g.SortKey, ms(g.CreatedAt), 0, "", "", "", g.WorkspaceID)
+		_, err = tx.ExecContext(ctx, `INSERT INTO groups (`+groupCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+			g.ID, g.Name, g.Color, g.SortKey, ms(g.CreatedAt), 0, "", "", "", g.WorkspaceID, "")
 		return mapUnique(err)
 	})
 	if err != nil {
@@ -73,8 +73,8 @@ func (s *Store) CreateScheduleGroup(ctx context.Context, jobID, name, color, ws,
 			g.Color = core.ThemeColors[count%len(core.ThemeColors)]
 		}
 		g.SortKey = maxKey + 10
-		_, err = tx.ExecContext(ctx, `INSERT INTO groups (`+groupCols+`) VALUES (?,?,?,?,?,?,?,?,?,?)`,
-			g.ID, g.Name, g.Color, g.SortKey, ms(g.CreatedAt), 0, "", parent, jobID, g.WorkspaceID)
+		_, err = tx.ExecContext(ctx, `INSERT INTO groups (`+groupCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+			g.ID, g.Name, g.Color, g.SortKey, ms(g.CreatedAt), 0, "", parent, jobID, g.WorkspaceID, "")
 		return err
 	})
 	if err != nil {
@@ -148,6 +148,11 @@ func (s *Store) SetGroupColor(ctx context.Context, id, color string) error {
 // Making sure the path exists is the caller's job: it's on the group's host.
 func (s *Store) SetGroupPath(ctx context.Context, id, path string) error {
 	return s.updateGroup(ctx, id, `UPDATE groups SET path = ? WHERE id = ?`, path, id)
+}
+
+// SetGroupSetup sets a folder's worktree setup command ("" for none).
+func (s *Store) SetGroupSetup(ctx context.Context, id, command string) error {
+	return s.updateGroup(ctx, id, `UPDATE groups SET worktree_setup = ? WHERE id = ?`, command, id)
 }
 
 // SetGroupParent puts a group inside parent ("" is the top), at sortKey
@@ -248,7 +253,7 @@ func scanGroup(row scanner) (*core.Group, error) {
 		g                   core.Group
 		created, archivedAt int64
 	)
-	err := row.Scan(&g.ID, &g.Name, &g.Color, &g.SortKey, &created, &archivedAt, &g.Path, &g.ParentID, &g.JobID, &g.WorkspaceID)
+	err := row.Scan(&g.ID, &g.Name, &g.Color, &g.SortKey, &created, &archivedAt, &g.Path, &g.ParentID, &g.JobID, &g.WorkspaceID, &g.WorktreeSetup)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}

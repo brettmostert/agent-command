@@ -16,7 +16,7 @@ import (
 
 func newGroupCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "group", Short: "Manage session groups"}
-	cmd.AddCommand(newGroupListCmd(), newGroupCreateCmd(), newGroupRenameCmd(), newGroupColorCmd(), newGroupPathCmd(), newGroupNestCmd(),
+	cmd.AddCommand(newGroupListCmd(), newGroupCreateCmd(), newGroupRenameCmd(), newGroupColorCmd(), newGroupPathCmd(), newGroupSetupCmd(), newGroupNestCmd(),
 		newGroupDeleteCmd(), newGroupArchiveCmd(), newGroupUnarchiveCmd(), newGroupFindCmd(), newGroupWorkspaceCmd())
 	return cmd
 }
@@ -210,6 +210,36 @@ func newGroupPathCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&clearPath, "clear", false, "clear the path: it's a group again")
+	return cmd
+}
+
+func newGroupSetupCmd() *cobra.Command {
+	var remove bool
+	cmd := &cobra.Command{
+		Use:   "setup <folder id> <command>|--clear",
+		Short: "Set the command run in each new worktree made from a folder, before its agent starts",
+		Long: "The command runs in the new worktree, in the session, so you see its output. If it fails, the\n" +
+			"agent doesn't start. A folder's command is used in place of its workspace's, and that in place\n" +
+			"of the worktrees.setup setting. --clear removes the folder's own.",
+		Args: cobra.RangeArgs(1, 2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if remove == (len(args) == 2) {
+				return usageError{errors.New("give a command, or --clear")}
+			}
+			return withClient(cmd.Context(), func(c *client, snap snapshot) error {
+				g, err := resolveGroup(snap, args[0])
+				if err != nil {
+					return err
+				}
+				m := ipc.Mutation{Kind: ipc.MutGroupSetup, GroupID: g.ID, Host: g.Host}
+				if !remove {
+					m.Text = args[1]
+				}
+				return c.mutate(m, nil)
+			})
+		},
+	}
+	cmd.Flags().BoolVar(&remove, "clear", false, "remove its setup command")
 	return cmd
 }
 

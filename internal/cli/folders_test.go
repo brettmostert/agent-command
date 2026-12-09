@@ -74,7 +74,14 @@ func TestFoldersFromTheCLI(t *testing.T) {
 		b.GroupID != "g1" || b.Path != "" {
 		t.Errorf("group path: %+v %+v", a, b)
 	}
-	for _, bad := range [][]string{{"group", "path", "g2"}, {"group", "path", "g2", "/x", "--clear"}} {
+	mustRun(t, "group", "setup", "g2", "npm ci")
+	mustRun(t, "group", "setup", "g1", "--clear")
+	if a, b := muts[len(muts)-2], muts[len(muts)-1]; a.Kind != ipc.MutGroupSetup || a.GroupID != "g2" || a.Text != "npm ci" ||
+		b.Kind != ipc.MutGroupSetup || b.GroupID != "g1" || b.Text != "" {
+		t.Errorf("group setup: %+v %+v", a, b)
+	}
+	for _, bad := range [][]string{{"group", "path", "g2"}, {"group", "path", "g2", "/x", "--clear"},
+		{"group", "setup", "g2"}, {"group", "setup", "g2", "make", "--clear"}} {
 		if _, err := acmd(t, bad...); err == nil {
 			t.Errorf("%v should need a path or --clear", bad)
 		}

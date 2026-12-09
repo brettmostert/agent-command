@@ -310,6 +310,7 @@ const (
 	MutGroupUnarchive = "group.unarchive"   // GroupID, Flag = also unarchive sessions, Text = come back under this name, WorkspaceID = in that workspace instead
 	MutGroupMove      = "group.move"        // GroupID, After or Before: the group it goes next to
 	MutGroupWorkspace = "group.workspace"   // GroupID, WorkspaceID: move it, at the top, with what's in it
+	MutGroupSetup     = "group.setup"       // GroupID, Text: a folder's worktree setup command ("" none)
 	// Workspaces: the top level. Every host has a default one.
 	MutWorkspaceCreate    = "workspace.create"    // Text (name), Description, Path, Links -> returns the workspace
 	MutWorkspaceEdit      = "workspace.edit"      // WorkspaceID, Text (name), Description, Path, Links: all of them
@@ -317,6 +318,7 @@ const (
 	MutWorkspaceUnarchive = "workspace.unarchive" // WorkspaceID, Flag = also unarchive sessions, Text = come back under this name
 	MutWorkspaceMove      = "workspace.move"      // WorkspaceID, After or Before: the workspace it goes next to
 	MutWorkspacePurge     = "workspace.purge"     // WorkspaceID: an archived workspace with nothing left in it, for good
+	MutWorkspaceSetup     = "workspace.setup"     // WorkspaceID, Text: its worktree setup command ("" none)
 	MutInboxRead          = "inbox.read"          // ItemIDs, Flag = read (else unread)
 	MutInboxDismiss       = "inbox.dismiss"       // ItemIDs: take them out of the queue
 	MutPurge              = "session.purge"       // IDs: archived sessions to delete for good, with an archived group each leaves empty; the agent's conversation is kept
@@ -472,6 +474,9 @@ type NewRequest struct {
 	// runs; they aren't taken from clients.
 	JobID    string              `json:"-"`
 	Settings map[string][]string `json:"-"`
+	// Worktree starts it in a new git worktree of Cwd's repo, named after
+	// this. The daemon sets it for its own runs; it isn't taken from clients.
+	Worktree string `json:"-"`
 }
 
 // Layout is the app's pane layout. It belongs to the app: the daemon only keeps
@@ -850,6 +855,9 @@ type Result struct {
 	OK    bool   `json:"ok"`
 	Code  string `json:"code,omitempty"` // a Code*, or a host's own
 	Error string `json:"error,omitempty"`
+	// Note is something to know about a change that was made, such as a
+	// deleted session's worktree that stayed because it has changes.
+	Note string `json:"note,omitempty"`
 }
 
 // Error codes a Result or a Response carries: errcode's, which every

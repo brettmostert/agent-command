@@ -72,6 +72,7 @@ func (d *Daemon) clearBefore(ctx context.Context, cutoff time.Time) (sessions, g
 			return sessions, groups, err
 		}
 		d.forget(s.ID)
+		d.dropWorktree(ctx, s)
 		sessions++
 		n, err := d.dropIfEmpty(ctx, s.GroupID) // its group goes with its last session
 		groups += n

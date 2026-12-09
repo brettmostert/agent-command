@@ -113,3 +113,39 @@ struct GroupNameView: View {
         }
     }
 }
+
+/// Asks for a worktree setup command, run in each new worktree before its
+/// agent starts. An empty one removes it.
+struct SetupCommandView: View {
+    let title: String
+    let close: () -> Void
+    let done: (String) -> Void
+
+    @State private var command: String
+
+    private var theme: AppTheme { .shared }
+
+    init(title: String, command: String, close: @escaping () -> Void, done: @escaping (String) -> Void) {
+        self.title = title
+        self.close = close
+        self.done = done
+        _command = State(initialValue: command)
+    }
+
+    var body: some View {
+        PopupBox(
+            title: title,
+            placeholder: "npm install",
+            hasList: false,
+            search: $command,
+            close: close,
+            onMove: { _ in },
+            onSubmit: { done(command.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        ) {
+            Text("Runs in each new worktree before its agent starts, and its output shows in the session. If it fails, the agent doesn't start. Leave it empty to use the workspace's.")
+                .font(AppFont.ui(11))
+                .foregroundStyle(theme.dim)
+                .padding(.horizontal, 24)
+        }
+    }
+}

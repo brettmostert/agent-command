@@ -27,15 +27,27 @@ type Config struct {
 	// DefaultHarness is the harness a plain new session runs in (⌘N, `acmd
 	// new` without --harness), by id. "" (or one that's gone) is the first
 	// installed harness.
-	DefaultHarness string  `toml:"default_harness"`
-	Editor         Editor  `toml:"editor"`
-	Notify         Notify  `toml:"notify"`
-	Speech         Speech  `toml:"speech"`
-	Remote         Remote  `toml:"remote"`
-	Updates        Updates `toml:"updates"`
-	Clients        Clients `toml:"clients"`
-	Inbox          Inbox   `toml:"inbox"`
-	Archive        Archive `toml:"archive"`
+	DefaultHarness string    `toml:"default_harness"`
+	Editor         Editor    `toml:"editor"`
+	Notify         Notify    `toml:"notify"`
+	Speech         Speech    `toml:"speech"`
+	Remote         Remote    `toml:"remote"`
+	Updates        Updates   `toml:"updates"`
+	Clients        Clients   `toml:"clients"`
+	Inbox          Inbox     `toml:"inbox"`
+	Archive        Archive   `toml:"archive"`
+	Worktrees      Worktrees `toml:"worktrees"`
+}
+
+// Worktrees is the [worktrees] section: the git worktrees acmd makes for
+// sessions.
+type Worktrees struct {
+	// Folder is where they go, one folder per repo inside it; "" is
+	// worktrees in acmd's state folder.
+	Folder string `toml:"folder"`
+	// Setup is the command run in each new worktree before its agent starts,
+	// unless its workspace or folder has its own ("" for none).
+	Setup string `toml:"setup"`
 }
 
 // Archive is the [archive] section: archived sessions and groups.

@@ -2,7 +2,8 @@
   "results": [
     {
       "id": "s1",
-      "ok": true
+      "ok": true,
+      "note": "Kept its worktree /w/wt: it has changes that aren't committed."
     },
     {
       "id": "s4",

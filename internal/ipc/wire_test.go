@@ -35,7 +35,7 @@ func sampleSnapshot() Snapshot {
 			ClaudeSessionID: "c-1", Status: core.StatusWaiting, StatusDetail: "Allow Bash?", Unseen: true, Kind: core.KindHosted,
 			HarnessKind: core.HarnessClaude, HarnessID: "h-work", HarnessName: "Work", Pid: 4242, Remote: true, CreatedAt: at, LastEventAt: at.Add(time.Minute), StatusSince: at.Add(time.Minute),
 			Subagents: sampleSubagents},
-		{ID: "s2", Name: "docs", GroupID: "g1", WorkspaceID: core.DefaultWorkspace, Cwd: "/w/docs", Status: core.StatusBusy, Kind: core.KindHosted, HarnessKind: core.HarnessClaude, HarnessID: "h-gone",
+		{ID: "s2", Name: "docs", GroupID: "g1", WorkspaceID: core.DefaultWorkspace, Cwd: "/w/docs", Worktree: "/state/worktrees/docs/docs", Status: core.StatusBusy, Kind: core.KindHosted, HarnessKind: core.HarnessClaude, HarnessID: "h-gone",
 			SetID: "set1", SetOrder: 2, CreatedAt: at},
 		// In no group, in the Clients workspace.
 		{ID: "s3", Name: "shell", WorkspaceID: "w2", Cwd: "/w", Status: core.StatusDone, Kind: core.KindHosted, HarnessKind: core.HarnessTerminal,
@@ -45,7 +45,7 @@ func sampleSnapshot() Snapshot {
 	}
 	groups := []*core.Group{
 		{ID: "g1", Name: "Backend", Color: "blue", SortKey: 10, WorkspaceID: core.DefaultWorkspace, CreatedAt: at},
-		{ID: "g2", Name: "Docs", SortKey: 20, WorkspaceID: "w2", CreatedAt: at},
+		{ID: "g2", Name: "Docs", SortKey: 20, WorkspaceID: "w2", Path: "/w/clients/docs", WorktreeSetup: "make deps", CreatedAt: at},
 		// A schedule group: job j1's runs, inside g1.
 		{ID: "sg1", Name: "nightly", Color: "blue", SortKey: 10, ParentID: "g1", WorkspaceID: core.DefaultWorkspace, JobID: "j1", CreatedAt: at},
 	}
@@ -53,7 +53,7 @@ func sampleSnapshot() Snapshot {
 		// This machine's default, named after it, and a workspace with a path
 		// and links; then an archived one, and a host's default.
 		{ID: core.DefaultWorkspace, Name: "mac", SortKey: 10, CreatedAt: at},
-		{ID: "w2", Name: "Clients", Description: "Client work", Path: "/w/clients", SortKey: 20, CreatedAt: at,
+		{ID: "w2", Name: "Clients", Description: "Client work", Path: "/w/clients", WorktreeSetup: "npm ci", SortKey: 20, CreatedAt: at,
 			Links: []core.Link{{Name: "Docs", URL: "https://example.com/docs"}, {URL: "https://github.com/example/repo"}}},
 		{ID: "w3", Name: "Old", SortKey: 30, CreatedAt: at, ArchivedAt: at.Add(time.Hour)},
 		{ID: core.DefaultWorkspace, Host: "studio", Name: "studio", SortKey: 10, CreatedAt: at},
@@ -97,7 +97,7 @@ func fixtures() map[string]any {
 	return map[string]any{
 		"snapshot.json": snap,
 		"session.json":  snap.Sessions[0],
-		"results.json": Results{Results: []Result{{ID: "s1", OK: true}, {ID: "s4", Code: CodeHostUnreachable, Error: "studio isn't reachable"},
+		"results.json": Results{Results: []Result{{ID: "s1", OK: true, Note: "Kept its worktree /w/wt: it has changes that aren't committed."}, {ID: "s4", Code: CodeHostUnreachable, Error: "studio isn't reachable"},
 			{ID: "nope", Code: CodeNotFound, Error: `no session "nope"`}}},
 		// A session's history, newest first: your pick on a permission, and
 		// the prompt before it.

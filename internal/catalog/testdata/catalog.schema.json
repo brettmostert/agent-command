@@ -303,6 +303,21 @@
       }
     },
     {
+      "name": "group.setup",
+      "description": "Sets a folder's worktree setup command: run in each new worktree made from it, before its agent starts. Empty for none.",
+      "scope": "admin",
+      "kind": "change",
+      "grant": "entities",
+      "runs_code": true,
+      "transport": {
+        "op": "mutate",
+        "kind": "group.setup"
+      },
+      "input": {
+        "$ref": "#/$defs/ipc.Mutation"
+      }
+    },
+    {
       "name": "group.unarchive",
       "description": "Unarchives a group, and optionally its sessions, under a new name if one is given, in another workspace if one is given.",
       "scope": "act",
@@ -1788,6 +1803,21 @@
       }
     },
     {
+      "name": "workspace.setup",
+      "description": "Sets a workspace's worktree setup command: run in each new worktree made from inside it, unless its folder has its own. Empty for none.",
+      "scope": "admin",
+      "kind": "change",
+      "grant": "entities",
+      "runs_code": true,
+      "transport": {
+        "op": "mutate",
+        "kind": "workspace.setup"
+      },
+      "input": {
+        "$ref": "#/$defs/ipc.Mutation"
+      }
+    },
+    {
       "name": "workspace.unarchive",
       "description": "Unarchives a workspace and the groups archived with it, and optionally its sessions, under a new name if one is given.",
       "scope": "act",
@@ -2635,6 +2665,9 @@
           "type": "string"
         },
         "job_id": {
+          "type": "string"
+        },
+        "worktree_setup": {
           "type": "string"
         },
         "created_at": {
@@ -4007,6 +4040,9 @@
         },
         "error": {
           "type": "string"
+        },
+        "note": {
+          "type": "string"
         }
       },
       "type": "object",
@@ -4156,6 +4192,9 @@
           "type": "boolean"
         },
         "job_id": {
+          "type": "string"
+        },
+        "worktree": {
           "type": "string"
         },
         "created_at": {
@@ -4680,6 +4719,9 @@
             "$ref": "#/$defs/core.Link"
           },
           "type": "array"
+        },
+        "worktree_setup": {
+          "type": "string"
         },
         "default": {
           "type": "boolean"

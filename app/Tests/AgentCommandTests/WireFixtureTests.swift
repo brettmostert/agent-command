@@ -26,6 +26,8 @@ private func fixture(_ name: String) throws -> Data {
     #expect(api.lastEventAt == "2026-11-20T09:01:00Z")
     let docs = sessions[1]
     #expect(docs.parent == "set1" && docs.order == 2 && !docs.unseen && docs.statusDetail == nil, "left out: not set")
+    #expect(docs.worktree == "/state/worktrees/docs/docs" && api.worktree.isEmpty && docs.folderHelp.contains("A worktree acmd made"))
+    #expect(api.folderHelp == "/w/api")
     let build = sessions[3]
     #expect(build.isOnHost && build.hostName == "studio" && build.remoteID == "r9" && build.jobID == "j1")
     #expect(snap.sets?.first?.id == "set1" && snap.sets?.first?.parent == "g1")
@@ -45,6 +47,8 @@ private func fixture(_ name: String) throws -> Data {
     #expect(spaces[1].links.map(\.title) == ["Docs", "https://github.com/example/repo"] && spaces[2].isArchived && spaces[3].host == "studio")
     #expect(sessions[2].workspaceID == "w2" && sessions[0].workspaceKey == spaces[0].key)
     #expect(groups[1].name == "Docs" && groups[1].order == 20 && !groups[1].isArchived && !groups[1].isSchedule)
+    #expect(groups[1].isFolder && groups[1].worktreeSetup == "make deps" && groups[0].worktreeSetup.isEmpty)
+    #expect(spaces[1].worktreeSetup == "npm ci" && spaces[0].worktreeSetup.isEmpty)
     #expect(groups[2].isSchedule && groups[2].jobID == "j1" && groups[2].parent == "g1", "job j1's schedule group")
     // Sessions in no group have no group or parent on the wire.
     #expect(sessions[2].groupID == nil && sessions[2].groupKey == nil && sessions[2].parent == nil)
@@ -79,6 +83,7 @@ private func fixture(_ name: String) throws -> Data {
     #expect(transcript.subagents == s.subagents && s.subagents[1].title == "Sub-agent b2e" && s.subagents[1].isRunning)
     let results = try JSONDecoder().decode(BatchResults.self, from: fixture("results.json"))
     #expect(results.results.map(\.ok) == [true, false, false] && results.results[1].code == "host_unreachable")
+    #expect(results.note == "Kept its worktree /w/wt: it has changes that aren't committed." && BatchResults().note == nil)
     let error = try JSONSerialization.jsonObject(with: fixture("error.json")) as? [String: Any]
     #expect(error?["ok"] as? Bool == false && error?["code"] as? String == "not_supported")
     // The daemon's hello: the version agreed, its range and its ops.

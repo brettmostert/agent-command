@@ -119,6 +119,9 @@ type Session struct {
 	Host     string
 	RemoteID string
 	HostGone bool
+	// Worktree is the git worktree acmd made for it ("" for none): its own
+	// folder, removed when the session is deleted, if nothing in it changed.
+	Worktree string
 	// JobID is the scheduled job that started it ("" if none did). A job that
 	// continues an existing session leaves it as it was.
 	JobID       string
@@ -194,10 +197,13 @@ type Group struct {
 	ParentID string
 	// JobID makes it a schedule group: it holds only that scheduled job's
 	// runs. Nothing moves in or out of it; runs leave it by being archived.
-	JobID      string
-	SortKey    int
-	CreatedAt  time.Time
-	ArchivedAt time.Time
+	JobID string
+	// WorktreeSetup is a folder's command run in each new worktree made
+	// from it, before its agent starts ("" for none: its workspace's).
+	WorktreeSetup string
+	SortKey       int
+	CreatedAt     time.Time
+	ArchivedAt    time.Time
 }
 
 // DefaultWorkspace is the default workspace's id. Every host has one: it
@@ -215,9 +221,13 @@ type Workspace struct {
 	Description string
 	Path        string
 	Links       []Link
-	SortKey     int
-	CreatedAt   time.Time
-	ArchivedAt  time.Time
+	// WorktreeSetup is the command run in each new worktree made from
+	// inside it, before its agent starts, unless a folder has its own ("" for
+	// none: config's worktrees.setup).
+	WorktreeSetup string
+	SortKey       int
+	CreatedAt     time.Time
+	ArchivedAt    time.Time
 }
 
 // Link is a workspace's link, to its docs or repos. Name is optional.

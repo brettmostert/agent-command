@@ -17,7 +17,7 @@ import (
 
 func newWorkspaceCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "workspace", Short: "Manage workspaces: the top level, above groups and folders"}
-	cmd.AddCommand(newWorkspaceListCmd(), newWorkspaceFindCmd(), newWorkspaceCreateCmd(), newWorkspaceEditCmd(),
+	cmd.AddCommand(newWorkspaceListCmd(), newWorkspaceFindCmd(), newWorkspaceCreateCmd(), newWorkspaceEditCmd(), newWorkspaceSetupCmd(),
 		newWorkspaceArchiveCmd(), newWorkspaceUnarchiveCmd(), newWorkspaceMoveCmd())
 	return cmd
 }
@@ -209,6 +209,36 @@ func newWorkspaceEditCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&clearPath, "clear-folder", false, "take its folder away: it's virtual")
 	cmd.Flags().StringArrayVar(&links, "link", nil, linkUsage+"; replaces its links")
 	cmd.Flags().BoolVar(&clearLinks, "clear-links", false, "remove its links")
+	return cmd
+}
+
+func newWorkspaceSetupCmd() *cobra.Command {
+	var remove bool
+	cmd := &cobra.Command{
+		Use:   "setup <workspace id> <command>|--clear",
+		Short: "Set the command run in each new worktree made from inside a workspace, before its agent starts",
+		Long: "The command runs in the new worktree, in the session, so you see its output. If it fails, the\n" +
+			"agent doesn't start. A folder's own command is used in its place, and it in place of the\n" +
+			"worktrees.setup setting. --clear removes the workspace's.",
+		Args: cobra.RangeArgs(1, 2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if remove == (len(args) == 2) {
+				return usageError{errors.New("give a command, or --clear")}
+			}
+			return withClient(cmd.Context(), func(c *client, snap snapshot) error {
+				w, err := resolveWorkspace(snap, args[0])
+				if err != nil {
+					return err
+				}
+				m := ipc.Mutation{Kind: ipc.MutWorkspaceSetup, WorkspaceID: w.ID, Host: w.Host}
+				if !remove {
+					m.Text = args[1]
+				}
+				return c.mutate(m, nil)
+			})
+		},
+	}
+	cmd.Flags().BoolVar(&remove, "clear", false, "remove its setup command")
 	return cmd
 }
 

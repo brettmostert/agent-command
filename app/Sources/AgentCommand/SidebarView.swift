@@ -31,6 +31,7 @@ struct SidebarView: View {
     var newFolder: ([Session]) -> Void = { _ in }
     /// Asks for a path, and makes a group a folder there, or changes a folder's.
     var chooseGroupPath: (SessionGroup) -> Void = { _ in }
+    var editGroupSetup: (SessionGroup) -> Void = { _ in }
     /// A click on a header: the sidebar takes the keyboard, with the group selected.
     var clickGroup: (SessionGroup) -> Void = { _ in }
     /// Asks, then archives a group and its sessions.
@@ -218,6 +219,7 @@ struct SidebarView: View {
                 if !group.isSchedule { Button("Rename…") { renameGroup(group) } }
                 if group.isFolder {
                     Button("Change Path…") { chooseGroupPath(group) }
+                    Button("Worktree Setup Command…") { editGroupSetup(group) }
                     Button("Make Group") { store.setGroupPath(group.key, nil) }
                 } else if !group.isSchedule {
                     Button("Make Folder…") { chooseGroupPath(group) }
@@ -973,7 +975,7 @@ struct SessionRow: View {
                             .foregroundStyle(isSelected ? theme.bg : theme.dim)
                             .lineLimit(1)
                             .truncationMode(.head)
-                            .help(session.cwd)
+                            .help(session.folderHelp)
                         Spacer(minLength: 4)
                         // Under the status: what it runs in.
                         Text(session.harnessTitle)

@@ -52,6 +52,9 @@ const (
 	// EventRemote: the user turned a session's Remote flag on or off. It's
 	// only logged (Detail "on" or "off"): the state machine ignores it.
 	EventRemote EventKind = "acmd:remote"
+	// EventSetupFailed: a new worktree's setup command failed (Event.Error
+	// says how), so its agent never started. The session's host sends it.
+	EventSetupFailed EventKind = "acmd:setup-failed"
 )
 
 // FrontShell is Event.Front when the terminal's own shell is in front.
@@ -157,6 +160,15 @@ func ParseHook(name string, raw []byte, at time.Time) (Event, error) {
 	}
 	if event, ok := strings.CutPrefix(name, AntigravityHookPrefix); ok {
 		return parseAntigravityHook(event, raw, at)
+	}
+	if EventKind(name) == EventSetupFailed { // from acmd itself: no agent, so no session id
+		var p struct {
+			Error string `json:"error"`
+		}
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return Event{}, fmt.Errorf("parse hook payload: %w", err)
+		}
+		return Event{Kind: EventSetupFailed, Time: at, Error: clean(p.Error, 256)}, nil
 	}
 	var p hookPayload
 	if err := json.Unmarshal(raw, &p); err != nil {

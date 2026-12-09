@@ -19,6 +19,7 @@ import (
 	"github.com/brettmostert/agent-command/internal/remote/api"
 	"github.com/brettmostert/agent-command/internal/schedule"
 	"github.com/brettmostert/agent-command/internal/store"
+	"github.com/brettmostert/agent-command/internal/worktree"
 )
 
 // clock is a test's time, which it moves on by hand.
@@ -358,10 +359,12 @@ func TestWorktreeRun(t *testing.T) {
 	d, fh, clk, _ := jobDaemon(t)
 	ctx := context.Background()
 	repo := t.TempDir()
-	initRepo := exec.Command("git", "-C", repo, "init", "-q")
-	initRepo.Env = withoutGitVars(os.Environ()) // not this repo, when a git hook runs the tests
-	if out, err := initRepo.CombinedOutput(); err != nil {
-		t.Fatalf("git init: %v %s", err, out)
+	for _, args := range [][]string{{"init", "-q"}, {"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "first"}} {
+		git := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		git.Env = worktree.WithoutGitVars(os.Environ()) // not this repo, when a git hook runs the tests
+		if out, err := git.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
 	}
 	j := folderJob(repo)
 	j.Where, j.Name = core.WhereWorktree, "Review Dependabot PRs!"
@@ -371,9 +374,19 @@ func TestWorktreeRun(t *testing.T) {
 	if run := lastRun(t, d, job.ID); run.Result != core.RunStarted {
 		t.Fatalf("run: %+v", run)
 	}
-	args := sessionArgs(fh.requests()[0])
-	if !slices.Equal(args, []string{"--model", "opus", "--worktree", "review-dependabot-prs-20261112-0800"}) {
-		t.Errorf("args: %q", args)
+	r := fh.requests()[0]
+	if args := sessionArgs(r); !slices.Equal(args, []string{"--model", "opus"}) {
+		t.Errorf("args: %q", args) // acmd made the worktree: Claude's --worktree isn't used
+	}
+	want := filepath.Join(d.cfg.Paths.StateDir, "worktrees", worktree.Slug(filepath.Base(repo)), "review-dependabot-prs-20261112-0800")
+	if r.Dir != want {
+		t.Errorf("started in %s, want %s", r.Dir, want)
+	}
+	if s, err := d.store.Session(ctx, lastRun(t, d, job.ID).SessionID); err != nil || s.Worktree != want || s.Cwd != want {
+		t.Errorf("session: %+v %v", s, err)
+	}
+	if _, err := os.Stat(filepath.Join(want, ".git")); err != nil {
+		t.Errorf("no worktree: %v", err)
 	}
 	if got := worktreeName(&core.Job{JobSpec: core.JobSpec{Name: "!!!"}}, time.Date(2026, 1, 2, 3, 4, 0, 0, time.UTC)); got != "job-20260102-0304" {
 		t.Errorf("no name: %q", got)
