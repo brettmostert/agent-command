@@ -9,6 +9,14 @@
 - Run `make hooks` once per clone: a `pre-push` git hook then runs `make lint` and `make test` (about 20 s) before every push, and stops the push if either fails. To push work in progress so it isn't lost (onto a branch or draft PR), `SKIP_CHECKS=1 git push` (or `git push --no-verify`) skips the checks once. Use it sparingly: CI still runs every check on the PR.
 - **All checks must be green before merging.** Branch protection on `main` enforces it, and the release gate re-runs everything before publishing anything.
 
+## Trying a branch on your own sessions
+
+On macOS, `scripts/try-local.sh on` runs the checkout you're in on your own database and sessions. It builds the app and acmd, labelled with Homebrew's version so your agents' hooks don't see a version mismatch. It keeps a copy of Homebrew's acmd and puts the build in its place, restarts the daemon service, then quits the installed app and opens the new one from `dist/`. `--no-build` uses what's already in `dist/`. `scripts/try-local.sh off` puts Homebrew's acmd back, restarts the daemon and opens the installed app; with no copy kept, it runs `brew reinstall acmd`. `scripts/try-local.sh status` says which acmd is in place. Your sessions keep running across each restart.
+
+A second daemon beside the real one can't do this. Your agents' hooks report to the daemon they started under, your sessions belong to it, and two daemons on one database would both act on them. `ACMD_STATE_DIR`, `ACMD_CONFIG_DIR`, `ACMD_RUNTIME_DIR` and `ACMD_BIN` (with the app's `--new-instance`) give a separate sandbox instead, with its own database.
+
+The new acmd runs every new session, and the agents' hooks, until you switch it off. A `brew upgrade acmd` meanwhile puts Homebrew's back, and the script then forgets the copy it kept.
+
 ## CI (`.github/workflows`)
 
 | Workflow | When | What |
