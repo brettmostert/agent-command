@@ -15,9 +15,13 @@ import (
 )
 
 // fakeAcmd is an acmd that says which it is and logs its other commands.
+// With FAKE_WOBBLE=1 its version also names the file it runs from.
 func fakeAcmd(which string) string {
 	return `#!/bin/sh
-if [ "$1" = version ]; then echo "agent-command 0.121.0 (` + which + `)"; exit 0; fi
+if [ "$1" = version ]; then
+	if [ "${FAKE_WOBBLE:-}" = 1 ]; then echo "agent-command 0.121.0 (` + which + ` $0)"; else echo "agent-command 0.121.0 (` + which + `)"; fi
+	exit 0
+fi
 echo "acmd $*" >>"$TRY_LOG"
 `
 }
@@ -46,8 +50,9 @@ func newSandbox(t *testing.T) *sandbox {
 	for _, d := range []string{s.home, s.cellarBin, filepath.Join(s.prefix, "bin"), filepath.Join(s.dist, "Agent Command.app"), s.app, fakebin} {
 		must(t, os.MkdirAll(d, 0o755))
 	}
+	// As Homebrew's formula installs it: two copies, and the link runs acmd.
+	s.write(filepath.Join(s.cellarBin, "acmd"), fakeAcmd("brew"))
 	s.write(filepath.Join(s.cellarBin, "agent-command"), fakeAcmd("brew"))
-	must(t, os.Symlink("agent-command", filepath.Join(s.cellarBin, "acmd")))
 	must(t, os.Symlink("../Cellar/acmd/0.121.0/bin/acmd", filepath.Join(s.prefix, "bin", "acmd")))
 	s.write(filepath.Join(s.dist, "agent-command"), fakeAcmd("dev"))
 	for _, name := range []string{"launchctl", "osascript", "open", "pgrep"} {
@@ -56,7 +61,9 @@ func newSandbox(t *testing.T) *sandbox {
 	// brew reinstall acmd puts Homebrew's acmd back.
 	s.write(filepath.Join(fakebin, "brew"), `#!/bin/sh
 echo "brew $*" >>"$TRY_LOG"
-[ "$1 $2" = "reinstall acmd" ] && cp "$TRY_BREW_COPY" "$TRY_CELLAR_BIN/agent-command"
+if [ "$1 $2" = "reinstall acmd" ]; then
+	for n in acmd agent-command; do rm -f "$TRY_CELLAR_BIN/$n"; cp "$TRY_BREW_COPY" "$TRY_CELLAR_BIN/$n"; done
+fi
 exit 0
 `)
 	brewCopy := filepath.Join(dir, "brew-copy")
@@ -93,15 +100,24 @@ func (s *sandbox) mustRun(env []string, args ...string) string {
 	return out
 }
 
-// inPlace is which acmd Homebrew's link runs now: "brew" or "dev".
+// inPlace is which acmd Homebrew's link runs now, and every copy of it
+// beside the one it runs: "brew" or "dev", or "mixed".
 func (s *sandbox) inPlace() string {
 	s.t.Helper()
-	b, err := os.ReadFile(filepath.Join(s.cellarBin, "agent-command"))
+	out, err := exec.Command(filepath.Join(s.prefix, "bin", "acmd"), "version").Output()
 	must(s.t, err)
-	if strings.Contains(string(b), "(dev)") {
-		return "dev"
+	runs := "brew"
+	if strings.Contains(string(out), "(dev") {
+		runs = "dev"
 	}
-	return "brew"
+	for _, n := range []string{"acmd", "agent-command"} {
+		b, err := os.ReadFile(filepath.Join(s.cellarBin, n))
+		must(s.t, err)
+		if strings.Contains(string(b), "(dev") != (runs == "dev") {
+			return "mixed"
+		}
+	}
+	return runs
 }
 
 func (s *sandbox) logged() string {
@@ -162,6 +178,7 @@ func TestOnAndOff(t *testing.T) {
 // With no copy kept, off reinstalls Homebrew's acmd.
 func TestOffWithNoCopyReinstalls(t *testing.T) {
 	s := newSandbox(t)
+	s.write(filepath.Join(s.cellarBin, "acmd"), fakeAcmd("dev"))
 	s.write(filepath.Join(s.cellarBin, "agent-command"), fakeAcmd("dev"))
 	s.mustRun(nil, "off")
 	if s.inPlace() != "brew" || !strings.Contains(s.logged(), "brew reinstall acmd") {
@@ -199,7 +216,7 @@ func TestAnUpgradeForgetsTheCopy(t *testing.T) {
 	upgraded := filepath.Join(s.prefix, "Cellar", "acmd", "0.122.0", "bin")
 	must(t, os.MkdirAll(upgraded, 0o755))
 	s.write(filepath.Join(upgraded, "agent-command"), fakeAcmd("brew 0.122.0"))
-	must(t, os.Symlink("agent-command", filepath.Join(upgraded, "acmd")))
+	s.write(filepath.Join(upgraded, "acmd"), fakeAcmd("brew 0.122.0"))
 	link := filepath.Join(s.prefix, "bin", "acmd")
 	must(t, os.Remove(link))
 	must(t, os.Symlink("../Cellar/acmd/0.122.0/bin/acmd", link))
@@ -209,5 +226,36 @@ func TestAnUpgradeForgetsTheCopy(t *testing.T) {
 	must(t, err)
 	if !strings.Contains(string(b), "brew 0.122.0") || !strings.Contains(out, "Homebrew has upgraded acmd") || strings.Contains(s.logged(), "brew reinstall") {
 		t.Errorf("off after an upgrade:\n%s", out)
+	}
+}
+
+// Where acmd is a link to agent-command, the one file is swapped.
+func TestALinkedCopyIsSwappedThroughItsTarget(t *testing.T) {
+	s := newSandbox(t)
+	must(t, os.Remove(filepath.Join(s.cellarBin, "acmd")))
+	must(t, os.Symlink("agent-command", filepath.Join(s.cellarBin, "acmd")))
+	s.mustRun(nil, "on", "--no-build")
+	if s.inPlace() != "dev" {
+		t.Fatal("not swapped in")
+	}
+	s.mustRun(nil, "off")
+	if s.inPlace() != "brew" {
+		t.Error("not put back")
+	}
+}
+
+// If the link doesn't run the build after the swap, Homebrew's acmd goes
+// back, and the daemon and app are left alone.
+func TestASwapThatDoesntTakeIsPutBack(t *testing.T) {
+	s := newSandbox(t)
+	out, err := s.run([]string{"FAKE_WOBBLE=1"}, "on", "--no-build")
+	if err == nil || !strings.Contains(out, "not the build") || s.inPlace() != "brew" {
+		t.Errorf("a swap that didn't take: %v\n%s", err, out)
+	}
+	if log := s.logged(); strings.Contains(log, "launchctl") || strings.Contains(log, "open ") {
+		t.Errorf("it went on to restart and open:\n%s", log)
+	}
+	if _, err := os.Stat(filepath.Join(s.home, "Library", "Application Support", "acmd-try-local")); !os.IsNotExist(err) {
+		t.Errorf("the copy is still kept: %v", err)
 	}
 }

@@ -32,16 +32,21 @@ say() { echo "try-local: $*"; }
 
 link="$prefix/bin/acmd"
 [ -e "$link" ] || die "no Homebrew acmd at $link (brew install brettmostert/tap/acmd)"
-# The real file the link points to: acmd -> agent-command in its Cellar folder.
+# The file the link runs, in its Cellar folder (…/Cellar/acmd/<version>/bin).
 real="$(readlink -f "$link")"
 bin_dir="$(dirname "$real")"
-target="$bin_dir/agent-command"
-[ -f "$target" ] || target="$real"
+# What's swapped: the file the link runs, and every other copy of acmd beside
+# it. Homebrew's formula installs acmd and agent-command as two copies, and
+# the link runs acmd. A link between them needs no swap of its own.
+names=("$(basename "$real")")
+for n in acmd agent-command; do
+	if [ "$n" != "${names[0]}" ] && [ -f "$bin_dir/$n" ] && [ ! -L "$bin_dir/$n" ]; then names+=("$n"); fi
+done
 
-# A copy kept for another file is stale: Homebrew has upgraded acmd since, so
-# its own is in place again. Forget it.
+# A copy kept for another folder is stale: Homebrew has upgraded acmd since,
+# so its own is in place again. Forget it.
 upgraded=0
-if [ -f "$keep/target" ] && [ "$(cat "$keep/target")" != "$target" ]; then
+if [ -f "$keep/target" ] && [ "$(cat "$keep/target")" != "$bin_dir" ]; then
 	rm -rf "$keep"
 	upgraded=1
 	echo "try-local: Homebrew has upgraded acmd since it was swapped: its own is in place" >&2
@@ -76,12 +81,20 @@ reopen() {
 	say "opened $app"
 }
 
-# swap puts file src in place of target. Removed first: macOS kills a binary
-# overwritten in place.
-swap() {
-	rm -f "$target"
-	cp "$1" "$target"
-	chmod 0755 "$target"
+# put puts file src in place of bin_dir's file name. Removed first: macOS
+# kills a binary overwritten in place.
+put() {
+	rm -f "$bin_dir/$2"
+	cp "$1" "$bin_dir/$2"
+	chmod 0755 "$bin_dir/$2"
+}
+
+# put_back puts Homebrew's copies back, and forgets them.
+put_back() {
+	for n in "${names[@]}"; do
+		if [ -f "$keep/$n" ]; then put "$keep/$n" "$n"; fi
+	done
+	rm -rf "$keep"
 }
 
 on() {
@@ -94,11 +107,11 @@ on() {
 	done
 	local version
 	version="$(brew_version)"
-	if [ ! -f "$keep/agent-command" ]; then
+	if [ ! -f "$keep/target" ]; then
 		mkdir -p "$keep"
-		cp "$target" "$keep/agent-command"
+		for n in "${names[@]}"; do cp "$bin_dir/$n" "$keep/$n"; done
 		echo "$version" >"$keep/version"
-		echo "$target" >"$keep/target"
+		echo "$bin_dir" >"$keep/target"
 		say "kept Homebrew's acmd $version"
 	fi
 	if [ "$build" = 1 ]; then
@@ -107,16 +120,22 @@ on() {
 	fi
 	[ -f "$dist/agent-command" ] || die "no build at $dist/agent-command (run without --no-build)"
 	[ -d "$dist/Agent Command.app" ] || die "no app at $dist/Agent Command.app (run without --no-build)"
-	swap "$dist/agent-command"
-	say "acmd is now $("$link" version)"
+	for n in "${names[@]}"; do put "$dist/agent-command" "$n"; done
+	local want got
+	want="$("$dist/agent-command" version)"
+	got="$("$link" version)"
+	if [ "$got" != "$want" ]; then
+		put_back
+		die "$link still runs $got, not the build: put Homebrew's acmd back"
+	fi
+	say "acmd is now $got"
 	restart
 	reopen "$dist/Agent Command.app"
 }
 
 off() {
-	if [ -f "$keep/agent-command" ]; then
-		swap "$keep/agent-command"
-		rm -rf "$keep"
+	if [ -f "$keep/target" ]; then
+		put_back
 		say "put Homebrew's acmd back"
 	elif [ "$upgraded" = 0 ]; then
 		say "no copy kept: reinstalling acmd"
@@ -128,7 +147,7 @@ off() {
 }
 
 status() {
-	if [ -f "$keep/agent-command" ]; then
+	if [ -f "$keep/target" ]; then
 		say "on: $("$link" version) (Homebrew's $(brew_version) is kept)"
 	else
 		say "off: $("$link" version)"
