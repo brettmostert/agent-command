@@ -102,6 +102,40 @@ func TestFanOutNewRefusesWhatItCantRun(t *testing.T) {
 	}
 }
 
+// --session makes the fan-out from sessions that are there already, by id, in
+// their own folders: no --dir default and no worktree flags.
+func TestFanOutNewFromSessions(t *testing.T) {
+	f := newFakeDaemon(t)
+	f.reply(ipc.OpSnapshot, ipc.Snapshot{Harnesses: fanOutHarnesses})
+	var got ipc.FanOutNewRequest
+	f.handle(ipc.OpFanOutNew, func(raw json.RawMessage) (any, error) {
+		must(t, json.Unmarshal(raw, &got))
+		return ipc.FanOutResult{
+			Group:    ipc.GroupOf(&core.Group{ID: "01FAN", Name: "fix login", FanOut: &core.FanOut{Dir: "/w"}}),
+			Sessions: []*ipc.Session{ipc.SessionOf(&core.Session{ID: "01A", Name: "a"}), ipc.SessionOf(&core.Session{ID: "01B", Name: "b"})},
+			Failed:   []ipc.FanOutFailure{{Harness: "shell", Error: "it's a terminal"}},
+		}, nil
+	})
+	out, err := acmd(t, "fanout", "new", "--session", "01A", "--session", "01B", "--session", "01T", "--", "Fix", "the", "login")
+	errContains(t, err, "1 of 3 was left out")
+	if !strings.Contains(out, `Sent the prompt in fan-out "fix login" (01FAN)`) || !strings.Contains(out, "01A  a") {
+		t.Errorf("printed %s", out)
+	}
+	if strings.Join(got.Sessions, ",") != "01A,01B,01T" || len(got.Runs) != 0 || got.Dir != "" || got.Prompt != "Fix the login" {
+		t.Errorf("sent %+v", got)
+	}
+	for args, want := range map[string]string{
+		"--session 01A --run claude -- go":  "not both",
+		"--session 01A --no-worktree -- go": "no worktree flags",
+		"-- go":                             "--session",
+	} {
+		_, err := acmd(t, append([]string{"fanout", "new"}, strings.Fields(args)...)...)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("fanout new %s: %v, want %q", args, err, want)
+		}
+	}
+}
+
 func TestFanOutAddRunsThePromptInMoreHarnesses(t *testing.T) {
 	f := newFakeDaemon(t)
 	fo := &core.Group{ID: "01FAN", Name: "fix login", FanOut: &core.FanOut{Prompt: "go", Dir: "/w"}}

@@ -29,7 +29,7 @@ Run Claude Code and Antigravity sessions, and terminals, side by side, in a nati
 - **Groups:** named, coloured groups in the sidebar, which you can collapse, focus, archive and nest two levels deep. A session can also be in no group.
 - **Folders:** a group with a path. New sessions and scheduled jobs in it start there.
 - **Worktrees:** start any session in its own git worktree, on its own branch: ⌘B in ⇧⌘N's picker, or `acmd new --worktree [--branch fix-login]`. acmd runs your setup command in it and removes it when the session is deleted.
-- **Fan-outs:** one prompt run in several harnesses, a session each, in its own worktree, to compare them. In the app, New Fan-out… (in the palette or the groups ▾ menu) takes the prompt, the folder and a row for each session; or `acmd fanout new --run claude:model=opus --run agy -- Fix the login bug`, here or on a Remote host. Each session's prompt waits until its agent is past any trust dialog, which you answer in its column.
+- **Fan-outs:** one prompt run in several harnesses, a session each, in its own worktree, to compare them. In the app, New Fan-out… (in the palette or the groups ▾ menu) takes the prompt, the folder and a row for each session; or `acmd fanout new --run claude:model=opus --run agy -- Fix the login bug`, here or on a Remote host. Each session's prompt waits until its agent is past any trust dialog, which you answer in its column. Or mark sessions you have and press ⌥⌘N to fan them out, or `acmd fanout new --session <id> --session <id> -- <prompt>`.
 
 **Attention**
 

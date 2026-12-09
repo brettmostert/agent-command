@@ -112,6 +112,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 showFanOutPrompt: { [weak self] group in self?.showFanOutPrompt(group) },
                 sideBySide: { [weak self] group in self?.showSideBySide(of: group) },
                 leaveSideBySide: { [weak self] in self?.pane?.leaveSideBySide() },
+                fanOutMarked: { [weak self] in self?.newFanOut() },
                 editWorkspace: { [weak self] workspace in self?.showWorkspaceForm(workspace) },
                 archiveWorkspace: { [weak self] workspace in self?.archiveWorkspace(workspace.key) },
                 unarchiveIntoNewWorkspace: { [weak self] session in
@@ -680,6 +681,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     /// The New Fan-out form, for the group or folder you're in on this Mac.
+    /// ⌥⌘N: a fan-out of the marked sessions, if two or more are marked; else
+    /// the New Fan-out form.
+    @objc private func newFanOut() {
+        let marked = store.sessions.filter { store.markedIDs.contains($0.id) }
+        if marked.count > 1 {
+            showFanOutForm(FanOutDraft(marked: marked))
+        } else {
+            showNewFanOut()
+        }
+    }
+
     private func showNewFanOut() {
         let draft = FanOutDraft(selected: store.selectedGroupKey.flatMap { store.group(key: $0) }, groups: store.groups,
                                 workspace: store.contextWorkspace, session: store.selected, fallback: lastFolder?.path ?? NSHomeDirectory(),
@@ -1635,7 +1647,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             group: store.selectedGroupKey.flatMap(store.group(key:))
                 ?? (targets.count == 1 ? targets[0].groupKey.flatMap(store.group(key:)) : nil),
             focusedGroup: store.focusedGroup, workspaces: store.workspaces, shownWorkspace: store.shownWorkspace, muted: store.muted,
-            paneCount: pane?.tree.shownLeaves.count ?? 0, sideBySide: pane?.sets.sideBySide != nil, sideBySideCount: sideBySideSessions().count,
+            paneCount: pane?.tree.shownLeaves.count ?? 0, sideBySide: pane?.sets.sideBySide != nil, sideBySideCount: sideBySideSessions().count, markedCount: store.markedIDs.count,
             showsScreen: pane?.shown != nil,
             speechOn: speech.isEnabled, speaking: speech.isSpeaking, agentRemoteControl: AgentRemoteControlSetting.isOn,
             hostingOn: remote.hostingOn,
@@ -1662,7 +1674,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case .chooseHarness: chooseHarness()
         case .resume: resumeSession()
         case .newGroup(let sessions): showNewGroup(sessions)
-        case .newFanOut: showNewFanOut()
+        case .newFanOut: newFanOut()
         case .moveToGroup(let sessions, let group):
             store.moveSessions(sessions.map(\.id), to: group)
             store.clearMarks()
@@ -1819,6 +1831,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             (DefaultHarness.menuTitle(DefaultHarness.current), #selector(newDefaultSession), KeyAction.newClaude),
             ("New Terminal", #selector(newTerminal), .newTerminal),
             ("New Session…", #selector(chooseHarness), .newSession),
+            ("New Fan-out…", #selector(newFanOut), .newFanOut),
             ("Resume Session…", #selector(resumeSession), .resume),
             ("Commands…", #selector(toggleCommands), .commands),
             ("Change Theme…", #selector(showThemes), .themes),

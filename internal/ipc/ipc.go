@@ -527,7 +527,12 @@ type FanOutNewRequest struct {
 	// WorkspaceID ("" the default).
 	GroupID     string      `json:"group_id,omitempty"`
 	WorkspaceID string      `json:"workspace_id,omitempty"`
-	Runs        []FanOutRun `json:"runs"`
+	Runs        []FanOutRun `json:"runs,omitempty"`
+	// Sessions, in place of Runs, makes the fan-out from sessions that are
+	// there already, by id: each moves into it and is sent the prompt, in its
+	// own folder. The fan-out goes in the first one's group, unless GroupID
+	// says otherwise, and Dir is by default its folder.
+	Sessions []string `json:"sessions,omitempty"`
 }
 
 // FanOutAddRequest runs fan-out GroupID's prompt in more harnesses, adding a

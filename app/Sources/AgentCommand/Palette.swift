@@ -127,6 +127,8 @@ struct PaletteState {
     /// Whether side by side is showing, and how many sessions it would show.
     var sideBySide = false
     var sideBySideCount = 0
+    /// Sessions marked in the sidebar: two or more, and Fan-out… fans them out.
+    var markedCount = 0
     /// Whether a terminal is showing, for the Screen commands.
     var showsScreen = false
     var speechOn = false
@@ -247,7 +249,8 @@ enum Palette {
         list.append(PaletteEntry(section: "New", title: "Resume a session…", shortcut: keys.label(.resume), action: .resume))
         list.append(PaletteEntry(section: "New", title: "Group…", action: .newGroup([])))
         list.append(PaletteEntry(section: "New", title: "Folder…", action: .newFolder([])))
-        list.append(PaletteEntry(section: "New", title: "Fan-out…", action: .newFanOut))
+        list.append(PaletteEntry(section: "New", title: state.markedCount > 1 ? "Fan out \(state.markedCount) marked sessions…" : "Fan-out…",
+                                 shortcut: keys.label(.newFanOut), action: .newFanOut))
         for host in state.hosts {
             list.append(PaletteEntry(section: "New", title: "Session on \(host)…", key: host, action: .newOnHost(host)))
         }

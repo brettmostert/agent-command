@@ -184,6 +184,35 @@ func (s *Store) DeleteSession(ctx context.Context, id string) error {
 // MoveSessions puts sessions into a group (exactly one group each), and its
 // workspace. With no group, they go in no group: in workspace ws, or with
 // none given, in their own. A session in a set takes the whole set with it.
+// MoveIntoFanOut moves sessions ids, and only them, into fan-out groupID. Each
+// leaves its set first: a fan-out's sessions are in no set elsewhere.
+func (s *Store) MoveIntoFanOut(ctx context.Context, groupID string, ids ...string) error {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		if err := liveGroupExists(ctx, tx, groupID); err != nil {
+			return err
+		}
+		ws, err := workspaceOf(ctx, tx, groupID, "")
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			setID, err := sessionSet(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			if setID != "" {
+				if err := leaveSet(ctx, tx, id, setID); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE sessions SET group_id = ?, workspace_id = ? WHERE id = ?`, groupID, ws, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 func (s *Store) MoveSessions(ctx context.Context, ws, groupID string, ids ...string) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
 		if groupID != "" { // "" takes them out of their group

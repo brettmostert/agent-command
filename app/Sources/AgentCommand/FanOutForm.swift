@@ -29,6 +29,7 @@ struct FanOutFormView: View {
 
     private var title: String {
         if case .add(_, let name, _) = draft.mode { return "Fan out \(name) to another harness" }
+        if draft.isFromSessions { return "Fan out \(draft.memberIDs.count) sessions" }
         return "New fan-out"
     }
 
@@ -43,14 +44,19 @@ struct FanOutFormView: View {
                     Button(starting ? "Starting…" : "Start", action: go)
                         .keyboardShortcut(.return, modifiers: .command)
                         .disabled(starting)
-                        .help("Start a session in each harness (⌘↩)")
+                        .help(draft.isFromSessions ? "Send the prompt to each session (⌘↩)" : "Start a session in each harness (⌘↩)")
                 }
                 .padding(.horizontal, 20).padding(.vertical, 14)
                 Rectangle().fill(Color(nsColor: theme.line)).frame(height: 1)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
-                        if draft.isNew { newFields } else { promptShown }
-                        harnessRows
+                        if draft.isFromSessions {
+                            promptAndName
+                            memberRows
+                        } else {
+                            if draft.isNew { newFields } else { promptShown }
+                            harnessRows
+                        }
                         if let problem = (tried ? draft.problem(inRepo: inRepo) : nil) ?? error {
                             Label(problem, systemImage: "exclamationmark.triangle.fill").font(AppFont.ui(11)).foregroundStyle(theme.red)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -73,6 +79,43 @@ struct FanOutFormView: View {
     }
 
     // MARK: A new fan-out's fields
+
+    /// A fan-out of the marked sessions: its prompt and name.
+    @ViewBuilder private var promptAndName: some View {
+        field("Prompt") {
+            MarkdownEditor(text: $draft.prompt, placeholder: "What should each session do? Markdown works: headings, lists, **bold**, `code`.")
+                .frame(minHeight: 160)
+                .overlay { outline(tried && draft.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
+        }
+        field("Name", hint: "The sessions keep their names.") {
+            TextField("", text: $draft.name, prompt: Text(draft.defaultName).foregroundStyle(theme.dim)).textFieldStyle(.plain)
+                .padding(6).overlay { outline(false) }
+        }
+    }
+
+    /// The marked sessions: each moves into the fan-out and is sent the prompt
+    /// in its own folder, unless it can't take one now.
+    private var memberRows: some View {
+        field("Sessions", hint: "Each moves into the fan-out and gets the prompt in its own folder: typed in, or as it resumes.") {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(draft.members) { m in
+                    HStack(spacing: 8) {
+                        Text(m.name).fontWeight(.bold).lineLimit(1)
+                        Text(m.harness).foregroundStyle(theme.dim)
+                        Spacer(minLength: 8)
+                        if let why = m.leftOut {
+                            Text("Left out: \(why)").foregroundStyle(theme.red).lineLimit(1)
+                        } else {
+                            Text(JobTime.tilde(m.folder)).foregroundStyle(theme.dim).lineLimit(1).truncationMode(.head)
+                        }
+                    }
+                    .opacity(m.leftOut == nil ? 1 : 0.6)
+                    .padding(6)
+                    .overlay { outline(false) }
+                }
+            }
+        }
+    }
 
     @ViewBuilder private var newFields: some View {
         field("Prompt") {
