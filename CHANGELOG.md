@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.117.0](https://github.com/brettmostert/agent-command/compare/v0.116.0...v0.117.0) (2026-12-09)
+
+
+### ⚠ BREAKING CHANGES
+
+* a fan-out is a new kind of group. An older app or acmd shows it as a plain group, and lets you move sessions and groups into it, which this host refuses. Update the host and every client to this version or later together.
+
+### Features
+
+* fan-outs, a new kind of group that holds one prompt run in several harnesses ([#288](https://github.com/brettmostert/agent-command/issues/288)) ([3ffe096](https://github.com/brettmostert/agent-command/commit/3ffe0966bbcae66c52ea2ba083c1533fc4b97143))
+
 ## [0.116.0](https://github.com/brettmostert/agent-command/compare/v0.115.0...v0.116.0) (2026-12-09)
 
 
