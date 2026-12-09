@@ -22,6 +22,8 @@ final class SessionStore {
     @ObservationIgnored private var reflecting = false
     /// Sessions showing in panes, the selected one among them.
     private(set) var visibleIDs: Set<String> = []
+    /// Whether side by side shows in place of the panes.
+    private(set) var showsSideBySide = false
     /// The daemon's sets: each set's id and its listed sessions, in order.
     var sets: [String: [String]] = [:]
     /// Each set's sessions, in order.
@@ -148,7 +150,8 @@ final class SessionStore {
     var selected: Session? { sessions.first { $0.id == selectedID } }
 
     /// Shows what the panes show, without asking them to change.
-    func reflect(selected id: String?, visible: Set<String>, closed: Set<String>) {
+    func reflect(selected id: String?, visible: Set<String>, closed: Set<String>, sideBySide: Bool = false) {
+        if sideBySide != showsSideBySide { showsSideBySide = sideBySide }
         reflecting = true
         selectedID = id
         reflecting = false
@@ -1086,12 +1089,14 @@ final class SessionStore {
     /// Makes a fan-out and starts a session in it for each run (fanout.new).
     /// The first session is selected, and the runs that didn't start are the
     /// app's problem. done gets why nothing started, or nil.
-    func startFanOut(_ request: FanOutRequest, done: @escaping (String?) -> Void) { sendFanOut("fanout.new", request, done) }
+    /// done gets the error, or nil and the fan-out's sessions to show side by
+    /// side, in the order its prompt ran in them.
+    func startFanOut(_ request: FanOutRequest, done: @escaping (String?, [String]) -> Void) { sendFanOut("fanout.new", request, done) }
 
     /// Runs a fan-out's prompt in more harnesses (fanout.add), as startFanOut.
-    func addToFanOut(_ request: FanOutAddRequest, done: @escaping (String?) -> Void) { sendFanOut("fanout.add", request, done) }
+    func addToFanOut(_ request: FanOutAddRequest, done: @escaping (String?, [String]) -> Void) { sendFanOut("fanout.add", request, done) }
 
-    private func sendFanOut(_ op: String, _ body: some Encodable & Sendable, _ done: @escaping (String?) -> Void) {
+    private func sendFanOut(_ op: String, _ body: some Encodable & Sendable, _ done: @escaping (String?, [String]) -> Void) {
         queued(op, { conn in
             let result: FanOutResult = try conn.call(op, body)
             return result
@@ -1101,9 +1106,9 @@ final class SessionStore {
                 answer.sessions.forEach(self.adopt)
                 if let first = answer.sessions.first { self.selectedID = first.id }
                 if let failed = answer.failureText { self.problem = failed }
-                done(nil)
+                done(nil, SidebarLayout.sideBySide(marked: [], selected: nil, group: answer.group, sessions: self.sessions, groups: self.groups))
             case .failure(let error):
-                done(errorText(error))
+                done(errorText(error), [])
             }
         }
     }

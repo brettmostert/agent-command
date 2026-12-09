@@ -213,6 +213,13 @@ func (p Paths) HostIDFile(id string) string {
 	return filepath.Join(p.RuntimeDir, "h-"+termKey(id)+".id")
 }
 
+// HeldPrompt holds a new session's first prompt next to HostSocket, until its
+// agent is ready to take it. It's in the runtime folder: a prompt is only held
+// while the session's host runs.
+func (p Paths) HeldPrompt(id string) string {
+	return filepath.Join(p.RuntimeDir, "h-"+termKey(id)+".prompt")
+}
+
 // termKey is the random tail of a ULID session id (unique enough).
 func termKey(id string) string {
 	if len(id) > 12 {

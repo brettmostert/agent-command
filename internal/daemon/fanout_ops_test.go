@@ -61,8 +61,8 @@ func TestAFanOutStartsThePromptInEachHarness(t *testing.T) {
 		t.Errorf("first run %+v", r)
 	}
 	for i, r := range fh.requests() {
-		if r.Prompt != "# Fix the login bug\n\nUsers can't sign in." || r.Dir != dir {
-			t.Errorf("session %d: prompt %q in %s", i, r.Prompt, r.Dir)
+		if r.Prompt != "" || heldPrompt(d.cfg.Paths, r.ID) != "# Fix the login bug\n\nUsers can't sign in." || r.Dir != dir {
+			t.Errorf("session %d: prompt %q, held %q, in %s", i, r.Prompt, heldPrompt(d.cfg.Paths, r.ID), r.Dir)
 		}
 	}
 	reqs := fh.requests() // they start at once, in any order

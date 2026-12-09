@@ -52,6 +52,8 @@ struct SidebarView: View {
     var showFanOutPrompt: (SessionGroup) -> Void = { _ in }
     /// Shows a fan-out's sessions side by side.
     var sideBySide: (SessionGroup) -> Void = { _ in }
+    /// Goes back from side by side to the panes that were showing.
+    var leaveSideBySide: () -> Void = {}
     /// Asks for a workspace's new name, description, path and links.
     var editWorkspace: (Workspace) -> Void = { _ in }
     /// Asks, then archives a workspace, its groups and its sessions.
@@ -227,7 +229,7 @@ struct SidebarView: View {
                     // Only this Mac's: the form starts sessions here.
                     if group.host.isEmpty { Button("Fan Out to Another Harness…") { fanOutAgain(group) } }
                     Button("Show Prompt…") { showFanOutPrompt(group) }
-                    Button("Side by Side") { sideBySide(group) }
+                    sideBySideButton(group)
                     Divider()
                 }
                 // A schedule group's name is its job's, and its runs start in
@@ -433,6 +435,15 @@ struct SidebarView: View {
             }
     }
 
+    /// A fan-out's Side by Side, or Leave Side by Side while it shows.
+    @ViewBuilder private func sideBySideButton(_ group: SessionGroup) -> some View {
+        if store.showsSideBySide {
+            Button("Leave Side by Side") { leaveSideBySide() }
+        } else {
+            Button("Side by Side") { sideBySide(group) }
+        }
+    }
+
     /// Mute or Unmute; greyed out when its group mutes it.
     @ViewBuilder private func sessionMuteButton(_ session: Session) -> some View {
         switch store.muteReason(session) {
@@ -483,6 +494,10 @@ struct SidebarView: View {
                             .simultaneousGesture(TapGesture().onEnded { clickRow(session) })
                             .simultaneousGesture(TapGesture(count: 2).onEnded { openRow(session) })
                             .contextMenu {
+                                if store.showsSideBySide {
+                                    Button("Leave Side by Side") { leaveSideBySide() }
+                                    Divider()
+                                }
                                 if row.link != .none {
                                     Button("Move Out of Set") { moveOut(session) }
                                 }

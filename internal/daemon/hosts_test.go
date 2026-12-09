@@ -89,7 +89,7 @@ func TestHostedSessionLifecycle(t *testing.T) {
 		t.Fatalf("new session: %+v", s)
 	}
 	r := fh.requests()
-	if len(r) != 1 || r[0].ID != s.ID || r[0].Dir != "/w/api" || r[0].Prompt != "go" || r[0].ClaudeSession != s.ClaudeSessionID || r[0].Resume != "" {
+	if len(r) != 1 || r[0].ID != s.ID || r[0].Dir != "/w/api" || r[0].Prompt != "" || heldPrompt(p, s.ID) != "go" || r[0].ClaudeSession != s.ClaudeSessionID || r[0].Resume != "" {
 		t.Errorf("host request: %+v", r)
 	}
 	if !term.Running(p.HostSocket(s.ID)) {
@@ -747,7 +747,7 @@ func TestHostedAntigravitySession(t *testing.T) {
 	if s.HarnessKind != core.HarnessAntigravity || s.ClaudeSessionID != "" || s.Status != core.StatusStarting {
 		t.Fatalf("new session: %+v", s)
 	}
-	if r := fh.requests(); len(r) != 1 || r[0].Kind != core.HarnessAntigravity || r[0].ClaudeSession != "" || r[0].Prompt != "go" {
+	if r := fh.requests(); len(r) != 1 || r[0].Kind != core.HarnessAntigravity || r[0].ClaudeSession != "" || r[0].Prompt != "" || heldPrompt(p, s.ID) != "go" {
 		t.Fatalf("host request: %+v", r)
 	}
 
