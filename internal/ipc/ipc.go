@@ -482,6 +482,9 @@ type NewRequest struct {
 	// Worktree starts it in a new git worktree of Cwd's repo, named after
 	// this. The daemon sets it for its own runs; it isn't taken from clients.
 	Worktree string `json:"-"`
+	// FanOut is the fan-out it's started in, by the fan-out ops: nothing
+	// else starts a session in one. It isn't taken from clients.
+	FanOut string `json:"-"`
 }
 
 // Layout is the app's pane layout. It belongs to the app: the daemon only keeps

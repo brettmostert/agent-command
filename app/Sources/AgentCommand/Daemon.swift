@@ -142,6 +142,55 @@ nonisolated struct WakeState: Decodable, Equatable {
 }
 
 /// A group of sessions (internal/ipc.Group): a named, coloured container you arrange.
+/// What a fan-out keeps (Go `core.FanOut`): its prompt, the folder its
+/// sessions start from, whether each has its own worktree, and how each of
+/// its sessions started.
+nonisolated struct FanOut: Codable, Equatable {
+    var prompt = ""
+    var dir = ""
+    var worktree = false
+    var runs: [Run] = []
+
+    /// One of its sessions: its harness, and the settings it started with in
+    /// place of its harness's.
+    struct Run: Codable, Equatable {
+        var sessionID = ""
+        var harnessID = ""
+        var harnessKind = ""
+        var settings: [String: [String]] = [:]
+
+        enum CodingKeys: String, CodingKey {
+            case sessionID = "session_id", harnessID = "harness_id", harnessKind = "harness_kind", settings
+        }
+
+        init(sessionID: String, harnessID: String = "", harnessKind: String = "", settings: [String: [String]] = [:]) {
+            (self.sessionID, self.harnessID, self.harnessKind, self.settings) = (sessionID, harnessID, harnessKind, settings)
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            sessionID = try c.decodeIfPresent(String.self, forKey: .sessionID) ?? ""
+            harnessID = try c.decodeIfPresent(String.self, forKey: .harnessID) ?? ""
+            harnessKind = try c.decodeIfPresent(String.self, forKey: .harnessKind) ?? ""
+            settings = try c.decodeIfPresent([String: [String]].self, forKey: .settings) ?? [:]
+        }
+    }
+
+    init(prompt: String, dir: String, worktree: Bool = false, runs: [Run] = []) {
+        (self.prompt, self.dir, self.worktree, self.runs) = (prompt, dir, worktree, runs)
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        prompt = try c.decodeIfPresent(String.self, forKey: .prompt) ?? ""
+        dir = try c.decodeIfPresent(String.self, forKey: .dir) ?? ""
+        worktree = try c.decodeIfPresent(Bool.self, forKey: .worktree) ?? false
+        runs = try c.decodeIfPresent([Run].self, forKey: .runs) ?? []
+    }
+
+    enum CodingKeys: String, CodingKey { case prompt, dir, worktree, runs }
+}
+
 nonisolated struct SessionGroup: Decodable, Identifiable, Equatable {
     /// Its id on its host: ids are unique only within their host, so a group
     /// is told apart by key.
@@ -169,10 +218,15 @@ nonisolated struct SessionGroup: Decodable, Identifiable, Equatable {
     /// A folder's command run in each new worktree made from it, before its
     /// agent starts. "" for none: its workspace's.
     var worktreeSetup = ""
+    /// A fan-out's prompt, folder and sessions: one prompt run in several
+    /// harnesses. Only running its prompt in another harness adds a session
+    /// to it, and one moved out leaves it. nil for any other group.
+    var fanOut: FanOut?
 
     enum CodingKeys: String, CodingKey {
         case id, name, color, order, host, path, parent
         case archivedAt = "archived_at", jobID = "job_id", workspaceID = "workspace_id", worktreeSetup = "worktree_setup"
+        case fanOut = "fanout"
     }
 
     init(id: String, name: String, archivedAt: String = "", color: String = "", order: Int = 0, host: String = "", path: String = "",
@@ -202,12 +256,19 @@ nonisolated struct SessionGroup: Decodable, Identifiable, Equatable {
     /// It's a schedule group: one scheduled job's runs.
     var isSchedule: Bool { !jobID.isEmpty }
 
-    /// Sessions can be moved into it, or out of it: not a schedule group's.
-    var takesMoves: Bool { !isSchedule }
+    /// It's a fan-out: one prompt run in several harnesses.
+    var isFanOut: Bool { fanOut != nil }
 
-    /// The SF Symbol for its kind: a folder, a clock for a schedule group, or
-    /// a dot for a group.
-    var symbol: String { isFolder ? "folder" : (isSchedule ? "clock" : "circle.fill") }
+    /// Sessions can be moved into it: not a schedule group or a fan-out.
+    var takesMoves: Bool { !isSchedule && !isFanOut }
+
+    /// It can hold groups, or a job's schedule group: a plain group or a
+    /// folder, at the top.
+    var holdsGroups: Bool { parent.isEmpty && !isSchedule && !isFanOut }
+
+    /// The SF Symbol for its kind: a folder, a clock for a schedule group,
+    /// branches for a fan-out, or a dot for a group.
+    var symbol: String { isFolder ? "folder" : (isSchedule ? "clock" : (isFanOut ? "arrow.triangle.branch" : "circle.fill")) }
 
     /// It told apart from other hosts' groups of the same id.
     var key: String { Self.key(host, id) }
@@ -234,6 +295,7 @@ nonisolated struct SessionGroup: Decodable, Identifiable, Equatable {
         jobID = try c.decodeIfPresent(String.self, forKey: .jobID) ?? ""
         workspaceID = try c.decodeIfPresent(String.self, forKey: .workspaceID) ?? ""
         worktreeSetup = try c.decodeIfPresent(String.self, forKey: .worktreeSetup) ?? ""
+        fanOut = try c.decodeIfPresent(FanOut.self, forKey: .fanOut)
     }
 
     /// name, or name and the first number after it that no group in taken

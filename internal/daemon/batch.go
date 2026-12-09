@@ -148,7 +148,10 @@ func (d *Daemon) mutateOne(ctx context.Context, m ipc.Mutation) error {
 		if err := checkSessionsMove(ctx, d.store, m.WorkspaceID, m.GroupID, []string{m.LocalID}); err != nil {
 			return err
 		}
-		return d.store.MoveSessions(ctx, m.WorkspaceID, m.GroupID, m.LocalID)
+		if err := d.store.MoveSessions(ctx, m.WorkspaceID, m.GroupID, m.LocalID); err != nil {
+			return err
+		}
+		return pruneFanOuts(ctx, d.store)
 	default:
 		_, err := d.mutate(ctx, m)
 		return err
@@ -172,6 +175,9 @@ func (d *Daemon) purge(ctx context.Context, id string) (note string, err error) 
 	}
 	d.forget(id)
 	note = d.dropWorktree(ctx, sess)
+	if err := pruneGroup(ctx, d.store, sess.GroupID); err != nil {
+		return note, err
+	}
 	if sess.GroupID == "" {
 		_, err = d.dropWorkspaceIfEmpty(ctx, d.store, sess.WorkspaceID)
 		return note, err

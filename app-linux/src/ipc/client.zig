@@ -179,8 +179,30 @@ pub const Group = struct {
     /// A folder's command run in each new worktree made from it, before its
     /// agent starts ("" for none).
     worktree_setup: []const u8 = "",
+    /// group, folder, schedule or fanout.
+    kind: []const u8 = "",
+    /// A fan-out's prompt, folder and sessions: one prompt run in several
+    /// harnesses. null for any other group. This UI only shows it.
+    fanout: ?FanOut = null,
     created_at: []const u8 = "",
     archived_at: []const u8 = "",
+};
+
+/// Mirrors Go `core.FanOut`: a fan-out's prompt, the folder its sessions
+/// start from, whether each has its own worktree, and its sessions.
+pub const FanOut = struct {
+    prompt: []const u8 = "",
+    dir: []const u8 = "",
+    worktree: bool = false,
+    runs: []const FanOutRun = &.{},
+};
+
+/// Mirrors Go `core.FanOutRun`: one of a fan-out's sessions and its harness.
+/// Its settings aren't read here.
+pub const FanOutRun = struct {
+    session_id: []const u8 = "",
+    harness_id: []const u8 = "",
+    harness_kind: []const u8 = "",
 };
 
 /// Mirrors Go `ipc.Snapshot` (`internal/ipc/ipc.go`).
@@ -882,6 +904,14 @@ test "decodes the daemon's snapshot fixture" {
     // A schedule group: job j1's runs.
     try std.testing.expectEqualStrings("j1", groups[2].job_id);
     try std.testing.expectEqualStrings("", groups[0].job_id);
+    // A fan-out inside g1, with its prompt and its two sessions.
+    try std.testing.expectEqualStrings("fanout", groups[3].kind);
+    try std.testing.expectEqualStrings("schedule", groups[2].kind);
+    try std.testing.expectEqualStrings("Fix the login bug", groups[3].fanout.?.prompt);
+    try std.testing.expect(groups[3].fanout.?.worktree);
+    try std.testing.expectEqual(@as(usize, 2), groups[3].fanout.?.runs.len);
+    try std.testing.expectEqualStrings("antigravity", groups[3].fanout.?.runs[1].harness_kind);
+    try std.testing.expect(groups[0].fanout == null);
     // A folder with a worktree setup command, and a session in a worktree.
     try std.testing.expectEqualStrings("make deps", groups[1].worktree_setup);
     try std.testing.expectEqualStrings("/state/worktrees/docs/docs", sessions[1].worktree);

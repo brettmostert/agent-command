@@ -106,9 +106,15 @@ type Group struct {
 	JobID string `json:"job_id,omitempty"`
 	// WorktreeSetup is a folder's command run in each new worktree made
 	// from it, before its agent starts.
-	WorktreeSetup string    `json:"worktree_setup,omitempty"`
-	CreatedAt     time.Time `json:"created_at,omitzero"`
-	ArchivedAt    time.Time `json:"archived_at,omitzero"`
+	WorktreeSetup string `json:"worktree_setup,omitempty"`
+	// Kind says what it is: group, folder, schedule or fanout.
+	Kind string `json:"kind"`
+	// FanOut makes it a fan-out: one prompt run in several harnesses, with
+	// its prompt, folder, worktree choice and each session's harness and
+	// settings. Only running its prompt in another harness adds a session.
+	FanOut     *core.FanOut `json:"fanout,omitempty"`
+	CreatedAt  time.Time    `json:"created_at,omitzero"`
+	ArchivedAt time.Time    `json:"archived_at,omitzero"`
 	// Host is the Remote host a group is on, for a host's tree; "" for this
 	// machine's.
 	Host string `json:"host,omitempty"`
@@ -230,8 +236,8 @@ func SessionsOf(ss []*core.Session) []*Session {
 
 // GroupOf is g on the wire.
 func GroupOf(g *core.Group) *Group {
-	return &Group{ID: g.ID, Type: "group", Host: g.Host, Name: g.Name, Color: g.Color, Order: g.SortKey, Path: g.Path, Parent: g.ParentID,
-		WorkspaceID: g.WorkspaceID, JobID: g.JobID, WorktreeSetup: g.WorktreeSetup, CreatedAt: g.CreatedAt, ArchivedAt: g.ArchivedAt}
+	return &Group{ID: g.ID, Type: "group", Kind: g.Kind(), Host: g.Host, Name: g.Name, Color: g.Color, Order: g.SortKey, Path: g.Path, Parent: g.ParentID,
+		WorkspaceID: g.WorkspaceID, JobID: g.JobID, WorktreeSetup: g.WorktreeSetup, FanOut: g.FanOut, CreatedAt: g.CreatedAt, ArchivedAt: g.ArchivedAt}
 }
 
 // GroupsOf is gs on the wire.
@@ -246,7 +252,7 @@ func GroupsOf(gs []*core.Group) []*Group {
 // Core is the group as internal/core has it.
 func (g *Group) Core() *core.Group {
 	return &core.Group{ID: g.ID, Host: g.Host, Name: g.Name, Color: g.Color, SortKey: g.Order, Path: g.Path, ParentID: g.Parent,
-		WorkspaceID: g.WorkspaceID, JobID: g.JobID, WorktreeSetup: g.WorktreeSetup,
+		WorkspaceID: g.WorkspaceID, JobID: g.JobID, WorktreeSetup: g.WorktreeSetup, FanOut: g.FanOut,
 		CreatedAt: g.CreatedAt, ArchivedAt: g.ArchivedAt}
 }
 

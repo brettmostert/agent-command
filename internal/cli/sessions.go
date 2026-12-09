@@ -288,6 +288,9 @@ func writeListTable(w io.Writer, rows []listRow) error {
 		group := "-" // in no group
 		if r.Group != nil {
 			group = r.Group.Name
+			if r.Group.IsFanOut() {
+				group = r.Group.KindMark() + " " + group
+			}
 		}
 		workspace := "-"
 		if r.Workspace != nil {

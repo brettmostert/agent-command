@@ -221,7 +221,7 @@ struct SidebarView: View {
                     Button("Change Path…") { chooseGroupPath(group) }
                     Button("Worktree Setup Command…") { editGroupSetup(group) }
                     Button("Make Group") { store.setGroupPath(group.key, nil) }
-                } else if !group.isSchedule {
+                } else if !group.isSchedule && !group.isFanOut {
                     Button("Make Folder…") { chooseGroupPath(group) }
                 }
                 Menu("Colour") {
@@ -703,10 +703,10 @@ struct GroupHeaderRow: View {
     /// a group, in color.
     static func icon(_ group: SessionGroup, color: Color) -> some View {
         Image(systemName: group.symbol)
-            .font(.system(size: group.isFolder || group.isSchedule ? 11 : 7))
+            .font(.system(size: group.isFolder || group.isSchedule || group.isFanOut ? 11 : 7))
             .foregroundStyle(color)
             .frame(width: 12)
-            .help(group.isFolder ? "Folder: \(group.path)" : (group.isSchedule ? "A scheduled job's runs" : "Group"))
+            .help(group.isFolder ? "Folder: \(group.path)" : (group.isSchedule ? "A scheduled job's runs" : (group.isFanOut ? "Fan-out: one prompt in several harnesses" : "Group")))
     }
 
     static func color(_ name: String, theme: AppTheme) -> Color { GroupColor.color(name, theme: theme) }

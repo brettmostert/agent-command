@@ -2073,6 +2073,56 @@
         "where"
       ]
     },
+    "core.FanOut": {
+      "properties": {
+        "prompt": {
+          "type": "string"
+        },
+        "dir": {
+          "type": "string"
+        },
+        "worktree": {
+          "type": "boolean"
+        },
+        "runs": {
+          "items": {
+            "$ref": "#/$defs/core.FanOutRun"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object",
+      "required": [
+        "prompt",
+        "dir"
+      ]
+    },
+    "core.FanOutRun": {
+      "properties": {
+        "session_id": {
+          "type": "string"
+        },
+        "harness_id": {
+          "type": "string"
+        },
+        "harness_kind": {
+          "type": "string"
+        },
+        "settings": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": "object"
+        }
+      },
+      "type": "object",
+      "required": [
+        "session_id"
+      ]
+    },
     "core.InboxItem": {
       "properties": {
         "id": {
@@ -2670,6 +2720,12 @@
         "worktree_setup": {
           "type": "string"
         },
+        "kind": {
+          "type": "string"
+        },
+        "fanout": {
+          "$ref": "#/$defs/core.FanOut"
+        },
         "created_at": {
           "type": "string",
           "format": "date-time"
@@ -2687,6 +2743,7 @@
         "id",
         "type",
         "name",
+        "kind",
         "created_at",
         "archived_at"
       ]

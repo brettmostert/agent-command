@@ -812,6 +812,7 @@ func TestNoDefaultGroupMigration(t *testing.T) {
 var undoWorkspaces = []string{
 	`ALTER TABLE sessions DROP COLUMN worktree`, `ALTER TABLE groups DROP COLUMN worktree_setup`, // 0033
 	`ALTER TABLE sessions DROP COLUMN parent_session`, // 0034
+	`ALTER TABLE groups DROP COLUMN fanout`,           // 0035
 	`ALTER TABLE harnesses DROP COLUMN settings`,      // 0032
 	`ALTER TABLE sessions DROP COLUMN subagents`,      // 0031
 	`ALTER TABLE inbox_items DROP COLUMN answer`,      // 0030

@@ -362,6 +362,8 @@ func (d *Daemon) checkJob(ctx context.Context, j *core.Job) ipc.JobCheck {
 			errs["group"] = "That group is gone."
 		case g.IsSchedule():
 			errs["group"] = fmt.Sprintf("%q is another job's schedule group: choose a group or folder.", g.Name)
+		case g.IsFanOut():
+			errs["group"] = fmt.Sprintf("%q is a fan-out: choose a group or folder.", g.Name)
 		case g.ParentID != "":
 			errs["group"] = fmt.Sprintf("%q is inside another group, so it can't hold the job's schedule group: groups nest two levels.", g.Name)
 		}

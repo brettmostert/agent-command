@@ -75,8 +75,12 @@ func newGroupListCmd() *cobra.Command {
 					if !g.ArchivedAt.IsZero() {
 						state = "archived"
 					}
+					path := g.Path
+					if g.IsFanOut() { // where its sessions start
+						path = g.FanOut.Dir
+					}
 					fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s\n", g.ID, g.KindMark(), name, spaces[[2]string{g.Host, g.WorkspaceID}], g.Color,
-						counts[g.ID], tildeHome(g.Path), state)
+						counts[g.ID], tildeHome(path), state)
 				}
 				return tw.Flush()
 			})
