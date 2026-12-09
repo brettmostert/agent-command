@@ -45,7 +45,7 @@ var claudeRefused = []refused{
 	{[]string{"--cloud"}, valueOptional, whyHosted},
 	{[]string{"--desktop"}, noValue, whyHosted},
 	{[]string{"--tmux"}, noValue, whyHosted},
-	{[]string{"-w", "--worktree"}, valueOptional, "a job chooses its own worktree"},
+	{[]string{"-w", "--worktree"}, valueOptional, "acmd makes worktrees itself"},
 }
 
 var agyRefused = []refused{

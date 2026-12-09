@@ -139,11 +139,13 @@ func localOps() []Op {
 		mut(act(ipc.MutGroupArchive, "Archives a group and its sessions.", entities, nil, nil)),
 		mut(act(ipc.MutGroupUnarchive, "Unarchives a group, and optionally its sessions, under a new name if one is given, in another workspace if one is given.", entities, nil, nil)),
 		mut(act(ipc.MutGroupMove, "Moves a group to just after or just before another one.", entities, nil, nil)),
+		mut(admin(ipc.MutGroupSetup, "Sets a folder's worktree setup command: run in each new worktree made from it, before its agent starts. Empty for none.", entities, nil, nil).runsCode()),
 		mut(act(ipc.MutGroupWorkspace, "Moves a group, with the groups and sessions in it, to the top of another workspace on its host.", entities, nil, nil)),
 
 		// Workspaces: the top level. Every host has a default one, which can't be archived.
 		mut(act(ipc.MutWorkspaceCreate, "Creates a workspace, with a name, a description, links and a path (made if it's missing).", entities, nil, ipc.Workspace{})).retryable(),
 		mut(act(ipc.MutWorkspaceEdit, "Sets a workspace's name, description, path and links, all of them.", entities, nil, nil)),
+		mut(admin(ipc.MutWorkspaceSetup, "Sets a workspace's worktree setup command: run in each new worktree made from inside it, unless its folder has its own. Empty for none.", entities, nil, nil).runsCode()),
 		mut(act(ipc.MutWorkspaceArchive, "Archives a workspace, its groups and its sessions.", entities, nil, nil)),
 		mut(act(ipc.MutWorkspaceUnarchive, "Unarchives a workspace and the groups archived with it, and optionally its sessions, under a new name if one is given.", entities, nil, nil)),
 		mut(act(ipc.MutWorkspaceMove, "Moves a workspace to just after or just before another one.", entities, nil, nil)),

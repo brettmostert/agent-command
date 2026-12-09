@@ -15,7 +15,7 @@ import (
 // ErrDuplicateWorkspace: a live workspace has that name.
 var ErrDuplicateWorkspace = errors.New("a workspace with that name already exists")
 
-const workspaceCols = `id, name, description, path, links, sort_key, created_at, archived_at`
+const workspaceCols = `id, name, description, path, links, sort_key, created_at, archived_at, worktree_setup`
 
 // CreateWorkspace adds a workspace after the others. Its name must be
 // unique among the live ones.
@@ -35,13 +35,14 @@ func (s *Store) CreateWorkspace(ctx context.Context, w *core.Workspace) error {
 			return err
 		}
 		w.SortKey = maxKey + 10
-		_, err := tx.ExecContext(ctx, `INSERT INTO workspaces (`+workspaceCols+`) VALUES (?,?,?,?,?,?,?,?)`,
-			w.ID, w.Name, w.Description, w.Path, links, w.SortKey, ms(w.CreatedAt), 0)
+		_, err := tx.ExecContext(ctx, `INSERT INTO workspaces (`+workspaceCols+`) VALUES (?,?,?,?,?,?,?,?,?)`,
+			w.ID, w.Name, w.Description, w.Path, links, w.SortKey, ms(w.CreatedAt), 0, w.WorktreeSetup)
 		return mapWorkspaceUnique(err)
 	})
 }
 
-// UpdateWorkspace saves a workspace's name, description, path and links.
+// UpdateWorkspace saves a workspace's name, description, path, links and
+// worktree setup command.
 func (s *Store) UpdateWorkspace(ctx context.Context, w *core.Workspace) error {
 	w.Name = strings.TrimSpace(w.Name)
 	if w.Name == "" {
@@ -51,8 +52,8 @@ func (s *Store) UpdateWorkspace(ctx context.Context, w *core.Workspace) error {
 	if err != nil {
 		return err
 	}
-	return s.execWorkspace(ctx, `UPDATE workspaces SET name = ?, description = ?, path = ?, links = ? WHERE id = ?`,
-		w.Name, w.Description, w.Path, links, w.ID)
+	return s.execWorkspace(ctx, `UPDATE workspaces SET name = ?, description = ?, path = ?, links = ?, worktree_setup = ? WHERE id = ?`,
+		w.Name, w.Description, w.Path, links, w.WorktreeSetup, w.ID)
 }
 
 // NameDefaultWorkspace names the default workspace name when it has none yet,
@@ -206,7 +207,7 @@ func scanWorkspace(row scanner) (*core.Workspace, error) {
 		links               string
 		created, archivedAt int64
 	)
-	err := row.Scan(&w.ID, &w.Name, &w.Description, &w.Path, &links, &w.SortKey, &created, &archivedAt)
+	err := row.Scan(&w.ID, &w.Name, &w.Description, &w.Path, &links, &w.SortKey, &created, &archivedAt, &w.WorktreeSetup)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}

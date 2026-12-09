@@ -64,6 +64,18 @@ func TestWorkspacesFromTheCLI(t *testing.T) {
 	if got.Name != "Clients" || got.Path != dir || len(got.Links) != 2 {
 		t.Errorf("renamed %+v", got)
 	}
+	mustRun(t, "workspace", "setup", work, "npm ci")
+	if got = workspacesJSON(t)[1]; got.WorktreeSetup != "npm ci" {
+		t.Errorf("setup %+v", got)
+	}
+	mustRun(t, "workspace", "edit", work, "--name", "Clients") // an edit keeps it
+	mustRun(t, "workspace", "setup", work, "--clear")
+	if got = workspacesJSON(t)[1]; got.WorktreeSetup != "" || got.Name != "Clients" {
+		t.Errorf("setup cleared %+v", got)
+	}
+	if _, err := acmd(t, "workspace", "setup", work); ExitCode(err) != exitUsage {
+		t.Errorf("setup with nothing: %v", err)
+	}
 	mustRun(t, "workspace", "edit", work, "--clear-folder", "--clear-links", "--description", "")
 	got = workspacesJSON(t)[1]
 	if got.Path != "" || len(got.Links) != 0 || got.Description != "" {

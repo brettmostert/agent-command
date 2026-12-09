@@ -45,13 +45,16 @@ type Session struct {
 	HarnessID   string    `json:"harness_id,omitempty"`
 	// HarnessName is its harness's name, as its own machine has it ("Work"),
 	// or its kind's title ("Claude", "Terminal") when that harness is gone.
-	HarnessName string    `json:"harness_name"`
-	Pid         int       `json:"pid,omitempty"`
-	Remote      bool      `json:"remote,omitempty"`
-	Host        string    `json:"host,omitempty"`
-	RemoteID    string    `json:"remote_id,omitempty"`
-	HostGone    bool      `json:"host_gone,omitempty"`
-	JobID       string    `json:"job_id,omitempty"`
+	HarnessName string `json:"harness_name"`
+	Pid         int    `json:"pid,omitempty"`
+	Remote      bool   `json:"remote,omitempty"`
+	Host        string `json:"host,omitempty"`
+	RemoteID    string `json:"remote_id,omitempty"`
+	HostGone    bool   `json:"host_gone,omitempty"`
+	JobID       string `json:"job_id,omitempty"`
+	// Worktree is the git worktree acmd made for it, removed when it's
+	// deleted unless it has changes.
+	Worktree    string    `json:"worktree,omitempty"`
 	CreatedAt   time.Time `json:"created_at,omitzero"`
 	LastEventAt time.Time `json:"last_event_at,omitzero"`
 	StatusSince time.Time `json:"status_since,omitzero"`
@@ -97,9 +100,12 @@ type Group struct {
 	WorkspaceID string `json:"workspace_id,omitempty"`
 	// JobID makes it a schedule group: it holds only that scheduled job's
 	// runs, and its name is the job's. Nothing moves in or out of it.
-	JobID      string    `json:"job_id,omitempty"`
-	CreatedAt  time.Time `json:"created_at,omitzero"`
-	ArchivedAt time.Time `json:"archived_at,omitzero"`
+	JobID string `json:"job_id,omitempty"`
+	// WorktreeSetup is a folder's command run in each new worktree made
+	// from it, before its agent starts.
+	WorktreeSetup string    `json:"worktree_setup,omitempty"`
+	CreatedAt     time.Time `json:"created_at,omitzero"`
+	ArchivedAt    time.Time `json:"archived_at,omitzero"`
 	// Host is the Remote host a group is on, for a host's tree; "" for this
 	// machine's.
 	Host string `json:"host,omitempty"`
@@ -121,6 +127,9 @@ type Workspace struct {
 	Path string `json:"path,omitempty"`
 	// Links are its links, to docs or repos, each with an optional name.
 	Links []core.Link `json:"links,omitempty"`
+	// WorktreeSetup is the command run in each new worktree made from
+	// inside it, unless its folder has its own.
+	WorktreeSetup string `json:"worktree_setup,omitempty"`
 	// Default: its host's default workspace. There's always one, and it
 	// can't be archived.
 	Default bool `json:"default,omitempty"`
@@ -136,7 +145,7 @@ type Workspace struct {
 // WorkspaceOf is w on the wire.
 func WorkspaceOf(w *core.Workspace) *Workspace {
 	return &Workspace{ID: w.ID, Type: EntityWorkspace, Name: w.Name, Description: w.Description, Path: w.Path, Links: w.Links,
-		Default: w.IsDefault(), Order: w.SortKey, CreatedAt: w.CreatedAt, ArchivedAt: w.ArchivedAt, Host: w.Host}
+		WorktreeSetup: w.WorktreeSetup, Default: w.IsDefault(), Order: w.SortKey, CreatedAt: w.CreatedAt, ArchivedAt: w.ArchivedAt, Host: w.Host}
 }
 
 // WorkspacesOf is ws on the wire.
@@ -151,7 +160,7 @@ func WorkspacesOf(ws []*core.Workspace) []*Workspace {
 // Core is the workspace as internal/core has it.
 func (w *Workspace) Core() *core.Workspace {
 	return &core.Workspace{ID: w.ID, Host: w.Host, Name: w.Name, Description: w.Description, Path: w.Path, Links: w.Links,
-		SortKey: w.Order, CreatedAt: w.CreatedAt, ArchivedAt: w.ArchivedAt}
+		WorktreeSetup: w.WorktreeSetup, SortKey: w.Order, CreatedAt: w.CreatedAt, ArchivedAt: w.ArchivedAt}
 }
 
 // CoreWorkspaces are the snapshot's workspaces as internal/core has them.
@@ -173,7 +182,7 @@ func SessionOf(s *core.Session) *Session {
 		NameSource: s.NameSource, Cwd: s.Cwd, ClaudeSessionID: s.ClaudeSessionID, ClaudeHistory: s.ClaudeHistory,
 		TranscriptPath: s.TranscriptPath, Subagents: s.Subagents, Status: s.Status, StatusDetail: s.StatusDetail, Unseen: s.Unseen,
 		Kind: s.Kind, HarnessKind: s.HarnessKind, HarnessID: s.HarnessID, Pid: s.Pid, Remote: s.Remote, Host: s.Host,
-		RemoteID: s.RemoteID, HostGone: s.HostGone, JobID: s.JobID,
+		RemoteID: s.RemoteID, HostGone: s.HostGone, JobID: s.JobID, Worktree: s.Worktree,
 		CreatedAt: s.CreatedAt, LastEventAt: s.LastEventAt, StatusSince: s.StatusSince, ArchivedAt: s.ArchivedAt,
 		HarnessName: cmp.Or(s.HarnessName, core.KindTitle(s.HarnessKind)),
 		Agent:       s.Agent(), DisplayName: s.DisplayName(), Capabilities: s.Capabilities(),
@@ -198,7 +207,7 @@ func (w *Session) Core() *core.Session {
 		Cwd: w.Cwd, ClaudeSessionID: w.ClaudeSessionID, ClaudeHistory: w.ClaudeHistory,
 		TranscriptPath: w.TranscriptPath, Subagents: w.Subagents, Status: w.Status, StatusDetail: w.StatusDetail, Unseen: w.Unseen,
 		Kind: w.Kind, HarnessKind: w.HarnessKind, HarnessID: w.HarnessID, HarnessName: w.HarnessName, Pid: w.Pid,
-		Remote: w.Remote, Host: w.Host, RemoteID: w.RemoteID, HostGone: w.HostGone, JobID: w.JobID,
+		Remote: w.Remote, Host: w.Host, RemoteID: w.RemoteID, HostGone: w.HostGone, JobID: w.JobID, Worktree: w.Worktree,
 		CreatedAt: w.CreatedAt, LastEventAt: w.LastEventAt, StatusSince: w.StatusSince, ArchivedAt: w.ArchivedAt,
 	}
 	if w.Order > 0 {
@@ -219,7 +228,7 @@ func SessionsOf(ss []*core.Session) []*Session {
 // GroupOf is g on the wire.
 func GroupOf(g *core.Group) *Group {
 	return &Group{ID: g.ID, Type: "group", Host: g.Host, Name: g.Name, Color: g.Color, Order: g.SortKey, Path: g.Path, Parent: g.ParentID,
-		WorkspaceID: g.WorkspaceID, JobID: g.JobID, CreatedAt: g.CreatedAt, ArchivedAt: g.ArchivedAt}
+		WorkspaceID: g.WorkspaceID, JobID: g.JobID, WorktreeSetup: g.WorktreeSetup, CreatedAt: g.CreatedAt, ArchivedAt: g.ArchivedAt}
 }
 
 // GroupsOf is gs on the wire.
@@ -234,7 +243,7 @@ func GroupsOf(gs []*core.Group) []*Group {
 // Core is the group as internal/core has it.
 func (g *Group) Core() *core.Group {
 	return &core.Group{ID: g.ID, Host: g.Host, Name: g.Name, Color: g.Color, SortKey: g.Order, Path: g.Path, ParentID: g.Parent,
-		WorkspaceID: g.WorkspaceID, JobID: g.JobID,
+		WorkspaceID: g.WorkspaceID, JobID: g.JobID, WorktreeSetup: g.WorktreeSetup,
 		CreatedAt: g.CreatedAt, ArchivedAt: g.ArchivedAt}
 }
 

@@ -136,6 +136,13 @@ var Specs = []Spec{
 		Description: `Delete sessions archived this long ago, and archived groups this old that have no sessions left. An agent's conversation is kept, so its session can still be resumed. "0" keeps the archive for good.`,
 		get:         func(c Config) any { return c.Archive.ClearAfter }},
 
+	{Key: "worktrees.folder", Type: TypeString, Default: "", Where: WhereHost,
+		Description: `Where new git worktrees go, a folder for each repo inside it. Empty puts them in acmd's state folder. A worktree is removed when its session is deleted, unless it has changes; its branch is kept.`,
+		get:         func(c Config) any { return c.Worktrees.Folder }},
+	{Key: "worktrees.setup", Type: TypeString, Default: "", Where: WhereHost, RunsCode: true,
+		Description: `A command run in each new worktree before its agent starts, such as "npm install". A workspace or folder can have its own. Its output shows in the session; if it fails, the agent doesn't start.`,
+		get:         func(c Config) any { return c.Worktrees.Setup }},
+
 	{Key: "inbox.permission_answers", Type: TypeChoice, Default: AnswersPeople,
 		Choices: []string{AnswersPeople, AnswersOutsideSessions, AnswersAnyone}, Where: WhereHost,
 		Description: `Who may answer a permission prompt on this machine: "people" refuses an answer from a program an agent (claude, agy) started; "outside_sessions" any answer from inside an acmd session; "anyone" none. Remote clients go by their pairing.`,

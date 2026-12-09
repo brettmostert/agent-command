@@ -113,13 +113,16 @@ func TestPurgeTakesAnEmptiedArchivedGroup(t *testing.T) {
 		_, err := st.Group(ctx, id)
 		return err != nil
 	}
-	must(t, d.purge(ctx, "a1"))
+	must(t, purged(d.purge(ctx, "a1")))
 	if gone(archived.ID) {
 		t.Error("the group went with a session still in it")
 	}
-	must(t, d.purge(ctx, "a2"))
-	must(t, d.purge(ctx, "l1"))
+	must(t, purged(d.purge(ctx, "a2")))
+	must(t, purged(d.purge(ctx, "l1")))
 	if !gone(archived.ID) || gone(live.ID) {
 		t.Errorf("archived gone = %v, live gone = %v", gone(archived.ID), gone(live.ID))
 	}
 }
+
+// purged is purge's error, its note dropped.
+func purged(_ string, err error) error { return err }

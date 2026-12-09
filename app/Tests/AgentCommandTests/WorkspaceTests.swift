@@ -180,6 +180,12 @@ private func render(_ rows: [SidebarRow]) -> String {
     draft.removeLink(at: 3)
     #expect(draft.links.isEmpty)
     #expect(WorkspaceDraft(work) == WorkspaceDraft(name: "Work", description: "Client work", path: "/w/work", links: work.links))
+    var withSetup = work
+    withSetup.worktreeSetup = "npm ci"
+    var edited = WorkspaceDraft(withSetup)
+    #expect(edited.worktreeSetup == "npm ci")
+    edited.worktreeSetup = "  make deps \n"
+    #expect(edited.cleanSetup == "make deps")
 }
 
 @Test func thePaletteShowsAndMovesBetweenWorkspaces() throws {

@@ -10,15 +10,22 @@ nonisolated struct WorkspaceDraft: Equatable {
     /// virtual workspace.
     var path = ""
     var links: [WorkspaceLink] = []
+    /// The command run in each new worktree made from inside it. "" is none.
+    var worktreeSetup = ""
 
-    init(name: String = "", description: String = "", path: String = "", links: [WorkspaceLink] = []) {
+    init(name: String = "", description: String = "", path: String = "", links: [WorkspaceLink] = [], worktreeSetup: String = "") {
         (self.name, self.description, self.path, self.links) = (name, description, path, links)
+        self.worktreeSetup = worktreeSetup
     }
 
     /// A workspace's own, to edit.
     init(_ workspace: Workspace) {
-        self.init(name: workspace.name, description: workspace.description, path: workspace.path, links: workspace.links)
+        self.init(name: workspace.name, description: workspace.description, path: workspace.path, links: workspace.links,
+                  worktreeSetup: workspace.worktreeSetup)
     }
+
+    /// The setup command as it's saved: trimmed.
+    var cleanSetup: String { worktreeSetup.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     /// The links as they're saved: trimmed, and the empty ones left out.
     var cleanLinks: [WorkspaceLink] {
@@ -90,6 +97,13 @@ struct WorkspaceFormView: View {
                         Spacer()
                         Button("Choose…") { choosePath(draft.path.nilIfEmpty) { draft.path = $0 } }
                         if !draft.path.isEmpty { Button("Clear") { draft.path = "" } }
+                    }
+                }
+                field("Worktree setup command") {
+                    VStack(alignment: .leading, spacing: 4) {
+                        TextField("npm install", text: $draft.worktreeSetup).textFieldStyle(.plain).padding(6).overlay { outline() }
+                        Text("Runs in each new worktree made from inside it, before its agent starts. A folder's own comes first.")
+                            .font(AppFont.ui(11)).foregroundStyle(theme.dim)
                     }
                 }
                 field("Links") {

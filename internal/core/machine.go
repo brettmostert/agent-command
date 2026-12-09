@@ -105,6 +105,9 @@ func applyLive(s *Session, e Event, t Transition) Transition {
 	case HookStopFailure:
 		set(s, &t, StatusError, cmp.Or(e.Error, e.Message, "API error"))
 
+	case EventSetupFailed:
+		set(s, &t, StatusError, cmp.Or(e.Error, "The setup command failed."))
+
 	case EventInterrupted:
 		// Esc fires no Stop (M0 A12). Denying a permission, or pressing Esc on a
 		// question, interrupts too, so it ends waiting as well.

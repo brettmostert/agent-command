@@ -112,13 +112,22 @@ func (d *Daemon) mutateMany(ctx context.Context, m ipc.Mutation) (ipc.Results, e
 		if s, err := d.sessionByID(ctx, id); err == nil {
 			host = s.Host
 		}
-		var err error
-		if why, ok := down[host]; ok && host != "" {
+		var (
+			err  error
+			note string
+		)
+		switch why, ok := down[host]; {
+		case ok && host != "":
 			err = why
-		} else {
+		case one.Kind == ipc.MutPurge:
+			d.mu.Lock()
+			note, err = d.purge(ctx, id)
+			d.mu.Unlock()
+		default:
 			err = d.mutateOne(ctx, one)
 		}
 		r := resultOf(id, err)
+		r.Note = note
 		if r.Code == ipc.CodeHostUnreachable && host != "" {
 			down[host] = err
 		}
@@ -140,36 +149,35 @@ func (d *Daemon) mutateOne(ctx context.Context, m ipc.Mutation) error {
 			return err
 		}
 		return d.store.MoveSessions(ctx, m.WorkspaceID, m.GroupID, m.LocalID)
-	case ipc.MutPurge:
-		d.mu.Lock()
-		defer d.mu.Unlock()
-		return d.purge(ctx, m.LocalID)
 	default:
 		_, err := d.mutate(ctx, m)
 		return err
 	}
 }
 
-// purge deletes an archived session for good, and its group and workspace
-// if they're archived and now empty (d.mu is held). The agent's conversation is kept.
-func (d *Daemon) purge(ctx context.Context, id string) error {
+// purge deletes an archived session for good, its worktree unless that has
+// changes, and its group and workspace if they're archived and now empty
+// (d.mu is held). The agent's conversation is kept. The note says what
+// stayed.
+func (d *Daemon) purge(ctx context.Context, id string) (note string, err error) {
 	sess, err := d.store.Session(ctx, id)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if sess.Status != core.StatusArchived {
-		return invalid("%s isn't archived", nameOf(sess))
+		return "", invalid("%s isn't archived", nameOf(sess))
 	}
 	if err := d.store.DeleteSession(ctx, id); err != nil {
-		return err
+		return "", err
 	}
 	d.forget(id)
+	note = d.dropWorktree(ctx, sess)
 	if sess.GroupID == "" {
 		_, err = d.dropWorkspaceIfEmpty(ctx, d.store, sess.WorkspaceID)
-		return err
+		return note, err
 	}
 	_, err = d.dropIfEmpty(ctx, sess.GroupID)
-	return err
+	return note, err
 }
 
 func nameOf(s *core.Session) string {

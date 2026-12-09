@@ -100,6 +100,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 renameGroup: { [weak self] group in self?.showRenameGroup(group) },
                 newFolder: { [weak self] sessions in self?.showNewFolder(sessions) },
                 chooseGroupPath: { [weak self] group in self?.chooseGroupPath(group.key) },
+                editGroupSetup: { [weak self] group in self?.showGroupSetup(group) },
                 clickGroup: { [weak self] group in self?.clickSidebarGroup(group) },
                 archiveGroup: { [weak self] group in self?.archiveGroup(group.key) },
                 deleteGroup: { [weak self] group in self?.deleteGroup(group.key) },
@@ -578,8 +579,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 let name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
                 if let editing {
                     self.store.editWorkspace(editing.key, name: name, description: draft.description, path: draft.path, links: draft.cleanLinks)
+                    if draft.cleanSetup != editing.worktreeSetup { self.store.setWorkspaceSetup(editing, draft.cleanSetup) }
                 } else {
                     self.store.createWorkspace(name, description: draft.description, path: draft.path, links: draft.cleanLinks) { [weak self] made_ in
+                        if !draft.cleanSetup.isEmpty { self?.store.setWorkspaceSetup(made_, draft.cleanSetup) }
                         if let made { made(made_) } else { self?.store.showWorkspace(made_.key) }
                     }
                 }
@@ -672,6 +675,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         showPopup(GroupNameView(title: "Rename \(group.name)", name: group.name, close: { [weak self] in self?.closePopup() }) {
             [weak self] name in
             self?.store.renameGroup(group.key, to: name)
+            self?.closePopup()
+        })
+    }
+
+    /// Asks for a folder's worktree setup command; an empty one removes it.
+    private func showGroupSetup(_ group: SessionGroup) {
+        closePopup()
+        showPopup(SetupCommandView(title: "Worktree setup command for \(group.title)", command: group.worktreeSetup,
+                                   close: { [weak self] in self?.closePopup() }) { [weak self] command in
+            self?.store.setGroupSetup(group.key, command)
             self?.closePopup()
         })
     }

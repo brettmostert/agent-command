@@ -166,10 +166,13 @@ nonisolated struct SessionGroup: Decodable, Identifiable, Equatable {
     /// The workspace it's in, by id on its host. A group inside another is in
     /// its parent's. "" from a host that has none: its default.
     var workspaceID = ""
+    /// A folder's command run in each new worktree made from it, before its
+    /// agent starts. "" for none: its workspace's.
+    var worktreeSetup = ""
 
     enum CodingKeys: String, CodingKey {
         case id, name, color, order, host, path, parent
-        case archivedAt = "archived_at", jobID = "job_id", workspaceID = "workspace_id"
+        case archivedAt = "archived_at", jobID = "job_id", workspaceID = "workspace_id", worktreeSetup = "worktree_setup"
     }
 
     init(id: String, name: String, archivedAt: String = "", color: String = "", order: Int = 0, host: String = "", path: String = "",
@@ -230,6 +233,7 @@ nonisolated struct SessionGroup: Decodable, Identifiable, Equatable {
         parent = try c.decodeIfPresent(String.self, forKey: .parent) ?? ""
         jobID = try c.decodeIfPresent(String.self, forKey: .jobID) ?? ""
         workspaceID = try c.decodeIfPresent(String.self, forKey: .workspaceID) ?? ""
+        worktreeSetup = try c.decodeIfPresent(String.self, forKey: .worktreeSetup) ?? ""
     }
 
     /// name, or name and the first number after it that no group in taken
@@ -458,6 +462,9 @@ nonisolated struct Session: Decodable, Identifiable, Equatable {
     var hostGone: Bool?
     /// The scheduled job that started it; nil or "" if none did.
     var jobID: String?
+    /// The git worktree acmd made for it, removed when it's deleted unless it
+    /// has changes; "" for none.
+    var worktree = ""
     /// What contains it: its set if it's in one, else its group. order is its
     /// place in its set, from 1.
     var parent: String?
@@ -495,6 +502,7 @@ nonisolated struct Session: Decodable, Identifiable, Equatable {
         case harnessKind = "harness_kind", harnessID = "harness_id"
         case claudeSessionID = "claude_session_id", statusDetail = "status_detail", remoteID = "remote_id"
         case hostGone = "host_gone", jobID = "job_id", groupID = "group_id", lastEventAt = "last_event_at", workspaceID = "workspace_id"
+        case worktree
     }
 
     /// The daemon leaves out what isn't set (internal/ipc.Session).
@@ -516,6 +524,7 @@ nonisolated struct Session: Decodable, Identifiable, Equatable {
         remoteID = try c.decodeIfPresent(String.self, forKey: .remoteID)
         hostGone = try c.decodeIfPresent(Bool.self, forKey: .hostGone)
         jobID = try c.decodeIfPresent(String.self, forKey: .jobID)
+        worktree = try c.decodeIfPresent(String.self, forKey: .worktree) ?? ""
         parent = try c.decodeIfPresent(String.self, forKey: .parent)
         order = try c.decodeIfPresent(Int.self, forKey: .order)
         groupID = try c.decodeIfPresent(String.self, forKey: .groupID)
@@ -1174,6 +1183,9 @@ nonisolated struct Workspace: Decodable, Identifiable, Equatable {
     var description = ""
     var path = ""
     var links: [WorkspaceLink] = []
+    /// The command run in each new worktree made from inside it, unless its
+    /// folder has its own. "" for none.
+    var worktreeSetup = ""
     var isDefault = false
     var order = 0
     var archivedAt = ""
@@ -1182,7 +1194,7 @@ nonisolated struct Workspace: Decodable, Identifiable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case id, name, description, path, links, order, host
-        case isDefault = "default", archivedAt = "archived_at"
+        case isDefault = "default", archivedAt = "archived_at", worktreeSetup = "worktree_setup"
     }
 
     init(id: String, name: String, description: String = "", path: String = "", links: [WorkspaceLink] = [], isDefault: Bool? = nil,
@@ -1199,6 +1211,7 @@ nonisolated struct Workspace: Decodable, Identifiable, Equatable {
         description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
         path = try c.decodeIfPresent(String.self, forKey: .path) ?? ""
         links = try c.decodeIfPresent([WorkspaceLink].self, forKey: .links) ?? []
+        worktreeSetup = try c.decodeIfPresent(String.self, forKey: .worktreeSetup) ?? ""
         isDefault = try c.decodeIfPresent(Bool.self, forKey: .isDefault) ?? false
         order = try c.decodeIfPresent(Int.self, forKey: .order) ?? 0
         archivedAt = try c.decodeIfPresent(String.self, forKey: .archivedAt) ?? ""

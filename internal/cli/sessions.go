@@ -422,6 +422,9 @@ func reportResults(w io.Writer, res ipc.Results, done string) error {
 		if !r.OK {
 			fmt.Fprintf(w, "%s: %s (%s)\n", r.ID, r.Error, r.Code)
 		}
+		if r.Note != "" {
+			fmt.Fprintf(w, "%s: %s\n", r.ID, r.Note)
+		}
 	}
 	if done != "" {
 		fmt.Fprintf(w, done, ok)

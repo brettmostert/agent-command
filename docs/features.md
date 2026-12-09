@@ -58,7 +58,7 @@ The [README](../README.md#features) lists what Agent Command does. This page say
 Open them with ⇧⌘J, or **Scheduled** in the status bar.
 
 - **When:** choose how often (every few minutes or hours, every day, weekdays, days of the week or of the month, or once) and when, and the form writes the cron. Or type cron, and the choices follow it. Either way it shows the schedule in plain English and its next runs.
-- **Where:** each run is a new session, in a folder or in a new git worktree of a repo so it can't touch your own work.
+- **Where:** each run is a new session, in a folder or in a new git worktree of a repo so it can't touch your own work. See **Worktrees** below.
 - **Group:** a job's runs go in its schedule group, named after the job. The job's **Group** says where that group sits: at the top, or inside a group or folder. Moving the schedule group in the sidebar changes it too. Deleting the job archives its schedule group and its runs.
 - **Archive finished runs:** turn it on for a job, and a run that finishes without needing you is archived, with no notification. A run that asked you something, failed or was interrupted stays, so you see it. The run's history says which were archived.
 - **The prompt:** write it in a Markdown editor with a toolbar, shortcuts and a preview, or point it at a Markdown file that's read at each run.
@@ -67,6 +67,14 @@ Open them with ⇧⌘J, or **Scheduled** in the status bar.
 - **Missed runs:** runs the Mac sleeps through show as missed, or run when it wakes if the job says so.
 - **Waking the Mac:** acmd can wake the Mac two minutes before a run, for every job or the jobs you choose. Turn it on from the warning the app shows while jobs can't wake the Mac, from **Wake the Mac** below the job list, when acmd first sets itself up in a terminal, at the end of `acmd init`, or with `acmd schedule wake on`. It asks for your password once, to add a sudoers rule (`/etc/sudoers.d/agent-command`) that lets you set and cancel acmd's own wakes, and nothing else, without one. The Mac stays awake while a woken run works. A MacBook with its lid closed on battery may not wake. `acmd schedule wake off` clears acmd's wakes and removes the rule, as does `acmd uninstall`.
 - **From the terminal:** `acmd schedule` lists, adds, edits, pauses, resumes, runs and deletes jobs (`acmd schedule add "Morning triage" --cron "0 9 * * 1-5" --prompt "Triage new issues" --auto-archive`), and `acmd schedule explain "<cron>"` says a schedule in English. `--group <id>` puts its schedule group in a group or folder.
+
+## Worktrees
+
+- **acmd makes them:** a session that runs in a new worktree gets one from `git worktree add`, made from the folder's current commit, on a new branch `acmd/<name>`. A taken name gets `-2`, `-3` and so on. The session starts in the same place inside the repo as its folder. Claude trusts a worktree of a repo it already trusts, so it doesn't ask again.
+- **Where they go:** `~/.local/state/agent-command/worktrees/<repo>/<name>`, or a folder of your own in Settings → General → Worktrees, or with `acmd config set worktrees.folder ~/worktrees`.
+- **A setup command** runs in each new worktree before its agent starts, such as `npm ci`. Its output shows in the session. If it fails, the agent doesn't start, and the session shows an error. A folder's command comes first, then its parent folder's, then its workspace's, then the one in Settings. Set a folder's from its menu (**Worktree Setup Command…**), a workspace's in its form, and the global one in Settings → General → Worktrees. From a terminal: `acmd group setup <folder id> <command>`, `acmd workspace setup <workspace id> <command>` and `acmd config set worktrees.setup <command>`, with `--clear` to remove a folder's or workspace's. Setting one needs admin rights on a host, since it runs on the host.
+- **Deleting a session** removes its worktree, with `git worktree remove`. Its branch is kept. A worktree with changes that aren't committed stays, and acmd says so.
+- **On a host:** a Remote host makes its sessions' worktrees on itself, with its own settings.
 
 ## Navigation and editing
 

@@ -996,6 +996,19 @@ final class SessionStore {
                     failure: path == nil ? "Couldn't make it a group" : "Couldn't set the folder's path")
     }
 
+    /// Sets a folder's worktree setup command; "" removes it.
+    func setGroupSetup(_ key: String, _ command: String) {
+        guard let group = group(key: key) else { return }
+        mutateGroup(GroupMutation(kind: "group.setup", on: group.host, group_id: group.id, text: command),
+                    failure: "Couldn't set the folder's setup command")
+    }
+
+    /// Sets a workspace's worktree setup command; "" removes it.
+    func setWorkspaceSetup(_ w: Workspace, _ command: String) {
+        sendWorkspace(WorkspaceMutation(kind: "workspace.setup", host: w.host.nilIfEmpty, workspace_id: w.id, text: command),
+                      failure: "Couldn't set the workspace's setup command")
+    }
+
     func setGroupColor(_ key: String, _ color: String) {
         guard let group = group(key: key) else { return }
         mutateGroup(GroupMutation(kind: "group.color", on: group.host, group_id: group.id, color: color), failure: "Couldn't change the group's colour")
@@ -1314,7 +1327,7 @@ final class SessionStore {
 
     /// Deletes an archived session for good, and its group if that's archived
     /// and left empty. An agent's conversation is kept.
-    func purge(_ id: String) { mutate("session.purge", id, failure: "Couldn't delete the session") }
+    func purge(_ id: String) { mutateMany("session.purge", [id], failure: "Couldn't delete") }
 
     /// What Clear Archive deletes.
     var clearable: (sessions: [Session], groups: [SessionGroup]) {
@@ -1354,7 +1367,7 @@ final class SessionStore {
             switch result {
             case .success(let reply):
                 let results = (try? JSONDecoder().decode(BatchResults.self, from: reply)) ?? BatchResults()
-                if let why = results.problem(failure) { self?.problem = why }
+                if let why = results.problem(failure) ?? results.note { self?.problem = why }
             case .failure(let error):
                 self?.problem = "\(failure) the sessions: \(errorText(error))"
             }
@@ -1467,6 +1480,9 @@ nonisolated struct BatchResults: Decodable, Equatable {
         let ok: Bool
         var code: String?
         var error: String?
+        /// Something to know about a change that was made, such as a deleted
+        /// session's worktree that stayed because it has changes.
+        var note: String?
     }
 
     var results: [Result] = []
@@ -1487,4 +1503,7 @@ nonisolated struct BatchResults: Decodable, Equatable {
         let what = results.count == 1 ? "the session" : "\(failed.count) of \(results.count) sessions"
         return "\(failure) \(what): \(first.error ?? first.code ?? "it failed")"
     }
+
+    /// The first note of a change that was made, or nil.
+    var note: String? { results.compactMap { $0.note?.nilIfEmpty }.first }
 }

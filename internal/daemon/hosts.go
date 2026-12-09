@@ -14,6 +14,7 @@ import (
 	"github.com/brettmostert/agent-command/internal/ipc"
 	"github.com/brettmostert/agent-command/internal/paths"
 	"github.com/brettmostert/agent-command/internal/term"
+	"github.com/brettmostert/agent-command/internal/worktree"
 )
 
 // HostRequest says what a session host runs.
@@ -28,6 +29,9 @@ type HostRequest struct {
 	Args          []string
 	ClaudeSession string // new session: the Claude session id to start with
 	Resume        string // resume this Claude session instead
+	// Setup is a new worktree's setup command, run in the session before its
+	// agent starts ("" for none).
+	Setup string
 }
 
 // Hosts starts session hosts: detached processes that run the session's CLI
@@ -78,6 +82,23 @@ func (d *Daemon) hostSession(ctx context.Context, req ipc.NewRequest) (*core.Ses
 			return nil, err
 		}
 	}
+	var (
+		wt    *worktree.Worktree
+		setup string
+	)
+	if req.Worktree != "" {
+		if wt, err = worktree.Add(ctx, req.Cwd, d.worktreesBase(), req.Worktree); err != nil {
+			return nil, err
+		}
+		req.Cwd, setup = wt.Dir, d.worktreeSetup(ctx, req.GroupID, req.WorkspaceID)
+	}
+	discard := func() { // nothing ran in it
+		if wt != nil {
+			if err := worktree.Discard(context.WithoutCancel(ctx), wt); err != nil {
+				d.cfg.Log.Printf("worktree: couldn't remove %s: %v", wt.Path, err)
+			}
+		}
+	}
 	d.mu.Lock()
 	s := &core.Session{Kind: core.KindHosted, Cwd: req.Cwd, HarnessKind: kind, HarnessID: harnessID, CreatedAt: d.cfg.Now().UTC(), NameSource: core.NameAuto,
 		Remote: remote, JobID: req.JobID}
@@ -98,12 +119,17 @@ func (d *Daemon) hostSession(ctx context.Context, req ipc.NewRequest) (*core.Ses
 	if req.Description != "" {
 		s.Description = req.Description
 	}
+	if wt != nil {
+		s.Worktree = wt.Path
+	}
 	err = d.store.CreateSession(ctx, s)
 	d.mu.Unlock()
 	if err != nil {
+		discard()
 		return nil, err
 	}
-	host := HostRequest{ID: s.ID, Kind: kind, Harness: h, Dir: req.Cwd, Name: req.Name, Prompt: req.Prompt, Args: req.Args, ClaudeSession: s.ClaudeSessionID}
+	host := HostRequest{ID: s.ID, Kind: kind, Harness: h, Dir: req.Cwd, Name: req.Name, Prompt: req.Prompt, Args: req.Args,
+		ClaudeSession: s.ClaudeSessionID, Setup: setup}
 	if req.Resume != "" {
 		host.ClaudeSession, host.Resume = "", req.Resume
 	}
@@ -112,6 +138,7 @@ func (d *Daemon) hostSession(ctx context.Context, req ipc.NewRequest) (*core.Ses
 		_ = d.store.DeleteSession(ctx, s.ID) // nothing ran: don't leave a ghost
 		d.forget(s.ID)
 		d.mu.Unlock()
+		discard()
 		return nil, err
 	}
 	d.mu.Lock()

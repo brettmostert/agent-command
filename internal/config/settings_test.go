@@ -53,7 +53,7 @@ func TestDeviceAndCodeSettings(t *testing.T) {
 			code = append(code, s.Key)
 		}
 	}
-	if got := strings.Join(code, " "); got != "editor.command" {
+	if got := strings.Join(code, " "); got != "worktrees.setup editor.command" {
 		t.Fatalf("settings that run code: %s", got)
 	}
 }

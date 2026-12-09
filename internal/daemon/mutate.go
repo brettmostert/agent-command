@@ -142,6 +142,22 @@ func (d *Daemon) mutate(ctx context.Context, m ipc.Mutation) (any, error) {
 			return nil, err
 		}
 		return nil, d.setGroupPath(ctx, m.GroupID, m.Path)
+	case ipc.MutGroupSetup:
+		g, err := st.Group(ctx, m.GroupID)
+		if err != nil {
+			return nil, err
+		}
+		if g.Path == "" {
+			return nil, invalid("%q is a group, not a folder: only a folder has a setup command", g.Name)
+		}
+		return nil, st.SetGroupSetup(ctx, m.GroupID, strings.TrimSpace(m.Text))
+	case ipc.MutWorkspaceSetup:
+		w, err := st.Workspace(ctx, m.WorkspaceID)
+		if err != nil {
+			return nil, err
+		}
+		w.WorktreeSetup = strings.TrimSpace(m.Text)
+		return nil, workspaceErr(st.UpdateWorkspace(ctx, w))
 	case ipc.MutGroupRename:
 		if err := refuseSchedule(ctx, st, m.GroupID, "its name is its job's, so rename the job instead"); err != nil {
 			return nil, err
@@ -174,7 +190,8 @@ func (d *Daemon) mutate(ctx context.Context, m ipc.Mutation) (any, error) {
 		if m.LocalID == "" {
 			return nil, invalid("purge takes ids")
 		}
-		return nil, d.purge(ctx, m.LocalID)
+		note, err := d.purge(ctx, m.LocalID)
+		return ipc.Results{Results: []ipc.Result{{ID: m.LocalID, OK: err == nil, Note: note}}}, err
 	case ipc.MutGroupMove:
 		return nil, d.moveGroup(ctx, m.GroupID, m.After, m.Before)
 	case ipc.MutInboxRead:

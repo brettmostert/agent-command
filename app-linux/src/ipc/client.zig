@@ -132,6 +132,9 @@ pub const Session = struct {
     /// The sub-agents of its current conversation (Claude's Agent tool),
     /// oldest first. This UI doesn't show them yet (PAN-223).
     subagents: []const Subagent = &.{},
+    /// The git worktree acmd made for it ("" for none), removed when it's
+    /// deleted unless it has changes.
+    worktree: []const u8 = "",
 };
 
 /// Mirrors Go `core.Subagent`: a sub-agent a session's agent started. It has
@@ -170,6 +173,9 @@ pub const Group = struct {
     /// A schedule group's job: it holds only that scheduled job's runs.
     /// "" for any other group.
     job_id: []const u8 = "",
+    /// A folder's command run in each new worktree made from it, before its
+    /// agent starts ("" for none).
+    worktree_setup: []const u8 = "",
     created_at: []const u8 = "",
     archived_at: []const u8 = "",
 };
@@ -873,6 +879,10 @@ test "decodes the daemon's snapshot fixture" {
     // A schedule group: job j1's runs.
     try std.testing.expectEqualStrings("j1", groups[2].job_id);
     try std.testing.expectEqualStrings("", groups[0].job_id);
+    // A folder with a worktree setup command, and a session in a worktree.
+    try std.testing.expectEqualStrings("make deps", groups[1].worktree_setup);
+    try std.testing.expectEqualStrings("/state/worktrees/docs/docs", sessions[1].worktree);
+    try std.testing.expectEqualStrings("", sessions[0].worktree);
     // s3 is in no group: there's no group or parent to follow.
     try std.testing.expect(snap.value.groupOf(sessions[2]) == null);
 }

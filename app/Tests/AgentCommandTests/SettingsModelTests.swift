@@ -236,6 +236,13 @@ private func model(_ fake: FakeCalls, _ given: FakeAcmd? = nil) -> SettingsModel
     #expect(values.clearAfter == "720h" && AcmdSettings.Values().clearAfter == "336h")
 }
 
+@Test func worktreeSettingsAreRead() throws {
+    let values = try JSONDecoder().decode(AcmdSettings.Values.self,
+                                          from: Data(#"{"worktrees.folder":"~/wt","worktrees.setup":"npm ci"}"#.utf8))
+    #expect(values.worktreesFolder == "~/wt" && values.worktreesSetup == "npm ci")
+    #expect(AcmdSettings.Values().worktreesFolder.isEmpty && AcmdSettings.Values().worktreesSetup.isEmpty)
+}
+
 @Test func argumentsAreWordsWithQuotes() {
     #expect(ShellWords.split(#"--model opus  --x "two words" 'it''s' """#) == ["--model", "opus", "--x", "two words", "its", ""])
     #expect(ShellWords.split("   ") == [])
