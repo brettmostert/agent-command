@@ -61,6 +61,8 @@ final class SessionStore {
     private(set) var remote: RemoteStatus?
     /// Called with Hosting's status, from each snapshot.
     @ObservationIgnored var onRemote: ((RemoteStatus?) -> Void)?
+    /// acmd's Tailscale node, from each snapshot.
+    @ObservationIgnored var onTailscale: ((TailscaleStatus?) -> Void)?
     /// The Remote hosts this Mac uses sessions on, and their connections.
     private(set) var remoteHosts: [RemoteHost] = []
     /// What's wrong with the host, from the daemon: config.toml with a mistake, for one.
@@ -796,6 +798,7 @@ final class SessionStore {
             }
             if snapshot.remote != self.remote { self.remote = snapshot.remote }
             self.onRemote?(snapshot.remote)
+            self.onTailscale?(snapshot.tailscale)
             let hosts = snapshot.remoteHosts ?? []
             if hosts != self.remoteHosts {
                 self.remoteHosts = hosts

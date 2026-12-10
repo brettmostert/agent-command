@@ -39,6 +39,9 @@ private func fixture(_ name: String) throws -> Data {
     let build = sessions[3]
     #expect(build.isOnHost && build.hostName == "studio" && build.remoteID == "r9" && build.jobID == "j1")
     #expect(snap.sets?.first?.id == "set1" && snap.sets?.first?.parent == "g1")
+    // acmd's Tailscale node, and a host reached over the tailnet.
+    #expect(snap.tailscale?.isRunning == true && snap.tailscale?.login == "you@example.com" && snap.tailscale?.name == "acmd-mac")
+    #expect(snap.remoteHosts?.map(\.tailnet) == [false, true])
     // Harnesses, and each session's.
     let harnesses = try #require(snap.harnesses)
     #expect(harnesses.map(\.name) == ["Claude", "Work", "Antigravity"] && harnesses[1].configDir == "~/.claude-work" && !harnesses[2].installed)

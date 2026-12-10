@@ -100,6 +100,20 @@ describe("Remote", () => {
     expect([await done, app.remote.error]).toEqual([false, "No such client"]);
   });
 
+  test("your other acmds on the tailnet are listed while its node runs, and one is added as a host", async () => {
+    const { app, daemon } = await open({ tailscale: { enabled: true, state: "needs_login", auth_url: "https://login" }, health: [{ id: "remote.tailscale_sign_in", title: "Sign in to Tailscale", fix: { title: "Sign In…", step: "Open it" } }] } as never, (d) =>
+      d.on("remote.tailscale.peers", () => [{ name: "acmd-studio", machine: "studio", online: true }]));
+    expect(app.remote.peers).toEqual([]);
+    app.warnings.find((w) => w.id === "remote.tailscale_sign_in")!.run!();
+    expect(app.view).toEqual({ kind: "settings", section: "remote" });
+    await daemon.change("tailscale", { enabled: true, state: "running" });
+    expect(app.remote.peers.map((p) => p.machine)).toEqual(["studio"]);
+    await Promise.all([app.remote.change("remote.tailscale.add", { peer: "acmd-studio" }, "add:acmd-studio"), settle()]);
+    expect(daemon.got("remote.tailscale.peers").length).toBeGreaterThan(1); // it's added now
+    await daemon.change("tailscale", { enabled: false, state: "off" });
+    expect(app.remote.peers).toEqual([]);
+  });
+
   test("hosts are added, connected, disconnected and removed", async () => {
     const { app, daemon } = await open({ remote_hosts: [host] });
     const save = async (f: ReturnType<typeof hostForm>, editing?: RemoteHost): Promise<string | undefined> => (await Promise.all([app.remote.save(f, editing), settle()]))[0];

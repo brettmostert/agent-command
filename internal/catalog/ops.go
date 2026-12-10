@@ -16,7 +16,8 @@ var Local = mustNew(withSessions(withOwnHosts(localOps()))...)
 // ownHostOps are this machine's ops on its own Remote hosts.
 var ownHostOps = []string{ipc.OpRemoteHosts, ipc.OpRemoteHostAdd, ipc.OpRemoteHostEdit, ipc.OpRemoteHostRemove,
 	ipc.OpRemoteHostConnect, ipc.OpRemoteHostDisconnect, ipc.OpRemoteBrowse, ipc.OpRemoteNew, ipc.OpRemoteFoldersRecent, ipc.OpRemoteFoldersList,
-	ipc.OpRemoteFoldersMkdir, ipc.OpRemoteHarnesses, ipc.OpRemoteCall, ipc.OpRemoteConfigGet, ipc.OpRemoteConfigSet}
+	ipc.OpRemoteFoldersMkdir, ipc.OpRemoteHarnesses, ipc.OpRemoteCall, ipc.OpRemoteConfigGet, ipc.OpRemoteConfigSet,
+	ipc.OpTailscalePeers, ipc.OpTailscaleAddPeer}
 
 func withOwnHosts(ops []Op) []Op {
 	for i := range ops {
@@ -208,6 +209,18 @@ func localOps() []Op {
 			host, nil, ipc.RemoteIdentity{}).destructive().hostOnly(),
 		admin(ipc.OpRemoteCert, "Uses a cert and key of your own for a role, once they're checked to belong together, or acmd's identity again.",
 			host, ipc.RemoteCert{}, ipc.RemoteIdentity{}).hostOnly(),
+
+		// Tailscale: acmd's own node on a tailnet. Signing it in or out is the
+		// person at this machine's to do.
+		read(ipc.OpTailscale, "Returns acmd's Tailscale node: whether it's on, signed in, and where to sign in.", host, nil, ipc.TailscaleStatus{}),
+		admin(ipc.OpTailscaleEnable, "Turns acmd's Tailscale node on or off. The first time, it waits for you to sign in at the link its status gives.",
+			host, ipc.RemoteRef{}, ipc.TailscaleStatus{}).hostOnly(),
+		admin(ipc.OpTailscaleLogout, "Signs acmd's Tailscale node out of its tailnet. It then waits to sign in again.",
+			host, nil, ipc.TailscaleStatus{}).destructive().hostOnly(),
+		{Name: ipc.OpTailscalePeers, Description: "Lists your other acmds on the tailnet: nodes named acmd-…, signed in as the same Tailscale user.",
+			Scope: ScopeAdmin, Kind: KindRead, Grant: host, Output: []ipc.TailscalePeer{}},
+		admin(ipc.OpTailscaleAddPeer, "Adds one of your acmds on the tailnet as a known host, pinning the fingerprint it shows there.",
+			host, ipc.TailscaleAdd{}, ipc.RemoteHost{}),
 
 		// Remote hosts: the other acmds this machine uses sessions on.
 		read(ipc.OpRemoteHosts, "Lists the known hosts and their connections.", host, nil, []ipc.RemoteHost{}),

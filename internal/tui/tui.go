@@ -60,11 +60,12 @@ func Run(o Options, in io.Reader, out io.Writer) error {
 type mode int
 
 const (
-	modeList   mode = iota
-	modeFilter      // typing the filter
-	modeAnswer      // picking an option for the selected session's prompt
-	modeReply       // typing a reply to its finished turn
-	modeNew         // typing the folder to start a session in
+	modeList    mode = iota
+	modeFilter       // typing the filter
+	modeAnswer       // picking an option for the selected session's prompt
+	modeReply        // typing a reply to its finished turn
+	modeNew          // typing the folder to start a session in
+	modeTailnet      // the Tailscale screen (tailscale.go)
 )
 
 // refreshEvery is the most often the snapshot is read again as events come.
@@ -88,6 +89,11 @@ type Model struct {
 	input          string
 	item           *core.InboxItem // the item modeAnswer or modeReply answers
 	newOn          string          // the host modeNew starts on ("" for here)
+
+	// The Tailscale screen: your other acmds on the tailnet.
+	peers    []ipc.TailscalePeer
+	peerSel  int
+	peersErr string
 
 	// status is the line above the keys: the last notice, or what went wrong.
 	status string
@@ -241,7 +247,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.load()
 	case doneMsg:
 		m.status = msg.text
+		if m.mode == modeTailnet {
+			mm, c := m.refresh()
+			return mm, tea.Batch(c, mm.loadPeers())
+		}
 		return m.refresh()
+	case peersMsg:
+		m.peers, m.peersErr = msg.peers, ""
+		if msg.err != nil {
+			m.peers, m.peersErr = nil, peersText(msg.err)
+		}
+		m.peerSel = max(min(m.peerSel, len(m.peers)-1), 0)
 	case failedMsg:
 		m.status = "✗ " + msg.err.Error()
 	case attachedMsg:
@@ -539,6 +555,8 @@ func (m Model) key(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			}
 			return m, m.call(ipc.OpNew, ipc.NewRequest{Cwd: dir, WorkspaceID: ws}, "Started a session in "+cmp.Or(dir, "its workspace's folder"))
 		}, nil)
+	case modeTailnet:
+		return m.tailnetKey(key)
 	case modeAnswer:
 		if key == "esc" {
 			m.mode, m.status = modeList, ""
@@ -598,6 +616,8 @@ func (m Model) key(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.changeView(func(v *View) { v.Workspace = next })
 	case "a":
 		return m.answer()
+	case "T":
+		return m.openTailnet()
 	case "n":
 		m.mode, m.input = modeNew, ""
 		m.newOn = m.newHost()

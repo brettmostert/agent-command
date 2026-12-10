@@ -86,6 +86,8 @@ const (
 	HealthHooks             = "hooks."
 	HealthWake              = "wake"
 	HealthHostingOff        = "remote.hosting_off"
+	// HealthTailscaleSignIn: acmd's Tailscale node waits for you to sign in.
+	HealthTailscaleSignIn = "remote.tailscale_sign_in"
 	// HealthAcmdOlder: acmd is older than the app using it (they upgrade
 	// separately), so the app may not show everything.
 	HealthAcmdOlder = "acmd.older_than_app"

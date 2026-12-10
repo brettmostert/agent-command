@@ -1,7 +1,7 @@
 // What Remote says: fingerprints, a host's state and what to do about it,
 // Hosting's state (Remote.swift, RemoteHosts.swift, KnownHosts.swift).
 import { hostStateTitle } from "./model";
-import type { RemoteClient, RemoteHost, RemoteHostEdit, RemoteRequest, RemoteStatus } from "./wire.gen";
+import type { RemoteClient, RemoteHost, RemoteHostEdit, RemoteRequest, RemoteStatus, TailscaleStatus } from "./wire.gen";
 
 const PREFIX = "SHA256:";
 const bare = (f: string): string => (f.startsWith(PREFIX) ? f.slice(PREFIX.length) : f);
@@ -128,6 +128,22 @@ export function hostingLine(s: RemoteStatus | undefined): string {
   return `Listening on ${s.address}${s.port && s.port !== s.configured_port ? ` (port ${s.configured_port} was taken)` : ""}`;
 }
 export const hostingFails = (s: RemoteStatus | undefined): boolean => !!s?.enabled && !s.listening && !!s.error;
+
+/** acmd's Tailscale node in a few words. */
+export function tailscaleLine(t: TailscaleStatus | undefined): string {
+  switch (t?.state) {
+    case "starting": return "Starting…";
+    case "needs_login": return t.auth_url ? "Waiting for you to sign in" : t.error ? `Waiting to sign in: ${t.error}` : "Waiting to sign in…";
+    case "running": return `On, as ${t.name ?? ""}${t.login ? `, signed in as ${t.login}` : ""}`;
+    case "error": return `Can't start: ${t.error ?? ""}`;
+    default: return "Off";
+  }
+}
+/** When its key expires, or "" when it doesn't. */
+export function keyExpiry(t: TailscaleStatus | undefined): string {
+  const at = Date.parse(t?.key_expiry ?? "");
+  return at > 0 ? new Date(at).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }) : "";
+}
 
 export const requestName = (r: RemoteRequest): string => r.common_name || shortPrint(r.fingerprint);
 export function requestDetail(r: RemoteRequest, now = Date.now()): string {

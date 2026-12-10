@@ -5,7 +5,7 @@
 import type { App } from "./app.svelte";
 import { errorText, OpError } from "./client";
 import { hostAddition, hostChanges, hostProblem, requestDetail, requestName, type HostForm } from "./remote";
-import type { OpName, Ops, RemoteClient, RemoteHost, RemoteIdentity, RemoteRequest } from "./wire.gen";
+import type { OpName, Ops, RemoteClient, RemoteHost, RemoteIdentity, RemoteRequest, TailscalePeer } from "./wire.gen";
 
 export class Remote {
   clients: RemoteClient[] = $state.raw([]);
@@ -16,6 +16,8 @@ export class Remote {
   busy = $state("");
   /** A host's change that failed. */
   hostError = $state("");
+  /** Your other acmds on the tailnet. */
+  peers: TailscalePeer[] = $state.raw([]);
   private seen: Set<string> | undefined;
   /** Hosts as they were after an edit was refused: the next save goes from them. */
   private readonly newer = new Map<string, RemoteHost>();
@@ -25,6 +27,7 @@ export class Remote {
     this.app = app;
     app.onState.push((now, was) => {
       if (now.remote !== was.remote && now.remote) void this.load();
+      if (now.tailscale !== was.tailscale) void this.loadPeers();
     });
   }
 
@@ -41,9 +44,16 @@ export class Remote {
     if (this.seen) for (const r of requests) if (!this.seen.has(r.id)) this.app.reply.tell(`${requestName(r)} wants to connect`, `${requestDetail(r)}. Approve it to let it use this machine's Remote sessions.`, () => this.app.show({ kind: "settings", section: "remote" }));
     this.seen = new Set(requests.map((r) => r.id));
   }
+  /** Your other acmds, once this one's Tailscale node runs. */
+  async loadPeers(): Promise<void> {
+    const running = (): boolean => this.app.data.tailscale?.state === "running";
+    const peers = running() ? await this.app.client.call("remote.tailscale.peers").catch(() => undefined) : [];
+    if (peers) this.peers = running() ? peers : [];
+  }
   /** Everything, as when Settings shows it. */
   async refresh(): Promise<void> {
     void this.load();
+    void this.loadPeers();
     try {
       this.identity = await this.app.client.call("remote.identity");
     } catch (e) {

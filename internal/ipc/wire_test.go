@@ -94,6 +94,14 @@ func sampleSnapshot() Snapshot {
 		Features: &Features{Host: HostFeatures{OS: "darwin", HarnessKinds: []string{"claude", "terminal"}, Sessions: true, Wake: true}, Device: DeviceFeatures{Speech: true}},
 		Speech:   &SpeechState{Supported: true, Enabled: true, Installed: true, Voice: "af_bella"},
 		Web:      &WebStatus{Enabled: true, Listening: true, Port: 7434, URL: "http://localhost:7434"},
+		// Known hosts: one on the network, one reached through the tailnet.
+		RemoteHosts: []RemoteHost{
+			{Version: "v1", Name: "studio", Address: "10.0.0.2:7433", Fingerprint: "SHA256:" + strings.Repeat("s", 43), State: HostConnected, Sessions: 1},
+			{Version: "v2", Name: "mini", Address: "acmd-mini:7433", Fingerprint: "SHA256:" + strings.Repeat("m", 43), Tailnet: true, State: HostConnecting},
+		},
+		Tailscale: &TailscaleStatus{Enabled: true, State: TailscaleRunning, Login: "you@example.com", Tailnet: "example.com",
+			Name: "acmd-mac", DNSName: "acmd-mac.tail1234.ts.net", Addresses: []string{"100.64.0.1", "fd7a:115c:a1e0::1"},
+			KeyExpiry: at.Add(180 * 24 * time.Hour)},
 	}
 }
 

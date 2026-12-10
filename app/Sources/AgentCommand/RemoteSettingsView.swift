@@ -21,6 +21,7 @@ struct RemoteSettings: View {
     @State private var renaming: RemoteClient?
     @State private var revoking: RemoteClient?
     @State private var approving: RemoteRequest?
+    @State private var confirmLogout = false
 
     var body: some View {
         let v = model.values
@@ -40,6 +41,7 @@ struct RemoteSettings: View {
         clients
         connected
         identity(v)
+        tailscale
         hosts
         Section {
             Text("Agent Remote Control, for using sessions from claude.ai and the Claude app, is a separate setting, in General.")
@@ -56,6 +58,11 @@ struct RemoteSettings: View {
                 try? await Task.sleep(for: .seconds(5))
                 remote.loadLists()
             }
+        }
+        .confirmationDialog("Sign out of Tailscale?", isPresented: $confirmLogout) {
+            Button("Sign Out", role: .destructive) { remote.tailscale.logout() }
+        } message: {
+            Text("Hosts and clients reaching this Mac over the tailnet can't until you sign in again.")
         }
         .confirmationDialog("Make a new identity for this Mac?", isPresented: $confirmRegenerate) {
             Button("Make a New Identity", role: .destructive) { remote.regenerate() }
@@ -142,6 +149,83 @@ struct RemoteSettings: View {
         }
     }
 
+    /// acmd's own Tailscale node, and your other acmds on the tailnet.
+    @ViewBuilder private var tailscale: some View {
+        let ts = remote.tailscale
+        let status = ts.status ?? TailscaleStatus()
+        Section {
+            if let error = ts.error {
+                Text(error).foregroundStyle(.red).textSelection(.enabled)
+            }
+            Toggle(isOn: Binding(get: { ts.isOn }, set: { ts.setOn($0) })) {
+                Text("Tailscale")
+                Text("Join your tailnet as a node of its own, named acmd- and this Mac's name: nothing else to install, and no ports to open.")
+            }
+            .disabled(ts.busy == "on" || ts.status == nil)
+            if ts.isOn {
+                LabeledContent("Status") {
+                    Text(status.line)
+                        .foregroundStyle(status.isFailing ? .red : .secondary)
+                        .textSelection(.enabled)
+                }
+            }
+            if status.needsLogin, let url = URL(string: status.authURL), !status.authURL.isEmpty {
+                LabeledContent {
+                    HStack {
+                        Button("Sign In…") { NSWorkspace.shared.open(url) }
+                        Button("Copy Link") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(status.authURL, forType: .string)
+                        }
+                    }
+                } label: {
+                    Text("Sign in")
+                    Text("Once, as the same Tailscale account on each of your machines.")
+                }
+            }
+            if status.isRunning {
+                LabeledContent("Address") {
+                    Text(([status.dnsName] + status.addresses).filter { !$0.isEmpty }.joined(separator: ", "))
+                        .foregroundStyle(.secondary).textSelection(.enabled)
+                }
+                let expiry = status.expiry()
+                if !expiry.isEmpty {
+                    LabeledContent {
+                        Text(expiry).foregroundStyle(.secondary)
+                    } label: {
+                        Text("Key expires")
+                        Text("Turn key expiry off for it in the Tailscale admin console, so it stays signed in.")
+                    }
+                }
+                ForEach(ts.peers) { peer in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(peer.title).bold()
+                            Text(peer.known.isEmpty ? peer.name : "\(peer.name), added as \(peer.known)")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Label(peer.online ? "Online" : "Offline", systemImage: peer.online ? "circle.fill" : "circle")
+                            .foregroundStyle(peer.online ? .green : .secondary).font(.caption)
+                        Button("Add") { ts.add(peer) }
+                            .disabled(!peer.known.isEmpty || ts.busy == "add:\(peer.name)")
+                    }
+                }
+                if ts.peers.isEmpty {
+                    Text("No other acmd on your tailnet yet. Turn Tailscale on on your other machines, signed in as you.")
+                        .foregroundStyle(.secondary)
+                }
+                Button("Sign Out…") { confirmLogout = true }
+                    .disabled(ts.busy == "logout")
+            }
+        } header: {
+            Text("Tailscale")
+        } footer: {
+            Text("Hosting listens on the tailnet too, and lets in your own machines (signed in as the same Tailscale user) without a request. Add your other acmds here, as known hosts. Agent Command's mutual TLS still runs inside the tailnet.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
     /// The client side: the hosts this Mac uses Remote sessions on.
     @ViewBuilder private var hosts: some View {
         Section {
@@ -156,7 +240,7 @@ struct RemoteSettings: View {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(host.name).bold()
-                        Text(host.address).font(.caption).foregroundStyle(.secondary)
+                        Text(host.tailnet ? "\(host.address), over Tailscale" : host.address).font(.caption).foregroundStyle(.secondary)
                         FingerprintLine(fingerprint: host.fingerprint)
                         if host.isFailing || host.state == .pending {
                             Text(host.message().text).font(.caption).foregroundStyle(host.isFailing ? .red : .secondary)

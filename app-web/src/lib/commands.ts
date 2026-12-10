@@ -4,6 +4,7 @@ import type { App, MenuItem } from "./app.svelte";
 import { colorLabel, FIXED_COLORS, groupColor, THEME_COLORS } from "./colors";
 import { addDraft } from "./fanout";
 import type { Action } from "./keymap";
+import { safeHref } from "./markdown";
 import { agentID, agentOf, agentTitle, can, groupKey, hostOf, isFanOut, isFolder, isSchedule, isTerminal, key, nameOf, parentKey, workspaceKey, workspaceTitle } from "./model";
 import * as pn from "./panes";
 import * as sb from "./sidebar";
@@ -34,7 +35,11 @@ function moves(app: App, list: Session[]): { groups: Group[]; spaces: Workspace[
   };
 }
 
-const openLink = (url: string): void => void window.open(url, "_blank", "noopener,noreferrer");
+/** A workspace's link, which may be a host's: only one that's safe to open. */
+const openLink = (url: string): void => {
+  const href = safeHref(url);
+  if (href) window.open(href, "_blank", "noopener,noreferrer");
+};
 
 export function commands(app: App): Command[] {
   const out: Command[] = [];

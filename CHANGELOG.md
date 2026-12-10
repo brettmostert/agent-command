@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.124.0](https://github.com/brettmostert/agent-command/compare/v0.123.1...v0.124.0) (2026-12-10)
+
+
+### ⚠ BREAKING CHANGES
+
+* the daemon's snapshot and event stream have a new `tailscale` entity, and known hosts a `tailnet` field. Use the same version of acmd and its apps. Hosts and clients that connect over Remote should also run this version to use Tailscale.
+
+### Features
+
+* built-in Tailscale, so your machines find each other and connect from anywhere ([#309](https://github.com/brettmostert/agent-command/issues/309)) ([a21963f](https://github.com/brettmostert/agent-command/commit/a21963fa5f7915fbb3cc48bca6ba690f34845d74))
+
 ## [0.123.1](https://github.com/brettmostert/agent-command/compare/v0.123.0...v0.123.1) (2026-12-10)
 
 

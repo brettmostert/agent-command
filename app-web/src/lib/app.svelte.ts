@@ -1057,7 +1057,7 @@ export class App {
     for (const h of this.data.health) {
       if (h.id === "setup.refresh") continue; // done without asking
       const f = h.fix;
-      const run = f?.op || f?.command ? () => void this.fix(h) : undefined;
+      const run = f?.op || f?.command ? () => void this.fix(h) : h.id === "remote.tailscale_sign_in" ? () => this.show({ kind: "settings", section: "remote" }) : undefined;
       out.push({ id: h.id, title: h.title, detail: h.detail, step: f?.step, action: f?.title ?? "Fix", run });
     }
     return out;

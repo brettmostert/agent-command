@@ -210,6 +210,15 @@ describe("Remote", () => {
     expect(remote.hostChanges({ ...remote.hostForm(h), byFile: true, cert: "/c.pem" }, h)).toMatchObject({ cert: "/c.pem" });
   });
 
+  test("the Tailscale node says where it's at", () => {
+    const say = (state: string, more = {}): string => remote.tailscaleLine({ enabled: true, state, ...more });
+    expect([say("off"), say("starting"), say("needs_login"), say("needs_login", { error: "offline" }), say("needs_login", { auth_url: "https://x" }), say("error", { error: "no disk" }), say("running", { name: "acmd-mac", login: "me@x" })]).toEqual([
+      "Off", "Starting…", "Waiting to sign in…", "Waiting to sign in: offline", "Waiting for you to sign in", "Can't start: no disk", "On, as acmd-mac, signed in as me@x",
+    ]);
+    expect([remote.keyExpiry({ enabled: true, state: "running", key_expiry: "0001-01-01T00:00:00Z" }), remote.keyExpiry(undefined)]).toEqual(["", ""]);
+    expect(remote.keyExpiry({ enabled: true, state: "running", key_expiry: "2027-06-08T12:00:00Z" })).toMatch(/2027/);
+  });
+
   test("Hosting's state, requests and who's connected", () => {
     expect(remote.hostingLine(undefined)).toBe("Off");
     expect(remote.hostingLine({ enabled: true } as never)).toBe("Starting…");

@@ -61,6 +61,8 @@ nonisolated enum RemoteRequestResponse: Equatable {
     private(set) var busy: String?
     /// The request a notification opened Settings at.
     var highlighted: String?
+    /// acmd's Tailscale node, and your acmds on the tailnet.
+    let tailscale = TailscaleModel()
 
     /// The daemon; tests swap it.
     @ObservationIgnored var calls: DaemonCalls = DaemonSocketCalls()

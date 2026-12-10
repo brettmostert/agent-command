@@ -607,6 +607,7 @@ export interface RemoteHost {
   address: string;
   fingerprint: string;
   cert?: string;
+  tailnet?: boolean;
   state: string;
   error?: string;
   since?: string;
@@ -696,6 +697,7 @@ export interface RemoteStatus {
   authorized: number;
   connected: number;
   pending: number;
+  tailnet?: string;
   attached?: Record<string, number>;
 }
 
@@ -836,6 +838,7 @@ export interface Snapshot {
   wake?: WakeState;
   remote?: RemoteStatus;
   remote_hosts?: RemoteHost[];
+  tailscale?: TailscaleStatus;
   harnesses?: Harness[];
   settings?: Record<string, unknown>;
   health?: Health[];
@@ -876,6 +879,34 @@ export interface Status {
 export interface SubscribeRequest {
   types?: string[];
   since?: number;
+}
+
+export interface TailscaleAdd {
+  peer: string;
+  name?: string;
+}
+
+export interface TailscalePeer {
+  name: string;
+  machine: string;
+  dns_name?: string;
+  address?: string;
+  os?: string;
+  online: boolean;
+  known?: string;
+}
+
+export interface TailscaleStatus {
+  enabled: boolean;
+  state: string;
+  auth_url?: string;
+  login?: string;
+  tailnet?: string;
+  name?: string;
+  dns_name?: string;
+  addresses?: string[];
+  key_expiry?: string;
+  error?: string;
 }
 
 export interface TakeOverRequest {
@@ -1165,6 +1196,16 @@ export interface Ops {
   "remote.scope": { in: RemoteRef; out: RemoteClient };
   /** Returns Hosting's state: whether it's on, where it listens, and why not. */
   "remote.status": { in: undefined; out: RemoteStatus };
+  /** Returns acmd's Tailscale node: whether it's on, signed in, and where to sign in. */
+  "remote.tailscale": { in: undefined; out: TailscaleStatus };
+  /** Adds one of your acmds on the tailnet as a known host, pinning the fingerprint it shows there. */
+  "remote.tailscale.add": { in: TailscaleAdd; out: RemoteHost };
+  /** Turns acmd's Tailscale node on or off. The first time, it waits for you to sign in at the link its status gives. */
+  "remote.tailscale.enable": { in: RemoteRef; out: TailscaleStatus };
+  /** Signs acmd's Tailscale node out of its tailnet. It then waits to sign in again. */
+  "remote.tailscale.logout": { in: undefined; out: TailscaleStatus };
+  /** Lists your other acmds on the tailnet: nodes named acmd-…, signed in as the same Tailscale user. */
+  "remote.tailscale.peers": { in: undefined; out: TailscalePeer[] };
   /** Returns what a report adds about the host: its version, OS, and for a bug the end of its log, cleaned of secrets. */
   "report.details": { in: ReportRequest; out: ReportDetails };
   /** Makes the GitHub page for a report from its title and body, cleaned of secrets. */

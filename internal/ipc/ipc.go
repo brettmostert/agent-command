@@ -127,6 +127,9 @@ type RemoteStatus struct {
 	Authorized  int    `json:"authorized"`
 	Connected   int    `json:"connected"` // connections
 	Pending     int    `json:"pending"`   // requests waiting for approval
+	// Tailnet is where it listens on the tailnet too, as the node's name and
+	// port, while the Tailscale node runs.
+	Tailnet string `json:"tailnet,omitempty"`
 	// Attached is how many client connections are attached to each session,
 	// by its id. It changes as they attach, so it reaches clients without
 	// their asking.
@@ -269,6 +272,8 @@ type Snapshot struct {
 	// with their connections' state. Sessions added from them are in
 	// Sessions, with Host set.
 	RemoteHosts []RemoteHost `json:"remote_hosts,omitempty"`
+	// Tailscale is acmd's tailnet node (nil: this daemon has none).
+	Tailscale *TailscaleStatus `json:"tailscale,omitempty"`
 	// Harnesses are this machine's harnesses, in list order.
 	Harnesses []Harness `json:"harnesses,omitempty"`
 	// Settings are the settings in effect, by key (ConfigState.Values).

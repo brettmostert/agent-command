@@ -36,6 +36,7 @@ func (d *Daemon) startRemoteHosts(ctx context.Context) {
 		Log:         d.cfg.Log,
 		Now:         d.cfg.Now,
 		Socket:      d.cfg.Paths.HostSocket,
+		Tailnet:     d.tailnet,
 	}, clientBackend{d})
 	if err := d.client.Start(ctx); err != nil {
 		d.cfg.Log.Printf("remote hosts: %v", err)

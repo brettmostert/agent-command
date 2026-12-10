@@ -13,6 +13,7 @@ export interface Values {
   remote?: Snapshot["remote"];
   wake?: Snapshot["wake"];
   web?: Snapshot["web"];
+  tailscale?: Snapshot["tailscale"];
 }
 
 export interface State extends Values {
@@ -46,7 +47,7 @@ const LISTS: Record<string, { list: ListName; id: (e: never) => string }> = {
   remote_host: { list: "remoteHosts", id: (e: RemoteHost) => e.name },
   harness: { list: "harnesses", id: (e: Harness) => keyOf(e.host, e.id) },
 };
-const VALUES = new Set<string>(["settings", "health", "dismissed", "features", "update", "speech", "remote", "wake", "web"]);
+const VALUES = new Set<string>(["settings", "health", "dismissed", "features", "update", "speech", "remote", "wake", "web", "tailscale"]);
 
 /** The state after an event. Entities of a type it doesn't know are left out. */
 export function apply(s: State, e: Event): State {
@@ -67,7 +68,7 @@ function fromSnapshot(s: Snapshot): State {
   return {
     sessions: s.sessions ?? [], groups: s.groups ?? [], workspaces: s.workspaces ?? [], sets: s.sets ?? [], inbox: s.inbox ?? [], jobs: s.jobs ?? [],
     notices: s.notices ?? [], remoteHosts: s.remote_hosts ?? [], harnesses: s.harnesses ?? [], settings: s.settings ?? {}, health: s.health ?? [],
-    dismissed: s.dismissed ?? [], features: s.features, update: s.update, speech: s.speech, remote: s.remote, wake: s.wake, web: s.web,
+    dismissed: s.dismissed ?? [], features: s.features, update: s.update, speech: s.speech, remote: s.remote, wake: s.wake, web: s.web, tailscale: s.tailscale,
   };
 }
 

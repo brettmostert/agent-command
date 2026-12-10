@@ -36,7 +36,7 @@ func TestAuthorizedClients(t *testing.T) {
 func TestKnownHosts(t *testing.T) {
 	s, _ := open(t)
 	studio := config.KnownHost{Name: "studio", Address: "10.0.0.2:7433", Fingerprint: "SHA256:s"}
-	mini := config.KnownHost{Name: "mini", Address: "10.0.0.3:7433", Fingerprint: "SHA256:m", Cert: "/c.pem"}
+	mini := config.KnownHost{Name: "mini", Address: "acmd-mini:7433", Fingerprint: "SHA256:m", Cert: "/c.pem", Tailnet: true}
 	must(t, s.SaveKnownHost(ctx, "", studio))
 	must(t, s.SaveKnownHost(ctx, "", mini))
 	if err := s.SaveKnownHost(ctx, "", studio); err == nil {

@@ -37,6 +37,8 @@ struct RemoteHost: Decodable, Equatable, Identifiable {
     var sessions = 0
     /// Listed in config.toml: edited there, not here.
     var inConfig = false
+    /// Reached over the tailnet, through acmd's Tailscale node.
+    var tailnet = false
 
     /// What an edit sends back: one from an older version is refused.
     var version = ""
@@ -44,7 +46,7 @@ struct RemoteHost: Decodable, Equatable, Identifiable {
     var id: String { name }
 
     enum CodingKeys: String, CodingKey {
-        case name, address, fingerprint, cert, error, since, seen, sessions, version
+        case name, address, fingerprint, cert, error, since, seen, sessions, version, tailnet
         case inConfig = "in_config"
         case stateName = "state", retryAt = "retry_at", ourFingerprint = "our_fingerprint"
         case hostName = "host_name", hostVersion = "host_version"
@@ -71,6 +73,7 @@ struct RemoteHost: Decodable, Equatable, Identifiable {
         hostVersion = c.value(.hostVersion, "")
         sessions = c.value(.sessions, 0)
         inConfig = c.value(.inConfig, false)
+        tailnet = c.value(.tailnet, false)
     }
 
     /// An unknown state reads as an error, which says what the daemon said.

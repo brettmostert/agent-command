@@ -86,7 +86,9 @@ Run Claude Code and Antigravity sessions, and terminals, side by side, in a nati
 
 Pair another Agent Command with this one, and it shows this Mac's sessions, groups and sets as you have them here, opens them, types in them and gets their notifications, while they keep running here. The Mac with the sessions turns on **Hosting** (Settings → Remote, or `acmd remote hosting on`), and the other adds it as a known host by its address and fingerprint (`acmd remote add`). The two connect with mutual TLS, each pinning the other's fingerprint, and the host approves each new client. Hosting is off by default, and listens only on localhost until you choose otherwise.
 
-[docs/remote-sessions.md](docs/remote-sessions.md) has a quick start for a local network, a guide for the internet through Cloudflare Tunnel, your own certs, the security notes, every `acmd remote` command and exit code, and troubleshooting. Remote sessions are separate from Agent Remote Control, which is for claude.ai, the Claude app and Antigravity.
+To reach your machines from anywhere, acmd has Tailscale built in: turn it on (Settings → Remote → Tailscale, or `acmd remote tailscale on`) and sign in once on each machine, as the same Tailscale account. Your machines then find each other, one click adds a host, and a host lets in your own machines without a request. There's nothing else to install, and no port to open.
+
+[docs/remote-sessions.md](docs/remote-sessions.md) has a quick start for a local network, guides for the internet through Tailscale or Cloudflare Tunnel, your own certs, the security notes, every `acmd remote` command and exit code, and troubleshooting. Remote sessions are separate from Agent Remote Control, which is for claude.ai, the Claude app and Antigravity.
 
 ## Scripting with acmd
 
@@ -117,6 +119,7 @@ acmd list --filter on=studio --filter resumable=true --filter harness=Work   # t
 - arrows or `j`/`k` move, and Enter attaches (Ctrl+] comes back to the list);
 - `a` answers the selected session's prompt;
 - `n` starts a session, here or on the selected session's host;
+- `T` shows Tailscale: the link to sign in at, and your other acmds on the tailnet, to add as hosts with Enter;
 - `/` filters, and `q` quits.
 
 It follows changes as they happen, shows each notice, and rings the bell for the ones sent to this terminal.

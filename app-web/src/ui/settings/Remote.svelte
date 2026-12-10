@@ -1,8 +1,9 @@
 <!-- Hosting, this machine's identity, its clients and their requests, and the hosts it uses. -->
 <script lang="ts">
   import { onMount } from "svelte";
+  import { safeHref } from "../../lib/markdown";
   import { keyOf, nameOf, short } from "../../lib/model";
-  import { canConnect, connectionRows, DEFAULT_PORT, hostColor, hostingFails, hostingLine, hostMessage, hostTitle, isFailing, portChanges, portOf, removeNote, requestDetail, requestName, SCOPES } from "../../lib/remote";
+  import { canConnect, connectionRows, DEFAULT_PORT, hostColor, hostingFails, hostingLine, hostMessage, hostTitle, isFailing, keyExpiry, portChanges, portOf, removeNote, requestDetail, requestName, SCOPES, tailscaleLine } from "../../lib/remote";
   import type { RemoteClient, RemoteHost, RemoteRequest } from "../../lib/wire.gen";
   import { useApp } from "../context";
   import Print from "./Print.svelte";
@@ -16,6 +17,9 @@
   const c = app.config;
   const r = app.remote;
   const st = $derived(r.status);
+  const ts = $derived(app.data.tailscale);
+  const signIn = $derived(ts?.state === "needs_login" ? safeHref(ts.auth_url ?? "") : undefined);
+  const expiry = $derived(keyExpiry(ts));
   const hosting = $derived(app.data.features?.host.hosting ?? true);
   const rows = $derived(connectionRows(r.clients, (id) => { const s = app.session(keyOf("", id)); return s && nameOf(s); }));
 
@@ -36,6 +40,9 @@
   }
   async function revoke(x: RemoteClient): Promise<void> {
     if (await app.confirm({ title: `Revoke ${x.name}?`, note: "It's disconnected now, and can't connect again until it's authorized again." }, "Revoke")) await r.change("remote.revoke", { client: x.fingerprint }, `client:${x.fingerprint}`);
+  }
+  async function signOut(): Promise<void> {
+    if (await app.confirm({ title: "Sign out of Tailscale?", note: "Hosts and clients reaching this machine over the tailnet can't until you sign in again." }, "Sign Out")) await r.change("remote.tailscale.logout", undefined, "tailscale");
   }
   async function regenerate(): Promise<void> {
     if (await app.confirm({ title: "Make a new identity for this machine?", note: "Every host and client that trusts this machine has to trust its new fingerprint before it can connect again. A cert of your own isn't changed." }, "Make a New Identity")) await r.change("remote.identity.regenerate", undefined, "regenerate");
@@ -110,10 +117,28 @@
   <Row label="acmd's identity"><button class="btn" disabled={r.busy === "regenerate"} onclick={() => void regenerate()}>Regenerate…</button></Row>
 </Section>
 
+{#if ts}
+  <Section title="Tailscale" note="Hosting listens on the tailnet too, and lets in your own machines (signed in as the same Tailscale user) without a request. Add your other acmds here, as known hosts. Agent Command's mutual TLS still runs inside the tailnet.">
+    <Toggle label="Tailscale" note="Join your tailnet as a node of its own, named acmd- and this machine's name: nothing else to install, and no ports to open." on={ts.enabled} disabled={r.busy === "tailscale"} set={(enabled) => void r.change("remote.tailscale.enable", { enabled }, "tailscale")} />
+    {#if ts.enabled}<Row label="Status"><span class={["status", ts.state === "error" ? "red" : "dim"]}>{tailscaleLine(ts)}</span></Row>{/if}
+    {#if signIn}<Row label="Sign in" note="Once, as the same Tailscale account on each of your machines."><a class="btn main" href={signIn} target="_blank" rel="noopener noreferrer">Sign In…</a><button class="btn" onclick={() => void app.copy(signIn)}>Copy Link</button></Row>{/if}
+    {#if ts.state === "running"}
+      <Row label="Address"><span class="status dim">{[ts.dns_name, ...(ts.addresses ?? [])].filter(Boolean).join(", ")}</span></Row>
+      {#if expiry}<Row label="Key expires" note="Turn key expiry off for it in the Tailscale admin console, so it stays signed in."><span class="dim">{expiry}</span></Row>{/if}
+      {#each r.peers as p (p.name)}
+        <div class="item line"><div class="grow"><b>{p.machine || p.name}</b><div class="dim small">{p.known ? `${p.name}, added as ${p.known}` : p.name}</div></div>
+          <span class={["small", p.online ? "green" : "dim"]}>{p.online ? "● Online" : "○ Offline"}</span>
+          <button class="btn" aria-label="Add {p.machine || p.name}" disabled={!!p.known || r.busy === `add:${p.name}`} onclick={() => void r.change("remote.tailscale.add", { peer: p.name }, `add:${p.name}`)}>Add</button></div>
+      {:else}<p class="dim">No other acmd on your tailnet yet. Turn Tailscale on on your other machines, signed in as you.</p>{/each}
+      <div class="line tools"><button class="btn" disabled={r.busy === "tailscale"} onclick={() => void signOut()}>Sign Out…</button></div>
+    {/if}
+  </Section>
+{/if}
+
 <Section title="Known hosts" note="Other Agent Commands whose sessions this machine shows, in their own groups, as each host has them. Each one must approve this machine first. To use a host's own web UI instead, make a tunnel to it, ssh -L 7434:localhost:7434 <host>, and open http://localhost:7434.">
   {#if r.hostError}<p class="red" role="alert">{r.hostError}</p>{/if}
   {#each app.hosts as h (h.name)}
-    <div class="item line"><div class="grow"><b>{h.name}</b><div class="dim small">{h.address}</div><Print value={h.fingerprint} />{#if isFailing(h) || h.state === "pending"}<p class={["small", isFailing(h) ? "red" : "dim"]}>{hostMessage(h).text}</p>{/if}</div>
+    <div class="item line"><div class="grow"><b>{h.name}</b><div class="dim small">{h.address}{h.tailnet ? ", over Tailscale" : ""}</div><Print value={h.fingerprint} />{#if isFailing(h) || h.state === "pending"}<p class={["small", isFailing(h) ? "red" : "dim"]}>{hostMessage(h).text}</p>{/if}</div>
       <span class={["small", hostColor(h)]}>{h.state === "connected" ? "●" : "○"} {hostTitle(h)}</span>
       <button class="btn" aria-haspopup="menu" aria-label="Actions for {h.name}" disabled={r.busy === `host:${h.name}`} onclick={(e) => hostMenu(e, h)}>…</button></div>
   {:else}<p class="dim">None yet. Add a host by its address and fingerprint: acmd remote identity on the host shows it.</p>{/each}
