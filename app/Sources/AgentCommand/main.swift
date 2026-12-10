@@ -113,6 +113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 sideBySide: { [weak self] group in self?.showSideBySide(of: group) },
                 leaveSideBySide: { [weak self] in self?.pane?.leaveSideBySide() },
                 fanOutMarked: { [weak self] in self?.newFanOut() },
+                takeOverInto: { [weak self] session in self?.takeOver(into: session) },
                 editWorkspace: { [weak self] workspace in self?.showWorkspaceForm(workspace) },
                 archiveWorkspace: { [weak self] workspace in self?.archiveWorkspace(workspace.key) },
                 unarchiveIntoNewWorkspace: { [weak self] session in
@@ -1093,6 +1094,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         ))
     }
 
+    /// Asks which session to take over from, then the harness to continue in,
+    /// on that session's host. The new session starts in its folder, beside it.
+    @objc private func takeOverSession() {
+        closePopup()
+        showMainWindow()
+        showPopup(TakeOverView(
+            title: "Take over from which session?",
+            close: { [weak self] in self?.closePopup() },
+            choose: { [weak self] from in
+                self?.closePopup()
+                DispatchQueue.main.async { self?.chooseTakeOverHarness(from) }
+            },
+            choice: TakeOverChoice(store.sessions)
+        ))
+    }
+
+    private func chooseTakeOverHarness(_ from: Session) {
+        let host = from.isOnHost ? from.hostName : nil
+        showPopup(HarnessPickerView(
+            title: "Continue \(from.displayName) in",
+            picker: NewSessionPicker(hosts: host.map { [$0] } ?? [], host: host, client: store.remoteClient, agentsOnly: true),
+            close: { [weak self] in self?.closePopup() },
+            choose: { [weak self] harness, _, _, _, _ in
+                self?.closePopup()
+                self?.store.takeOver(from: from, harness: harness)
+            }
+        ))
+    }
+
+    /// Asks which session, on its host, session takes over from.
+    private func takeOver(into session: Session) {
+        closePopup()
+        showMainWindow()
+        showPopup(TakeOverView(
+            title: "\(session.displayName) takes over from",
+            close: { [weak self] in self?.closePopup() },
+            choose: { [weak self] from in
+                self?.closePopup()
+                self?.store.takeOver(from: from, into: session)
+            },
+            choice: TakeOverChoice(store.sessions, excluding: session.id, host: session.hostName)
+        ))
+    }
+
     private func resume(_ target: ResumeTarget) {
         if target.isRunning {
             let alert = NSAlert()
@@ -1655,7 +1700,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             defaultHarness: DefaultHarness.current,
             popupReads: popup.autoPlay, popupOn: popup.enabled, popupStyle: popup.style, popupOpens: popup.opens)
         return Palette.entries(state).map { entry in
-            PopupCommand(section: entry.section, title: entry.title, shortcut: entry.shortcut, key: entry.key) {
+            PopupCommand(section: entry.section, title: entry.title, shortcut: entry.shortcut, key: entry.key, session: entry.session) {
                 [weak self] in self?.perform(entry.action)
             }
         }
@@ -1673,6 +1718,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case .newSession(let id): if let harness = Harness.allCases.first(where: { $0.id == id }) { newInContext(harness: harness) }
         case .chooseHarness: chooseHarness()
         case .resume: resumeSession()
+        case .takeOver: takeOverSession()
+        case .takeOverInto(let session): takeOver(into: session)
         case .newGroup(let sessions): showNewGroup(sessions)
         case .newFanOut: newFanOut()
         case .moveToGroup(let sessions, let group):
@@ -1830,6 +1877,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             ("New Session…", #selector(chooseHarness), .newSession),
             ("New Fan-out…", #selector(newFanOut), .newFanOut),
             ("Resume Session…", #selector(resumeSession), .resume),
+            ("Take Over From…", #selector(takeOverSession), .takeOver),
             ("Commands…", #selector(toggleCommands), .commands),
             ("Change Theme…", #selector(showThemes), .themes),
             ("Focus Sidebar", #selector(toggleSidebarFocus), .focusSidebar),

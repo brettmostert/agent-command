@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.123.1](https://github.com/brettmostert/agent-command/compare/v0.123.0...v0.123.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* long transcripts no longer fail with "message too large", names leave out paste tags, take-over gives the transcript's file, and pickers show session states ([#307](https://github.com/brettmostert/agent-command/issues/307)) ([fe0f8ad](https://github.com/brettmostert/agent-command/commit/fe0f8ad886ffd6d3ddcec14507f2364c2446fe43))
+
+## [0.123.0](https://github.com/brettmostert/agent-command/compare/v0.122.0...v0.123.0) (2026-12-10)
+
+
+### ⚠ BREAKING CHANGES
+
+* taking over a session needs acmd at this version or later on the machine that runs it, and on a Remote host for its sessions. An older acmd refuses `session.takeover` and `acmd takeover`.
+
+### Features
+
+* take over a session in another harness from its transcript, and copy its transcript's path ([#305](https://github.com/brettmostert/agent-command/issues/305)) ([5d8de71](https://github.com/brettmostert/agent-command/commit/5d8de712daa627ed8d9b1d2a3d7e658fbb8425fc))
+
 ## [0.122.0](https://github.com/brettmostert/agent-command/compare/v0.121.0...v0.122.0) (2026-12-09)
 
 

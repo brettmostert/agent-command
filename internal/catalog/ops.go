@@ -240,6 +240,8 @@ func localOps() []Op {
 			entities, nil, nil).stream().runsCode(),
 		read(ipc.OpSessionTranscript, "Returns what a session's agent did, from its transcript: your prompts, its replies, and the tools it ran with what they returned. A page from the end, older pages with a cursor, or the entries after one, to follow it. Claude sessions only, for now.",
 			entities, ipc.TranscriptRequest{}, ipc.Transcript{}),
+		act(ipc.OpSessionTakeOver, "Continues a session's work in another one: a new session in a harness, started in its folder beside it, or one you have. The taker is told to read its transcript and what its harness and acmd kept, sum it up, and ask before it carries on. Both on one host.",
+			entities, ipc.TakeOverRequest{}, ipc.Session{}).runsCode().retryable(),
 		read(ipc.OpSessionScreen, "Returns a session's screen and recent history as plain text: all of it, or its last lines. Sessions on this machine only, for now.",
 			entities, ipc.ScreenRequest{}, ipc.Screen{}),
 		act(ipc.OpSessionFile, "Saves a file on a session's machine, for its agent to read, and returns its path there: what the web UI does with one dropped on a terminal. Data is at most 512 KiB a request; send the path back with the next part. The file is deleted with the session.",

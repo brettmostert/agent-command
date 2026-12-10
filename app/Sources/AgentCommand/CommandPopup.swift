@@ -8,6 +8,8 @@ nonisolated struct PopupCommand: Identifiable {
     var shortcut = ""
     /// Tells apart commands whose section and title are the same.
     var key = ""
+    /// The session it goes to: its mark shows before the title.
+    var session: Session? = nil
     let action: () -> Void
 
     var id: String { section + "/" + title + "/" + key }
@@ -159,6 +161,9 @@ struct CommandPopupView: View {
 
     private func row(_ command: PopupCommand, isSelected: Bool) -> some View {
         HStack {
+            if let session = command.session {
+                SessionMark(session: session, onBar: isSelected)
+            }
             Text(command.title)
                 .fontWeight(isSelected ? .bold : .regular)
                 .foregroundStyle(isSelected ? theme.bg : theme.fg)

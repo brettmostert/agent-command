@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -68,7 +69,7 @@ func (d *Daemon) transcript(ctx context.Context, r ipc.TranscriptRequest) (ipc.T
 	out.End = len(all)
 	if r.After != nil { // following: what came after
 		from := min(*r.After, len(all))
-		to := min(from+size, len(all))
+		to := fitForward(all, from, min(from+size, len(all)))
 		out.Entries, out.End = all[from:to], to
 		return out, nil
 	}
@@ -79,10 +80,49 @@ func (d *Daemon) transcript(ctx context.Context, r ipc.TranscriptRequest) (ipc.T
 		}
 		to = min(to, len(all))
 	}
-	from := max(0, to-size)
+	from := fitBack(all, max(0, to-size), to)
 	out.Entries = all[from:to]
 	if from > 0 {
 		out.NextCursor = ipc.OffsetCursor(from)
 	}
 	return out, nil
+}
+
+// pageBytes is the most a page's entries come to, so its answer fits in one
+// message (ipc.MaxLine) with room for the rest of it. An entry holds up to
+// transcript.MaxText of text and of input, so a page of PageMax entries
+// could be many times a message.
+const pageBytes = ipc.MaxLine / 2
+
+// fitBack is where a page ending at to starts, no earlier than from, so its
+// entries fit in pageBytes. It always has one entry.
+func fitBack(all []transcript.Entry, from, to int) int {
+	size := 0
+	for i := to - 1; i >= from; i-- {
+		if size += entrySize(all[i]); size > pageBytes && i < to-1 {
+			return i + 1
+		}
+	}
+	return from
+}
+
+// fitForward is where a page starting at from ends, no later than to, so
+// its entries fit in pageBytes. It always has one entry.
+func fitForward(all []transcript.Entry, from, to int) int {
+	size := 0
+	for i := from; i < to; i++ {
+		if size += entrySize(all[i]); size > pageBytes && i > from {
+			return i
+		}
+	}
+	return to
+}
+
+// entrySize is how much of a message e takes.
+func entrySize(e transcript.Entry) int {
+	b, err := json.Marshal(e)
+	if err != nil {
+		return 0
+	}
+	return len(b) + 1 // and its comma
 }

@@ -169,9 +169,9 @@ private struct TypedIDRow: View {
     }
 }
 
-/// A session that can be resumed: its name, where it is and how it stands, and
-/// under it its folder, branch and harness.
-private struct ResumeRow: View {
+/// A session that can be resumed, or taken over: its name, where it is and how
+/// it stands, and under it its folder, branch and harness.
+struct ResumeRow: View {
     let session: Session
     let isSelected: Bool
 
@@ -180,8 +180,16 @@ private struct ResumeRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                HarnessMark(harness: session.harness, isSelected: isSelected)
-                    .help(session.harnessTitle)
+                // An acmd session's mark says its state, in the sidebar's colors.
+                // An agent's own session acmd doesn't have has none to say.
+                Group {
+                    if session.id.isEmpty {
+                        HarnessMark(harness: session.harness, isSelected: isSelected)
+                    } else {
+                        SessionMark(session: session, onBar: isSelected)
+                    }
+                }
+                .help(session.harnessTitle)
                 Text(session.displayName.isEmpty ? "Untitled" : session.displayName)
                     .fontWeight(isSelected ? .bold : .regular)
                     .foregroundStyle(isSelected ? theme.bg : theme.fg)

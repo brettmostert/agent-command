@@ -33,12 +33,15 @@ let noDaemon = DaemonClient(socket: { "/tmp/acmd-no-daemon-\(getpid()).sock" })
 func makeSession(
     id: String, name: String = "", cwd: String = "/tmp", harness: String = "claude",
     status: String = "done", claude: String = "", unseen: Bool = false, since: String = "2026-11-20T09:00:00Z",
-    agent: String? = nil, capabilities: [String]? = nil
+    agent: String? = nil, capabilities: [String]? = nil, transcript: String = "", host: String = "", lastEvent: String = ""
 ) throws -> Session {
     var fields: [String: Any] = [
         "id": id, "name": name.isEmpty && cwd == "/tmp" ? id : name, "cwd": cwd, "status": status, "kind": "hosted",
         "unseen": unseen, "harness_kind": harness, "claude_session_id": claude,
     ]
+    if !transcript.isEmpty { fields["transcript_path"] = transcript }
+    if !host.isEmpty { fields["host"] = host }
+    if !lastEvent.isEmpty { fields["last_event_at"] = lastEvent }
     switch (status, unseen) {
     case ("waiting", _): fields["attention"] = ["rank": 1, "reason": "waiting", "since": since]
     case ("error", _): fields["attention"] = ["rank": 2, "reason": "error", "since": since]

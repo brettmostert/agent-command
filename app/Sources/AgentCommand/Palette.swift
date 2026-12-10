@@ -18,6 +18,10 @@ nonisolated enum PaletteAction: Equatable {
     /// Asks which harness, then the folder.
     case chooseHarness
     case resume
+    /// Asks which session to take over from, then the harness to continue in.
+    case takeOver
+    /// Asks which session this one takes over from.
+    case takeOverInto(Session)
     case split(SplitDirection, SplitKind)
     /// Asks for a group's name, and makes it with these sessions in it.
     case newGroup([Session])
@@ -101,6 +105,8 @@ nonisolated struct PaletteEntry: Equatable {
     var shortcut = ""
     /// Tells apart entries whose section and title are the same.
     var key = ""
+    /// The session it goes to, whose mark it shows, as the sidebar does.
+    var session: Session? = nil
     let action: PaletteAction
 }
 
@@ -228,6 +234,12 @@ enum Palette {
                 let what = agent == .claude ? "Claude session ID" : "\(agent.title) conversation ID"
                 list.append(PaletteEntry(section: section, title: "Copy \(what)", action: .copy(session.claudeSessionID)))
             }
+            if !session.transcriptPath.isEmpty {
+                list.append(PaletteEntry(section: section, title: "Copy transcript path", action: .copy(session.transcriptPath)))
+            }
+            if session.harnessKind != "terminal" {
+                list.append(PaletteEntry(section: section, title: "Take over from…", action: .takeOverInto(session)))
+            }
         }
         list += groupCommands(state)
         list += workspaceCommands(state)
@@ -236,7 +248,7 @@ enum Palette {
         }
         for session in state.sessions where session.id != current?.id {
             list.append(PaletteEntry(
-                section: "Go to", title: session.displayName, shortcut: session.status, key: session.id,
+                section: "Go to", title: session.displayName, shortcut: session.status, key: session.id, session: session,
                 action: .select(sessionID: session.id)))
         }
         for agent in Harness.agents {
@@ -248,6 +260,7 @@ enum Palette {
         list.append(PaletteEntry(section: "New", title: "Terminal", shortcut: keys.label(.newTerminal), action: .newSession(harness: Harness.terminal.id)))
         list.append(PaletteEntry(section: "New", title: "New session…", shortcut: keys.label(.newSession), action: .chooseHarness))
         list.append(PaletteEntry(section: "New", title: "Resume a session…", shortcut: keys.label(.resume), action: .resume))
+        list.append(PaletteEntry(section: "New", title: "Take over from a session…", shortcut: keys.label(.takeOver), action: .takeOver))
         list.append(PaletteEntry(section: "New", title: "Group…", action: .newGroup([])))
         list.append(PaletteEntry(section: "New", title: "Folder…", action: .newFolder([])))
         list.append(PaletteEntry(section: "New", title: state.markedCount > 1 ? "Fan out \(state.markedCount) marked sessions…" : "Fan-out…",

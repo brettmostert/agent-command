@@ -16,6 +16,10 @@ func TestNameFromPrompt(t *testing.T) {
 		strings.Repeat("a", 41):           strings.Repeat("a", 39) + "…",
 		strings.Repeat("é", 50):           strings.Repeat("é", 39) + "…",
 		"word " + strings.Repeat("b", 50): "word " + strings.Repeat("b", 34) + "…",
+		// A prompt typed in as a paste, as Claude Code's hook gives it.
+		"<pasted_content id=\"15ae\">\nTake over from another session.\n</pasted_content>": "Take over from another session.",
+		"<pasted_content id=\"9\">fix it</pasted_content>":                                 "fix it",
+		"<pasted_content id=\"1\">\n</pasted_content>":                                     "",
 	}
 	for in, want := range tests {
 		if got := NameFromPrompt(in); got != want {

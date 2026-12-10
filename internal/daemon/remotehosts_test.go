@@ -506,6 +506,12 @@ func TestSessionsFromARemoteHost(t *testing.T) {
 	if read["op"] != ipc.OpSessionFile || !strings.HasSuffix(b.calls()[len(b.calls())-1], `{"id":"r1","name":"a.txt","data":"aGk="}`) {
 		t.Errorf("file = %v, the host got %v", read, b.calls()[len(b.calls())-1])
 	}
+	// And a take-over: the host starts the taker, or types into it.
+	var took map[string]string
+	must(t, call(ipc.OpSessionTakeOver, ipc.TakeOverRequest{Host: "studio", From: s.ID, HarnessKind: core.HarnessClaude}, &took))
+	if took["op"] != ipc.OpSessionTakeOver || !strings.HasSuffix(b.calls()[len(b.calls())-1], `{"from":"r1","harness_kind":"claude"}`) {
+		t.Errorf("take-over = %v, the host got %v", took, b.calls()[len(b.calls())-1])
+	}
 	must(t, call(ipc.OpMutate, ipc.Mutation{Kind: ipc.MutGroupCreate, Text: "Ops", Host: "studio"}, nil))
 	var resumed map[string]string
 	must(t, call(ipc.OpResume, ipc.Mutation{Targets: []ipc.Target{{Host: "studio", ID: s.ID}}}, &resumed))
