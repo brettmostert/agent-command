@@ -505,6 +505,12 @@ func (d *Daemon) run(ctx context.Context, req ipc.Request) (any, error) {
 			return nil, err
 		}
 		return d.screen(ctx, r)
+	case ipc.OpSessionFile:
+		r, err := decode[ipc.SessionFile](req.Data)
+		if err != nil {
+			return nil, err
+		}
+		return d.saveFile(ctx, r)
 	case ipc.OpSessionTranscript:
 		r, err := decode[ipc.TranscriptRequest](req.Data)
 		if err != nil {

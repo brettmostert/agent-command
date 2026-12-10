@@ -33,7 +33,7 @@ const (
 func (d *Daemon) startWeb(ctx context.Context) {
 	d.web = web.New(web.Options{
 		Settings: func() config.Web { return d.config().Web },
-		Sockets:  map[string]http.HandlerFunc{"GET /ws": d.webSocket(ctx)},
+		Sockets:  map[string]http.HandlerFunc{"GET /ws": d.webSocket(ctx), "GET /term/{id}": d.webTerminal(ctx)},
 		Owner:    d.cfg.WebOwner,
 		Log:      d.cfg.Log,
 		OnChange: d.changes.bump,

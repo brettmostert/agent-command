@@ -240,6 +240,8 @@ func localOps() []Op {
 			entities, ipc.TranscriptRequest{}, ipc.Transcript{}),
 		read(ipc.OpSessionScreen, "Returns a session's screen and recent history as plain text: all of it, or its last lines. Sessions on this machine only, for now.",
 			entities, ipc.ScreenRequest{}, ipc.Screen{}),
+		act(ipc.OpSessionFile, "Saves a file on a session's machine, for its agent to read, and returns its path there: what the web UI does with one dropped on a terminal. Data is at most 512 KiB a request; send the path back with the next part. The file is deleted with the session.",
+			entities, ipc.SessionFile{}, ipc.SessionFileSaved{}),
 
 		// Speech: device ops, on this machine only.
 		act(ipc.OpSpeechSay, "Reads text aloud, and answers when it's done or stopped.", host, ipc.SpeechSay{}, nil).hostOnly(),

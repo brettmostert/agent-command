@@ -1399,6 +1399,22 @@
       }
     },
     {
+      "name": "session.file",
+      "description": "Saves a file on a session's machine, for its agent to read, and returns its path there: what the web UI does with one dropped on a terminal. Data is at most 512 KiB a request; send the path back with the next part. The file is deleted with the session.",
+      "scope": "act",
+      "kind": "change",
+      "grant": "entities",
+      "transport": {
+        "op": "session.file"
+      },
+      "input": {
+        "$ref": "#/$defs/ipc.SessionFile"
+      },
+      "output": {
+        "$ref": "#/$defs/ipc.SessionFileSaved"
+      }
+    },
+    {
       "name": "session.finish",
       "description": "Stops a session's agent and marks it finished.",
       "scope": "act",
@@ -4514,6 +4530,42 @@
         "last_event_at",
         "status_since",
         "archived_at"
+      ]
+    },
+    "ipc.SessionFile": {
+      "properties": {
+        "host": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "data": {
+          "type": "string",
+          "contentEncoding": "base64"
+        }
+      },
+      "type": "object",
+      "required": [
+        "id",
+        "data"
+      ]
+    },
+    "ipc.SessionFileSaved": {
+      "properties": {
+        "path": {
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "required": [
+        "path"
       ]
     },
     "ipc.SessionFilter": {

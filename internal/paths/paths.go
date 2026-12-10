@@ -179,6 +179,10 @@ func (p Paths) RemoteIdentityDir() string { return filepath.Join(p.ConfigDir, "i
 // port before they moved to state.db: read once, on upgrade, then removed.
 func (p Paths) RemoteHostState() string { return filepath.Join(p.StateDir, "remote-host.json") }
 
+// SessionFiles holds the files a client sent a session, such as one dropped
+// on its terminal in the web UI. They go with the session.
+func (p Paths) SessionFiles(id string) string { return filepath.Join(p.StateDir, "files", id) }
+
 // Env is the captured login-shell environment.
 func (p Paths) Env() string { return filepath.Join(p.StateDir, "env.json") }
 

@@ -1021,6 +1021,35 @@ type Screen struct {
 	Total int `json:"total"`
 }
 
+// OpSessionFile saves a file on a session's machine (SessionFile →
+// SessionFileSaved), for a client that can't name one there: the web UI, when
+// you drop or paste a file on a terminal. It goes with the session.
+const OpSessionFile = "session.file"
+
+// SessionFileChunk is the most of a file one request carries, and
+// SessionFileMax the most a file may have.
+const (
+	SessionFileChunk = 512 << 10
+	SessionFileMax   = 50 << 20
+)
+
+// SessionFile is a file, or the next part of one: the first request names it,
+// and those after it send the path the first returned.
+type SessionFile struct {
+	Host string `json:"host,omitempty"` // the session's host; "" for this machine
+	ID   string `json:"id"`
+	// Name is the file's own name, without folders.
+	Name string `json:"name,omitempty"`
+	// Path adds Data to the end of a file saved for this session.
+	Path string `json:"path,omitempty"`
+	Data []byte `json:"data"`
+}
+
+// SessionFileSaved is where the file is, on the session's machine.
+type SessionFileSaved struct {
+	Path string `json:"path"`
+}
+
 // OpSessionTranscript reads what a session's agent did, from its transcript
 // (TranscriptRequest → Transcript): your prompts, its replies, and the tools
 // it ran with what they returned. Claude sessions only, for now: those with

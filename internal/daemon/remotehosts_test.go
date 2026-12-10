@@ -501,6 +501,11 @@ func TestSessionsFromARemoteHost(t *testing.T) {
 	if read["op"] != ipc.OpSessionTranscript || !strings.HasSuffix(b.calls()[len(b.calls())-1], `{"id":"r1","after":3}`) {
 		t.Errorf("transcript = %v, the host got %v", read, b.calls()[len(b.calls())-1])
 	}
+	// A file dropped on its terminal is saved there.
+	must(t, call(ipc.OpSessionFile, ipc.SessionFile{Host: "studio", ID: s.ID, Name: "a.txt", Data: []byte("hi")}, &read))
+	if read["op"] != ipc.OpSessionFile || !strings.HasSuffix(b.calls()[len(b.calls())-1], `{"id":"r1","name":"a.txt","data":"aGk="}`) {
+		t.Errorf("file = %v, the host got %v", read, b.calls()[len(b.calls())-1])
+	}
 	must(t, call(ipc.OpMutate, ipc.Mutation{Kind: ipc.MutGroupCreate, Text: "Ops", Host: "studio"}, nil))
 	var resumed map[string]string
 	must(t, call(ipc.OpResume, ipc.Mutation{Targets: []ipc.Target{{Host: "studio", ID: s.ID}}}, &resumed))
