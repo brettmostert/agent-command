@@ -1700,7 +1700,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             defaultHarness: DefaultHarness.current,
             popupReads: popup.autoPlay, popupOn: popup.enabled, popupStyle: popup.style, popupOpens: popup.opens)
         return Palette.entries(state).map { entry in
-            PopupCommand(section: entry.section, title: entry.title, shortcut: entry.shortcut, key: entry.key) {
+            PopupCommand(section: entry.section, title: entry.title, shortcut: entry.shortcut, key: entry.key, session: entry.session) {
                 [weak self] in self?.perform(entry.action)
             }
         }

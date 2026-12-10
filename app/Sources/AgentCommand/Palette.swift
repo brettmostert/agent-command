@@ -105,6 +105,8 @@ nonisolated struct PaletteEntry: Equatable {
     var shortcut = ""
     /// Tells apart entries whose section and title are the same.
     var key = ""
+    /// The session it goes to, whose mark it shows, as the sidebar does.
+    var session: Session? = nil
     let action: PaletteAction
 }
 
@@ -246,7 +248,7 @@ enum Palette {
         }
         for session in state.sessions where session.id != current?.id {
             list.append(PaletteEntry(
-                section: "Go to", title: session.displayName, shortcut: session.status, key: session.id,
+                section: "Go to", title: session.displayName, shortcut: session.status, key: session.id, session: session,
                 action: .select(sessionID: session.id)))
         }
         for agent in Harness.agents {

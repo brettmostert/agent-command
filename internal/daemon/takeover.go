@@ -152,13 +152,14 @@ func takeOverPrompt(h handover) string {
 	if s.Description != "" {
 		fmt.Fprintf(&b, "Its description: %s\n", s.Description)
 	}
-	fmt.Fprintf(&b, "\nRead its transcript first: `acmd transcript %s` prints it oldest first, with one line for each tool it ran. "+
-		"Add --full for each tool's input and output, or --lines 200 for only the end. The raw file is %s\n", s.ID, s.TranscriptPath)
+	fmt.Fprintf(&b, "\nRead its transcript first: %s\n", s.TranscriptPath)
 
 	var more []string
 	for _, a := range s.Subagents {
 		what := cmp.Or(a.Description, a.Type, a.ID)
-		more = append(more, fmt.Sprintf("Its sub-agent %s: `acmd transcript %s --agent %s`", quote(what), s.ID, a.ID))
+		if path, err := transcript.SubagentPath(s.TranscriptPath, a.ID); err == nil {
+			more = append(more, fmt.Sprintf("Its sub-agent %s's transcript: %s", quote(what), path))
+		}
 	}
 	if h.screen {
 		more = append(more, fmt.Sprintf("Its last screen, which shows where it stopped: `acmd screen %s --lines 60`", s.ID))

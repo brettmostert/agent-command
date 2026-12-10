@@ -66,6 +66,7 @@ private func entry(_ entries: [PaletteEntry], _ section: String, _ title: String
     #expect(goTo.map(\.title) == ["shell"], "the session showing isn't listed to go to")
     #expect(goTo.first?.shortcut == "running")
     #expect(goTo.first?.action == .select(sessionID: "t1"))
+    #expect(entries.first { $0.section == "Go to" && $0.key == "t1" }?.session?.id == "t1", "its mark shows its state, as the sidebar's does")
 }
 
 @Test func paletteForATerminalHasNoClaudeID() throws {
