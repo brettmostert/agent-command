@@ -56,6 +56,8 @@ struct SidebarView: View {
     var leaveSideBySide: () -> Void = {}
     /// Opens the form that fans out the marked sessions.
     var fanOutMarked: () -> Void = {}
+    /// Asks which session this one takes over from.
+    var takeOverInto: (Session) -> Void = { _ in }
     /// Asks for a workspace's new name, description, path and links.
     var editWorkspace: (Workspace) -> Void = { _ in }
     /// Asks, then archives a workspace, its groups and its sessions.
@@ -512,8 +514,14 @@ struct SidebarView: View {
                                 if let agent = session.agentID {
                                     Button("Copy \(agent.agent.idMenuTitle)") { Clipboard.copy(agent.id) }
                                 }
+                                if !session.transcriptPath.isEmpty {
+                                    Button("Copy Transcript Path") { Clipboard.copy(session.transcriptPath) }
+                                }
                                 Button("View Transcript") { openTranscript(session) }
                                     .disabled(!session.can(.transcript))
+                                if session.harnessKind != "terminal" {
+                                    Button("Take Over From…") { takeOverInto(session) }
+                                }
                                 if !session.isOnHost {
                                     Button("Open in Editor") { openInEditor(session) }
                                 }
@@ -611,6 +619,9 @@ struct SidebarView: View {
                     .contextMenu {
                         Button("View Transcript") { openTranscript(session) }
                             .disabled(!session.can(.transcript))
+                        if !session.transcriptPath.isEmpty {
+                            Button("Copy Transcript Path") { Clipboard.copy(session.transcriptPath) }
+                        }
                         if session.can(.unarchive) {
                             Button("Unarchive") { store.unarchive(session.id) }
                             unarchiveIntoMenu(host: session.hostName, current: session.workspaceKey,

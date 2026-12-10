@@ -239,6 +239,7 @@ enum KeyAction: String, CaseIterable, Identifiable {
     case newSession = "app.new-session"
     case newFanOut = "app.new-fan-out"
     case resume = "app.resume"
+    case takeOver = "app.take-over"
     case commands = "app.commands"
     case themes = "app.themes"
     case focusSidebar = "app.focus-sidebar"
@@ -328,6 +329,7 @@ enum KeyAction: String, CaseIterable, Identifiable {
         case .newSession: "New session: choose Claude, Antigravity or a terminal"
         case .newFanOut: "New fan-out, or fan out the marked sessions"
         case .resume: "Resume a session"
+        case .takeOver: "Take over from a session, in another harness"
         case .commands: "Commands"
         case .themes: "Change theme"
         case .focusSidebar: "Focus the sidebar"
@@ -412,6 +414,7 @@ enum KeyAction: String, CaseIterable, Identifiable {
         case .newSession: ["shift+cmd+n"]
         case .newFanOut: ["opt+cmd+n"]
         case .resume: ["shift+cmd+o"]
+        case .takeOver: ["opt+cmd+o"]
         case .commands: ["shift+cmd+p"]
         case .themes: ["shift+cmd+t"]
         case .focusSidebar: ["shift+cmd+b"]

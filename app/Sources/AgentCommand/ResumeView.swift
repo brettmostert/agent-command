@@ -169,9 +169,9 @@ private struct TypedIDRow: View {
     }
 }
 
-/// A session that can be resumed: its name, where it is and how it stands, and
-/// under it its folder, branch and harness.
-private struct ResumeRow: View {
+/// A session that can be resumed, or taken over: its name, where it is and how
+/// it stands, and under it its folder, branch and harness.
+struct ResumeRow: View {
     let session: Session
     let isSelected: Bool
 

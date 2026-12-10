@@ -562,6 +562,9 @@ nonisolated struct Session: Decodable, Identifiable, Equatable {
     /// The sub-agents of its current conversation (Claude's Agent tool), oldest
     /// first. Older daemons don't send them.
     var subagents: [Subagent] = []
+    /// Where its harness keeps its transcript, on its own machine: Claude's
+    /// .jsonl, Antigravity's transcript.jsonl. "" until the agent's hooks say.
+    var transcriptPath = ""
 
     enum CodingKeys: String, CodingKey {
         case agent, capabilities, branch, subagents
@@ -571,7 +574,7 @@ nonisolated struct Session: Decodable, Identifiable, Equatable {
         case harnessKind = "harness_kind", harnessID = "harness_id"
         case claudeSessionID = "claude_session_id", statusDetail = "status_detail", remoteID = "remote_id"
         case hostGone = "host_gone", jobID = "job_id", groupID = "group_id", lastEventAt = "last_event_at", workspaceID = "workspace_id"
-        case worktree, parentSession = "parent_session"
+        case worktree, parentSession = "parent_session", transcriptPath = "transcript_path"
     }
 
     /// The daemon leaves out what isn't set (internal/ipc.Session).
@@ -608,7 +611,11 @@ nonisolated struct Session: Decodable, Identifiable, Equatable {
         branch = try c.decodeIfPresent(String.self, forKey: .branch)
         agentLive = try c.decodeIfPresent(Bool.self, forKey: .agentLive)
         subagents = try c.decodeIfPresent([Subagent].self, forKey: .subagents) ?? []
+        transcriptPath = try c.decodeIfPresent(String.self, forKey: .transcriptPath) ?? ""
     }
+
+    /// Another session can take over from it: its agent has a transcript.
+    var canBeTakenOver: Bool { !transcriptPath.isEmpty && harnessKind != "terminal" }
 
     var isRemote: Bool { remote == true }
     /// Its Remote host's name, or "" for this Mac.
