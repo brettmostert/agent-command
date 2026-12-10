@@ -106,11 +106,10 @@ jobs:
         run: make vuln CHECK_GOOS=darwin
       - name: scan the history for secrets
         run: make secrets
-
-  # The fuzz targets are plain Go with no build tags, so they don't need a Mac.
       - name: scan the web UI's packages for known vulnerabilities
         run: make vuln-web
 
+  # The fuzz targets are plain Go with no build tags, so they don't need a Mac.
   fuzz:
     runs-on: ubuntu-latest
     if: >-

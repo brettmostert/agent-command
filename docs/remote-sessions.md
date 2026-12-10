@@ -321,6 +321,17 @@ Either way, `acmd remote status` shows the port Hosting really listens on, and t
 
 The host shows the client's requests and connections as coming from `127.0.0.1`, since they arrive through `cloudflared`. Check a request by its fingerprint, not its address.
 
+## A host's web UI over SSH
+
+You don't need this to use a host's sessions: add the host, and the web UI here shows them with yours. It's for a machine that has no acmd, or when you want the host's own web UI. Turn it on there, then tunnel to it:
+
+```sh
+ssh studio acmd web on
+ssh -L 7434:localhost:7434 studio     # leave it open
+```
+
+Then open `http://localhost:7434`. If that port is taken here, use another one, such as `ssh -L 7500:localhost:7434 studio`, and open `http://localhost:7500`. Sign in to SSH as the account acmd runs as: the web UI refuses any other. It never listens on the network, so there's no port to open.
+
 ## Using your own certs
 
 acmd's own identity is fine for most uses. To use certs of your own, for example to manage them with your other keys, make a cert and key in PEM files. acmd accepts Ed25519, ECDSA P-256 and RSA keys of 2048 bits or more, in PKCS #8, PKCS #1 or SEC 1 form. The key must not have a passphrase, since the daemon starts unattended, and others must not be able to read it.

@@ -1,6 +1,6 @@
 # Features in detail
 
-The [README](../README.md#features) lists what Agent Command does. This page says how each part works in the macOS app. For the CLI, see [Scripting with acmd](../README.md#scripting-with-acmd). For Remote sessions, see [remote-sessions.md](remote-sessions.md).
+The [README](../README.md#features) lists what Agent Command does. This page says how each part works in the macOS app; [The web UI](#the-web-ui) says what differs in a browser. For the CLI, see [Scripting with acmd](../README.md#scripting-with-acmd). For Remote sessions, see [remote-sessions.md](remote-sessions.md).
 
 ## Sessions
 
@@ -92,7 +92,7 @@ Open them with ⇧⌘J, or **Scheduled** in the status bar.
   - Tab goes to the next that needs you (a session in the sidebar, an unread message in the Inbox);
   - ⌫ dismisses or deletes, and Esc goes back.
 
-  In the sidebar, 1 to 9 open that session. ⌘R renames and ⇧⌘⌫ archives, acting on what's marked, the row in the sidebar, or the session you're in. For a session added from a Remote host, ⌥⌘⌫ removes it from this Mac and leaves it running there. In Scheduled, the same keys edit and delete the job, and ⌘W closes the Inbox or Scheduled. Renaming several numbers them: `name - 1`, `name - 2`.
+  In the sidebar, 1 to 9 open that session. ⌘R renames and ⇧⌘⌫ archives, acting on what's marked, the row in the sidebar, or the session you're in. In Scheduled, the same keys edit and delete the job, and ⌘W closes the Inbox or Scheduled. Renaming several numbers them: `name - 1`, `name - 2`.
 - **Going to a session:** ⌘1 to ⌘9 show a session, counting down the sidebar, from anywhere in the app. ⇧⌘A goes to the next one that needs you: waiting, then errors, then finished turns you haven't seen. ⌃⌘A brings the app forward from any app, and hides it again when you're in it.
 - **Keyboard shortcuts** (⌘/, or **Keyboard Shortcuts** in the Help menu): every shortcut in one list, grouped by where it works. `acmd keys` prints the same list in a terminal (`--markdown` or `--json` too). Click **+** beside one and press a key to add or change it, **×** on a key to remove it, or the arrow to put back the default. It says when two actions share a key, and won't take a key that would stop a terminal or a text field getting it.
 - **Your editor:** ⇧⌘E (or **Open in Editor** in a session's menu, the File menu or the command popup) opens the session's folder in the editor chosen in Settings → Editor: VS Code, Cursor, Zed, IntelliJ IDEA or your own command. ⌘-click a file path in a terminal, such as `src/app/main.swift:42` in Claude's output, and it opens at that line, in the session's folder's window. A path is only ever opened in your editor, never run. From a terminal: `acmd open <session>` and `acmd edit <file[:line[:col]]>`.
@@ -113,9 +113,27 @@ Open them with ⇧⌘J, or **Scheduled** in the status bar.
   - **Keyboard:** the shortcuts list.
   - **Editor:** where `acmd` opens folders.
   - **Remote:** Hosting, this Mac's identity, clients, Tailscale (to find and reach your other machines over your tailnet) and known hosts for Remote sessions.
+  - **Web UI:** on or off, its port, and opening it.
   - **Advanced:** checking and repairing the setup, and the settings files.
 - **The settings file:** acmd's settings live in `~/.config/agent-command/config.toml`, which `acmd config show` lists and `acmd config set` changes (`acmd config set notify.cooldown 1m`). The daemon is the file's only writer and keeps its comments. A change, in the app, with `acmd` or by hand, applies straight away.
 - **Setup:** acmd sets itself up the first time its daemon starts, whether the app, the CLI or a hook starts it: it adds the Claude Code hooks and the service. `acmd init` does the same by hand.
 - **Upgrades:** when the app finds acmd older than itself, it upgrades it, and the daemon restarts on the new version while sessions keep running. See [Install](../README.md#install).
 - **Release notes:** after an update, the app shows what changed, once, in a popup over its window. The versions you haven't seen come first, then every earlier one, and each change links to its PR. A breaking release has a BREAKING badge and says what to expect. "Don't show again" is ticked by default; untick it to see them again next launch. Help → Release Notes and "Release notes" in the command popup open them again, and Settings → General turns them off. `acmd release-notes` (`--since 0.103.0`, `--json`) prints the same notes on any platform.
 - **Report a bug or request a feature** from the Help menu or the command popup. It opens a filled-in GitHub issue in your browser for you to submit. A bug report can include the last 200 lines of the daemon log, with secrets, your account name and your home folder taken out, and you see what will be included first.
+
+## The web UI
+
+Agent Command in a browser on this machine, served by acmd's daemon: `acmd web on`, then `acmd web open`. [The README](../README.md#the-web-ui) has the commands. It has what the app has: the sidebar, panes and sets, terminals, the Inbox, transcripts, scheduled jobs, fan-outs, take over, Settings, the shortcuts editor, themes and Remote hosts. This is what differs.
+
+- **Shortcuts:** its own set, which works in a tab of any browser. Most are Alt+Shift and a key (⌥⇧ on a Mac): P for the commands, N for a new session, T for a terminal, I for the Inbox, J for Scheduled, ; for Settings. Alt+Shift+/ lists them all, and changes them. The keys in lists are the app's: the arrows or j and k, Return, X and Esc. They're kept in the browser, apart from the app's.
+- **Terminals** are drawn by [xterm.js](https://xtermjs.org), with your Ghostty theme and font until you choose others in Settings → Appearance. A font is typed by name: a browser lists the installed ones only where it allows it. Ctrl-click (⌘-click on a Mac) opens a link, or a file in your editor. Drop a file on a terminal, or paste one, and its path is typed.
+- **The popup** opens inside the page. When the page is behind, a browser notification shows instead: Settings → Notifications asks the browser for it. The tab's title has the unread count, and so does its icon when it's installed as an app.
+- **Install it as an app** from the browser's menu, for a window of its own with no tabs.
+- **A transcript** has "Open in a tab ↗", for a tab that shows only it.
+- **Folders** are chosen in acmd's own chooser: a page can't see where a file is.
+- **Waking the Mac:** turning it on shows the Mac's own password dialog, on the Mac acmd runs on.
+- **Upgrades:** the Update button runs the upgrade in a terminal session. A page that's open from before says acmd was upgraded, and reloads when you click that.
+- **What's the browser's own:** the layout, the sidebar, themes, shortcuts and what the popup does are kept per browser, for its address. Another port, or another browser, starts with its own.
+- **What only the Mac app has:** shortcuts that work from any app, a popup over other apps, the menu bar icon and opening at login. A page can't do these.
+- **Who can use it:** only programs of your own account on this machine. It listens on localhost, checks whose program is connecting, and refuses other websites and other names for this machine. There's no sign-in, so a program you run can use it as it can use acmd itself. If you run agents in a sandbox that keeps them from acmd's socket, keep them from its port too, or leave the web UI off.
+- **WSL2:** use a browser inside WSL2. One on Windows reaches it through Windows' own relay, which isn't a program of yours in WSL2, so it may be refused. Or install acmd on Windows, add WSL2's acmd as a host, and use the web UI there.
