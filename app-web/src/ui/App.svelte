@@ -1,0 +1,133 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import type { App } from "../lib/app.svelte";
+  import { cssVars } from "../lib/colors";
+  import { perform } from "../lib/commands";
+  import { ALL, sectionOf } from "../lib/keymap";
+  import { nameOf } from "../lib/model";
+  import Ask from "./Ask.svelte";
+  import Commands from "./Commands.svelte";
+  import Confirm from "./Confirm.svelte";
+  import { provide } from "./context";
+  import FolderChooser from "./FolderChooser.svelte";
+  import HarnessPicker from "./HarnessPicker.svelte";
+  import InboxView from "./InboxView.svelte";
+  import Menu from "./Menu.svelte";
+  import Panes from "./Panes.svelte";
+  import ReplyPopup from "./ReplyPopup.svelte";
+  import Resume from "./Resume.svelte";
+  import Sheet from "./Sheet.svelte";
+  import Shortcuts from "./Shortcuts.svelte";
+  import Sidebar from "./Sidebar.svelte";
+  import StatusBar from "./StatusBar.svelte";
+  import TextView from "./TextView.svelte";
+  import Themes from "./Themes.svelte";
+  import TranscriptView from "./TranscriptView.svelte";
+  import WorkspaceForm from "./WorkspaceForm.svelte";
+
+  let { app }: { app: App } = $props();
+  // svelte-ignore state_referenced_locally
+  provide(app);
+  const ANYWHERE = ALL.filter((x) => ["app", "panes", "go"].includes(sectionOf(x)));
+  const p = $derived(app.popup);
+  const v = $derived(app.view);
+
+  $effect(() => {
+    const style = document.documentElement.style;
+    for (const [k, x] of Object.entries(cssVars(app.theme.value))) style.setProperty(k, x);
+    const font = app.look.value.uiFont;
+    font ? style.setProperty("--ui-font", `${font}, ui-monospace, Menlo, monospace`) : style.removeProperty("--ui-font");
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", app.theme.value.background);
+  });
+  $effect(() => {
+    const n = app.unreadCount;
+    document.title = `${n ? `(${n}) ` : ""}${app.selected ? `${nameOf(app.selected)} - ` : ""}Agent Command`;
+    const nav = navigator as { setAppBadge?: (n: number) => Promise<void>; clearAppBadge?: () => Promise<void> };
+    (n ? nav.setAppBadge?.(n) : nav.clearAppBadge?.())?.catch(() => {});
+  });
+
+  /** The shortcuts that work wherever the keyboard is, ahead of the terminal. */
+  function keydown(e: KeyboardEvent): void {
+    if (app.recording || app.confirming || app.menu || e.isComposing) return;
+    const a = app.actionFor(e, ANYWHERE);
+    if (!a) return;
+    // A form keeps what's typed in it: only closing it gets past.
+    if (app.popup && !["panes.close", "app.commands", "app.shortcuts"].includes(a)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.repeat && !a.startsWith("panes.focus") && !a.startsWith("go.")) return;
+    const inbox = app.view.kind === "inbox" ? app.inbox : undefined;
+    if (a === "app.read-aloud" && (inbox ?? app.reply.inbox)) {
+      const box = inbox ?? app.reply.inbox!;
+      const item = box.selected ?? box.cursorItem;
+      return item ? app.speech.toggle(item) : undefined;
+    }
+    if (inbox && a === "app.focus-sidebar") return inbox.setPanel(inbox.panel === "sessions" ? "messages" : "sessions");
+    if (inbox && a === "app.rename") return app.rename(inbox.sessionTargets);
+    if (inbox && a === "app.archive") return void app.archive(inbox.sessionTargets);
+    perform(app, a);
+  }
+
+  onMount(() => {
+    const front = (): void => {
+      app.front = document.visibilityState === "visible" && document.hasFocus();
+      if (app.front) app.markSeen();
+    };
+    front();
+    const events = ["focus", "blur"] as const;
+    events.forEach((n) => addEventListener(n, front));
+    document.addEventListener("visibilitychange", front);
+    return () => {
+      events.forEach((n) => removeEventListener(n, front));
+      document.removeEventListener("visibilitychange", front);
+    };
+  });
+</script>
+
+<svelte:window onkeydowncapture={keydown} />
+
+<div class="page col">
+  <div class="main grow">
+    {#if !app.sidebar.value.hidden}<Sidebar />{/if}
+    <main class="grow">
+      <!-- The terminals stay while something covers them. -->
+      <div class="layer" class:under={v.kind !== "panes"} inert={v.kind !== "panes"}><Panes /></div>
+      {#if v.kind === "inbox"}{#key v.session}<div class="layer over"><InboxView session={v.session} /></div>{/key}
+      {:else if v.kind === "transcript"}{#key v.session + (v.subagent ?? "")}<div class="layer over"><TranscriptView session={v.session} subagent={v.subagent} /></div>{/key}
+      {/if}
+    </main>
+  </div>
+  {#if app.problem}
+    <div class="problem line" role="alert"><span class="grow">{app.problem}</span><button aria-label="Dismiss" onclick={() => (app.problem = "")}>✕</button></div>
+  {/if}
+  <StatusBar />
+</div>
+
+{#if app.reply.inbox}{#key app.reply.inbox}<ReplyPopup inbox={app.reply.inbox} />{/key}{/if}
+
+{#if p}
+  {#key p}
+    {#if p.kind === "commands"}<Commands />
+    {:else if p.kind === "harness"}<HarnessPicker ask={p} />
+    {:else if p.kind === "folder"}<FolderChooser ask={p} />
+    {:else if p.kind === "resume"}<Resume />
+    {:else if p.kind === "ask"}<Ask ask={p} />
+    {:else if p.kind === "workspace"}<WorkspaceForm ask={p} />
+    {:else if p.kind === "text"}<TextView title={p.title} text={p.text} />
+    {:else if p.kind === "themes"}<Themes />
+    {:else if p.kind === "shortcuts"}<Sheet title="Keyboard shortcuts" width={860} close={() => app.close()}><Shortcuts /></Sheet>
+    {/if}
+  {/key}
+{/if}
+{#if app.menu}{#key app.menu}<Menu x={app.menu.x} y={app.menu.y} items={app.menu.items} close={() => { app.menu = undefined; app.refocus(); }} />{/key}{/if}
+{#if app.confirming}<Confirm ask={app.confirming} />{/if}
+
+<style>
+  .page { height: 100%; }
+  .main { display: flex; min-height: 0; }
+  main { position: relative; overflow: hidden; }
+  .layer { position: absolute; inset: 0; }
+  .under { visibility: hidden; }
+  .over { background: var(--bg); }
+  .problem { padding: 4px 12px; border-top: 1px solid var(--red); color: var(--red); font-size: var(--small); flex: none; white-space: pre-wrap; }
+</style>
