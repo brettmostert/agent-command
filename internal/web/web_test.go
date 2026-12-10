@@ -185,6 +185,21 @@ func TestPolicyHeaders(t *testing.T) {
 	}
 }
 
+// Stopped as soon as it started, it has let its port go: nothing waits for the
+// server to begin listening first.
+func TestLeavesItsPortAtOnce(t *testing.T) {
+	f := start(t)
+	for range 200 {
+		f.set(config.Web{Enabled: true, Port: f.port})
+		f.set(config.Web{Port: f.port})
+		ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", f.port))
+		if err != nil {
+			t.Fatalf("still on its port: %v", err)
+		}
+		_ = ln.Close()
+	}
+}
+
 func TestFollowsItsSettings(t *testing.T) {
 	f := start(t)
 	if st := f.Status(); !st.Listening || st.Port != f.port || st.URL != fmt.Sprintf("http://localhost:%d", f.port) {

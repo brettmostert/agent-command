@@ -46,6 +46,7 @@ type Server struct {
 	// at are the settings it was last started with.
 	at     config.Web
 	srv    *http.Server
+	lns    []net.Listener // srv's
 	err    error
 	closed bool
 	cancel context.CancelFunc // ends its WebSockets
@@ -140,7 +141,12 @@ func (s *Server) stopLocked() {
 	}
 	s.cancel() // http.Server doesn't end WebSockets: they're hijacked
 	_ = s.srv.Close()
-	s.srv = nil
+	// It closes only those it has begun to serve, which a server stopped as it
+	// starts may not have.
+	for _, ln := range s.lns {
+		_ = ln.Close()
+	}
+	s.srv, s.lns = nil, nil
 }
 
 func (s *Server) startLocked(port int) error {
@@ -160,7 +166,7 @@ func (s *Server) startLocked(port int) error {
 			return context.WithValue(ctx, connKey{}, &conn{c: c, owner: s.o.Owner})
 		},
 	}
-	s.srv, s.cancel = srv, cancel
+	s.srv, s.lns, s.cancel = srv, lns, cancel
 	for _, ln := range lns {
 		go func() { _ = srv.Serve(ln) }()
 	}
