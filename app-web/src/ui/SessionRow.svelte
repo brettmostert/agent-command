@@ -24,9 +24,11 @@
     click: (e: MouseEvent) => void;
     open: () => void;
     menu?: (e: MouseEvent) => void;
+    /** In the sidebar's tree, not a plain list. */
+    tree?: boolean;
     drag?: (e: DragEvent) => void;
   }
-  let { session, selected, cursor = false, marked = false, visible = false, link = "none", depth = 0, number, unread = 0, folder = false, children, click, open, menu, drag }: Props = $props();
+  let { session, selected, cursor = false, marked = false, visible = false, link = "none", depth = 0, number, unread = 0, folder = false, children, click, open, menu, drag, tree = false }: Props = $props();
   const app = useApp();
   const place = $derived(placeOf(session, app.hosts, app.data.remote?.attached));
   const scheduled = $derived(scheduledNote(session, app.data.jobs));
@@ -38,7 +40,7 @@
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events -->
-<div class="row" role="option" tabindex="-1" aria-selected={selected} class:selected class:visible class:cursor {title} style:padding-left="{12 + depth * 16}px" draggable={!!drag} ondragstart={drag} onclick={click} ondblclick={open} oncontextmenu={menu} use:reveal={cursor}>
+<div class="row" role={tree ? "treeitem" : "option"} tabindex="-1" aria-selected={selected} aria-level={tree ? depth + 1 : undefined} aria-expanded={tree && children ? !children.hidden : undefined} class:selected class:visible class:cursor {title} style:padding-left="{12 + depth * 16}px" draggable={!!drag} ondragstart={drag} onclick={click} ondblclick={open} oncontextmenu={menu} use:reveal={cursor}>
   {#if link !== "none"}<span class="link {link}"></span>{/if}
   {#if marked}<span class="red bold">x</span>{/if}
   <div class="grow body" class:faded={app.closed.has(session.host ? `${session.host}\u001e${session.id}` : session.id) || place?.dimmed}>
@@ -74,7 +76,8 @@
   .cursor { outline: 1px solid var(--fg); outline-offset: -1px; }
   .selected.cursor { outline-color: var(--bg); box-shadow: inset 0 0 0 1px var(--bg); }
   .body { align-self: center; }
-  .faded { opacity: .4; }
+  .visible :global(.dim) { color: var(--fg); }
+  .faded { opacity: .6; }
   .mark { position: relative; display: inline-flex; }
   .arrow { position: absolute; left: -12px; top: 0; font-size: 10px; }
   .second { padding-left: 19px; }

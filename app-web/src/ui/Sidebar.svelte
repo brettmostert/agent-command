@@ -177,14 +177,14 @@
     {#if app.sidebarFocused && here}<span class="dim small cut">{hint}</span>{/if}
   </div>
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_no_noninteractive_tabindex -->
-  <div class="scroll list" role="listbox" aria-label="Sessions and groups" aria-multiselectable="true" tabindex="0" bind:this={el} onkeydown={keydown} onfocus={() => { here = true; app.setSidebarFocused(true); }} onblur={() => (here = false)}>
+  <div class="scroll list" role="tree" aria-label="Sessions and groups" aria-multiselectable="true" tabindex="0" bind:this={el} onkeydown={keydown} onfocus={() => { here = true; app.setSidebarFocused(true); }} onblur={() => (here = false)}>
     {#if !app.rows.some((r) => r.type !== "workspace")}<p class="dim none-here">{app.loaded ? empty : app.daemon ? "Loading…" : "Connecting…"}</p>{/if}
     {#each app.rows as r (r.id)}
       {#if r.type === "workspace"}
         {@const w = r.workspace}
         {@const on = app.selectedSpace === key(w)}
-        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-        <div class="line space" class:on class:over={over === r.id} title={w.description || w.path || undefined} {...dropOn(r.id)} onclick={() => { app.selectedSpace = key(w); app.selectedGroup = undefined; }} ondblclick={() => app.toggleSpace(key(w))} oncontextmenu={(e) => menu(e, workspaceMenu(app, w))}>
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
+        <div class="line space" role="treeitem" tabindex="-1" aria-level="1" aria-expanded={!r.collapsed} aria-selected={on} class:on class:over={over === r.id} title={w.description || w.path || undefined} {...dropOn(r.id)} onclick={() => { app.selectedSpace = key(w); app.selectedGroup = undefined; }} ondblclick={() => app.toggleSpace(key(w))} oncontextmenu={(e) => menu(e, workspaceMenu(app, w))}>
           <button class="dim arrow" tabindex="-1" aria-label={r.collapsed ? "Expand" : "Collapse"} onclick={(e) => { e.stopPropagation(); app.toggleSpace(key(w)); }}>{r.collapsed ? "▸" : "▾"}</button>
           <Icon name={w.host ? "remote" : "space"} />
           <span class="bold cut">{workspaceTitle(w)}</span>
@@ -200,7 +200,7 @@
         {@const cur = app.sidebarFocused && app.cursor === r.id}
         {@const mute = app.muteOfGroup(g)}
         <!-- svelte-ignore a11y_click_events_have_key_events -->
-        <div class="group" role="option" tabindex="-1" aria-selected={on} class:on class:cursor={cur} class:over={over === r.id} style:padding-left="{12 + r.depth * 16}px" draggable="true" ondragstart={drag(r.id)} {...dropOn(r.id)} onclick={() => clickGroup(g)} ondblclick={() => app.toggleCollapsed(k)} oncontextmenu={(e) => menu(e, groupMenu(app, g))} use:reveal={cur}>
+        <div class="group" role="treeitem" tabindex="-1" aria-level={r.depth + 1} aria-expanded={!r.collapsed} aria-selected={on} class:on class:cursor={cur} class:over={over === r.id} style:padding-left="{12 + r.depth * 16}px" draggable="true" ondragstart={drag(r.id)} {...dropOn(r.id)} onclick={() => clickGroup(g)} ondblclick={() => app.toggleCollapsed(k)} oncontextmenu={(e) => menu(e, groupMenu(app, g))} use:reveal={cur}>
           <div class="line">
             {#if app.marks.has(r.id)}<span class="red bold">x</span>{/if}
             <button class="dim arrow" tabindex="-1" aria-label={r.collapsed ? "Expand" : "Collapse"} onclick={(e) => { e.stopPropagation(); app.toggleCollapsed(k); }}>{r.collapsed ? "▸" : "▾"}</button>
@@ -223,16 +223,16 @@
         <div role="presentation">
           <SessionRow
             session={s} selected={app.selectedKey === r.id && !app.selectedGroup} visible={app.visible.has(r.id)} cursor={app.sidebarFocused && app.cursor === r.id} marked={app.marks.has(r.id)}
-            link={r.link} depth={r.depth} number={app.sidebarFocused && here ? numbers.get(r.id) : undefined} unread={app.unread.get(r.id) ?? 0} folder
+            link={r.link} depth={r.depth} tree number={app.sidebarFocused && here ? numbers.get(r.id) : undefined} unread={app.unread.get(r.id) ?? 0} folder
             children={r.children ? { count: r.children, hidden: r.childrenHidden, toggle: () => app.toggleCollapsed(sb.childrenKey(s)) } : undefined}
             click={(e) => (e.metaKey || e.ctrlKey ? (app.setSidebarFocused(true), app.toggleMark(r.id)) : clickSession(s))} open={() => app.activate(r.id)} menu={(e) => menu(e, sessionMenu(app, s))} drag={drag(r.id)} />
-          {#if s.subagents?.length}<Subagents agents={s.subagents} inset={31 + r.depth * 16} pick={(a) => app.show({ kind: "transcript", session: r.id, subagent: a.id })} />{/if}
+          {#if s.subagents?.length}<Subagents agents={s.subagents} inset={31 + r.depth * 16} level={r.depth + 2} pick={(a) => app.show({ kind: "transcript", session: r.id, subagent: a.id })} />{/if}
         </div>
       {/if}
     {/each}
 
     {#if blocks.length}
-      <button class="line archived" tabindex="-1" aria-expanded={showArchived} onclick={() => (showArchived = !showArchived)} oncontextmenu={(e) => menu(e, [{ label: "Clear Archive…", disabled: !app.clearable.sessions.length && !app.clearable.groups.length && !app.clearable.workspaces.length, run: () => void app.clearArchive() }])}>
+      <button class="line archived" role="treeitem" aria-level="1" aria-selected="false" tabindex="-1" aria-expanded={showArchived} onclick={() => (showArchived = !showArchived)} oncontextmenu={(e) => menu(e, [{ label: "Clear Archive…", disabled: !app.clearable.sessions.length && !app.clearable.groups.length && !app.clearable.workspaces.length, run: () => void app.clearArchive() }])}>
         <span class="dim arrow">{showArchived ? "▾" : "▸"}</span><span class="magenta bold">Archived</span><span class="grow"></span><span class="dim">{archivedCount}</span>
       </button>
       {#if showArchived}
@@ -245,8 +245,7 @@
             <!-- svelte-ignore a11y_no_static_element_interactions -->
             <div class="line nogroup small dim" oncontextmenu={(e) => menu(e, sec.group ? archivedGroupMenu(app, sec.group) : [])}>{#if sec.group}<Icon name={groupIcon(sec.group)} size={10} />{/if}<span class="cut">{sec.title}</span>{#if sec.group?.archived_at}<span>archived</span>{/if}</div>
             {#each sec.sessions as s (key(s))}
-              <!-- svelte-ignore a11y_no_static_element_interactions -->
-              <div class="line gone" title={s.cwd} oncontextmenu={(e) => menu(e, archivedSessionMenu(app, s))} ondblclick={() => app.show({ kind: "transcript", session: key(s) })}><span class="cut">{nameOf(s)}</span><span class="grow"></span>{#if s.host}<span class="cyan small none">↗ {s.host}</span>{/if}<button class="small dim none" tabindex="-1" aria-label="Menu for {nameOf(s)}" onclick={(e) => below(e, archivedSessionMenu(app, s))}>⋯</button></div>
+              <div class="line gone" role="treeitem" aria-level="2" aria-selected="false" tabindex="-1" title={s.cwd} oncontextmenu={(e) => menu(e, archivedSessionMenu(app, s))} ondblclick={() => app.show({ kind: "transcript", session: key(s) })}><span class="cut">{nameOf(s)}</span><span class="grow"></span>{#if s.host}<span class="cyan small none">↗ {s.host}</span>{/if}<button class="small dim none" tabindex="-1" aria-label="Menu for {nameOf(s)}" onclick={(e) => below(e, archivedSessionMenu(app, s))}>⋯</button></div>
             {/each}
           {/each}
         {/each}
@@ -262,6 +261,7 @@
   .side { position: relative; flex: none; border-right: 1px solid var(--line); height: 100%; max-width: 80vw; }
   .picker { padding: 6px 12px 4px; }
   .heading { padding: 2px 12px 2px; gap: 8px; }
+  .heading button { min-height: 24px; }
   h2 { font-size: inherit; }
   .list { flex: 1; padding-bottom: 12px; }
   .list:focus-visible { outline: none; }

@@ -111,7 +111,7 @@
 {/snippet}
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_no_noninteractive_tabindex -->
-<section class="inbox col" data-inbox aria-label="Inbox" tabindex="0" data-keys bind:this={el} onkeydown={(e) => {
+<section class="inbox col" role="group" data-inbox aria-label="Inbox" tabindex="0" data-keys bind:this={el} onkeydown={(e) => {
   if (e.target !== el && !inbox.typing) return;
   if (inbox.key(e)) {
     e.preventDefault();

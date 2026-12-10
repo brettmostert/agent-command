@@ -45,6 +45,25 @@ export function isDark(t: Theme): boolean {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b < 127.5;
 }
 
+/** How well one colour reads on another: 1 not at all, 21 black on white (WCAG). */
+export function contrast(a: string, b: string): number {
+  const light = (c: string): number => {
+    const [r, g, bl] = parts(c).map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)) as [number, number, number];
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+  };
+  const [x, y] = [light(a), light(b)];
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+
+/** The text's colour, as dim as it can be and still be read easily. */
+export function dimOf(t: Theme): string {
+  for (let amount = 0.45; amount > 0; amount -= 0.05) {
+    const c = mix(t.foreground, t.background, amount);
+    if (contrast(c, t.background) >= 4.5) return c;
+  }
+  return t.foreground;
+}
+
 /** A group's colour as this theme draws it. One it doesn't know is the text's. */
 export function groupColor(name: string | undefined, t: Theme): string {
   if (!name) return t.foreground;
@@ -60,7 +79,7 @@ export function groupColor(name: string | undefined, t: Theme): string {
 export function cssVars(t: Theme): Record<string, string> {
   const ansi = (i: number): string => t.palette[i] ?? t.foreground;
   return {
-    "--bg": t.background, "--fg": t.foreground, "--dim": mix(t.foreground, t.background, 0.45), "--line": mix(t.foreground, t.background, 0.8),
+    "--bg": t.background, "--fg": t.foreground, "--dim": dimOf(t), "--line": mix(t.foreground, t.background, 0.8),
     "--faint": mix(t.foreground, t.background, 0.93),
     "--red": ansi(1), "--green": ansi(2), "--yellow": ansi(3), "--blue": ansi(4), "--magenta": ansi(5), "--cyan": ansi(6),
     "--selection": t.selectionBackground ?? mix(t.foreground, t.background, 0.75), "color-scheme": isDark(t) ? "dark" : "light",

@@ -53,7 +53,7 @@
 {#snippet fact(name: string, value: string)}<span class="dim">{name}</span><span class="value">{value}</span>{/snippet}
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-<section class="col" aria-label="Scheduled" tabindex="0" data-keys bind:this={el} bind:clientWidth={width} onkeydown={(e) => {
+<section class="col" role="group" aria-label="Scheduled" tabindex="0" data-keys bind:this={el} bind:clientWidth={width} onkeydown={(e) => {
   if (e.defaultPrevented || e.isComposing || !m.key(e)) return;
   e.preventDefault();
   e.stopPropagation();

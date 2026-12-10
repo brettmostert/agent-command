@@ -29,10 +29,22 @@ export function trap(node: HTMLElement): { destroy: () => void } {
 }
 
 /** Scrolls a row into view while on. */
-export function reveal(node: HTMLElement, on: boolean): { update: (on: boolean) => void } {
+export function reveal(node: HTMLElement, on: boolean): { update: (on: boolean) => void; destroy: () => void } {
+  // The keyboard stays on the list, or the line typed in over it: it's told which row you're on, for screen readers.
+  const holder = (): Element | null | undefined => node.closest("[data-keys], [data-reply], [role=tree]") ?? node.closest("[role=dialog]")?.querySelector("[data-keys]");
+  let told: Element | null | undefined;
+  const leave = (): void => {
+    if (told?.getAttribute("aria-activedescendant") === node.id) told.removeAttribute("aria-activedescendant");
+    told = undefined;
+  };
   const go = (x: boolean): void => {
-    if (x) node.scrollIntoView({ block: "nearest" });
+    if (!x) return leave();
+    node.scrollIntoView({ block: "nearest" });
+    node.id ||= `row-${++rows}`;
+    told = holder();
+    told?.setAttribute("aria-activedescendant", node.id);
   };
   go(on);
-  return { update: go };
+  return { update: go, destroy: leave };
 }
+let rows = 0;

@@ -44,7 +44,7 @@
 
 <div class="editor" class:bad>
   <div class="line tools" role="toolbar" aria-label="Formatting">
-    {#each Object.entries(COMMANDS) as [name, c] (name)}<button class={["tool", ["bold", "italic", "strike"].includes(name) && name]} tabindex="-1" disabled={preview} aria-label={c.title} title="{c.title} ({shown(c.key)})" onmousedown={(e) => e.preventDefault()} onclick={() => run(name as Command)}>{c.label}</button>{/each}
+    {#each Object.entries(COMMANDS) as [name, c] (name)}<button class={["tool", ["bold", "italic", "strike"].includes(name) && name]} tabindex="-1" disabled={preview} aria-label={/\d/.test(c.label) ? `${c.label} ${c.title}` : c.title} title="{c.title} ({shown(c.key)})" onmousedown={(e) => e.preventDefault()} onclick={() => run(name as Command)}>{c.label}</button>{/each}
     <span class="grow"></span>
     <button class="tool" class:yellow={preview} aria-pressed={preview} onclick={() => (preview = !preview)}>Preview</button>
   </div>

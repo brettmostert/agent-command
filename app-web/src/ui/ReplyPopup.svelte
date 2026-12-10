@@ -34,7 +34,7 @@
 <!-- The page behind it keeps working: the dimming lets clicks through. -->
 {#if middle}<div class="dimming"></div>{/if}
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_no_noninteractive_tabindex -->
-<section class="popup col" class:middle data-reply data-inbox aria-label="Messages that need you" tabindex="0" bind:this={el} use:sized
+<section class="popup col" role="group" class:middle data-reply data-inbox aria-label="Messages that need you" tabindex="0" bind:this={el} use:sized
   style:width={!middle && sizes.value.w ? `${sizes.value.w}px` : undefined} style:height={!middle && sizes.value.h ? `${sizes.value.h}px` : undefined}
   onfocusin={() => inbox.markShownRead()} onkeydown={(e) => {
     if (e.target !== el && !inbox.typing) return;

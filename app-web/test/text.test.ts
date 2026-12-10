@@ -1,7 +1,7 @@
 // Times, lengths, colours, themes, Markdown and the notes' versions: what the
 // page works out with no daemon.
 import { expect, test } from "vitest";
-import { colorLabel, cssFont, cssVars, DEFAULT_THEME, FIXED_COLORS, groupColor, isDark, mix } from "../src/lib/colors";
+import { colorLabel, contrast, cssFont, cssVars, DEFAULT_THEME, dimOf, FIXED_COLORS, groupColor, isDark, mix } from "../src/lib/colors";
 import { choicesWith, CLEAR_AFTER, clearLabel, clearValue, secondsOf, spanLabel } from "../src/lib/durations";
 import { readSettings, themeName, YOURS, yourFont, yourTheme } from "../src/lib/ghostty";
 import { parse, plain, plainText, safeHref } from "../src/lib/markdown";
@@ -47,6 +47,15 @@ test("a group's colour follows the theme, and a fixed one only whether it's dark
   expect(isDark(DEFAULT_THEME) && !isDark(light)).toBe(true);
   expect(mix("#000000", "#ffffff", 0.5)).toBe("#808080");
   expect(cssVars(light)).toMatchObject({ "--bg": "#ffffff", "--fg": "#000000", "color-scheme": "light" });
+});
+
+test("dim text can still be read, whatever the theme", () => {
+  expect(contrast("#000000", "#ffffff")).toBeCloseTo(21);
+  expect(contrast("#777777", "#777777")).toBe(1);
+  const themes = [DEFAULT_THEME, { ...DEFAULT_THEME, background: "#ffffff", foreground: "#000000" }, { ...DEFAULT_THEME, background: "#fdf6e3", foreground: "#586e75" }];
+  for (const t of themes) expect(contrast(dimOf(t), t.background)).toBeGreaterThanOrEqual(4.5);
+  // A theme whose own text is too faint: dim is the text's colour, never fainter.
+  expect(dimOf({ ...DEFAULT_THEME, background: "#777777", foreground: "#999999" })).toBe("#999999");
 });
 
 test("font names can't break out of the CSS they go in", () => {
