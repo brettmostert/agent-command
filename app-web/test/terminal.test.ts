@@ -56,6 +56,48 @@ describe("the terminal", () => {
     return view.term.buffer.active.getLine(0)!.translateToString(true);
   };
 
+  test("Shift+Return is its own key for a program that asks for it, and a plain Return for the rest", async () => {
+    const typed = (key: string, held: Partial<KeyboardEvent> = {}): string | undefined => {
+      const before = socket().sent.length;
+      return view.typeKey({ key, ...held } as KeyboardEvent) ? new TextDecoder().decode(socket().sent[before]!.subarray(5)) : undefined;
+    };
+    const print = async (t: string): Promise<void> => {
+      socket().print(t);
+      await vi.advanceTimersByTimeAsync(50);
+    };
+    const shift = { shiftKey: true };
+    await print("$ ");
+    expect(typed("Enter", shift)).toBeUndefined(); // a shell: xterm.js types the Return
+
+    await print("\x1b[?u\x1b[>5u"); // as Claude and Antigravity do
+    expect(new TextDecoder().decode(socket().sent.at(-1)!.subarray(5))).toBe("\x1b[?0u");
+    expect([typed("Enter", shift), typed("Enter", { ctrlKey: true }), typed("Enter", { ...shift, altKey: true })]).toEqual(["\x1b[13;2u", "\x1b[13;5u", "\x1b[13;4u"]);
+    expect([typed("Enter"), typed("a", shift), typed("Enter", { ...shift, isComposing: true }), typed("Enter", { ...shift, metaKey: true })]).toEqual([undefined, undefined, undefined, undefined]);
+    await print("\x1b[?u");
+    expect(new TextDecoder().decode(socket().sent.at(-1)!.subarray(5))).toBe("\x1b[?1u");
+
+    await print("\x1b[?1049h"); // a full-screen program has its own
+    expect(typed("Enter", shift)).toBeUndefined();
+    await print("\x1b[?1049l");
+    expect(typed("Enter", shift)).toBe("\x1b[13;2u");
+
+    await print("\x1b[<u"); // it ends
+    expect(typed("Enter", shift)).toBeUndefined();
+    await print("\x1b[<9u\x1b[=1u"); // popping too many is harmless
+    expect(typed("Enter", shift)).toBe("\x1b[13;2u");
+    await print("\x1b[=1;3u");
+    expect(typed("Enter", shift)).toBeUndefined();
+    await print("\x1b[=1;2u\x1bc");
+    expect(typed("Enter", shift)).toBeUndefined();
+
+    // Attached again, the replay says what's on.
+    await print("\x1b[=1;1u");
+    view.again();
+    socket().onopen!();
+    await print("$ ");
+    expect(typed("Enter", shift)).toBeUndefined();
+  });
+
   test("it attaches at its size, shows what's printed, and sends what's typed", async () => {
     expect([...socket().sent[0]!]).toEqual([97, 0, 0, 0, 6, 0, 1, 0, view.term.rows, 0, view.term.cols]);
     socket().print("hello");

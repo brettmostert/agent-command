@@ -8,6 +8,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal, type ITheme } from "@xterm/xterm";
 import { cssFont, type Theme } from "./colors";
+import { KeyProtocol } from "./keyprotocol";
 import { safeHref } from "./markdown";
 
 const text = new TextEncoder();
@@ -70,6 +71,7 @@ export const FILE = /(?:^|[\s"'`(\[])((?:~|\.{1,2})?\/[^\s"'`()\[\]:]+|[\w.-]+(?
 export class TerminalView {
   readonly term: Terminal;
   private readonly fit = new FitAddon();
+  private readonly protocol: KeyProtocol;
   private readonly search = new SearchAddon();
   private ws: WebSocket | undefined;
   private closed = false;
@@ -110,6 +112,7 @@ export class TerminalView {
     }
     this.fitNow();
     this.term.onData((d) => this.input(text.encode(d)));
+    this.protocol = new KeyProtocol(this.term, (t) => this.type(t));
     this.term.onBinary((d) => this.input(bytesOf(d)));
     this.term.onResize(({ rows, cols }) => this.send(frame("r", u16(rows, cols))));
     this.term.textarea?.addEventListener("focus", () => on.focused());
@@ -152,6 +155,7 @@ export class TerminalView {
         first = false;
         this.tries = 0;
         this.term.reset();
+        this.protocol.reset();
         this.on.shown();
       }
       this.term.write(new Uint8Array(e.data as ArrayBuffer));
@@ -176,6 +180,12 @@ export class TerminalView {
   }
   private input(bytes: Uint8Array): void {
     for (let i = 0; i < bytes.length; i += CHUNK) this.send(frame("i", bytes.subarray(i, i + CHUNK)));
+  }
+  /** Types a key xterm.js can't, as Shift+Return; false for any other. */
+  typeKey(e: KeyboardEvent): boolean {
+    const t = this.protocol.typed(e);
+    if (t) this.type(t);
+    return t !== undefined;
   }
   /** Types text as you would. */
   type(t: string): void {
