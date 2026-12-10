@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.125.1](https://github.com/brettmostert/agent-command/compare/v0.125.0...v0.125.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* the web UI's terminals add a line on Shift+Return, where they sent your message ([#316](https://github.com/brettmostert/agent-command/issues/316)) ([a7a70d1](https://github.com/brettmostert/agent-command/commit/a7a70d1dcde8b8efaabb64380870bde855aeda16))
+
 ## [0.125.0](https://github.com/brettmostert/agent-command/compare/v0.124.0...v0.125.0) (2026-12-10)
 
 
