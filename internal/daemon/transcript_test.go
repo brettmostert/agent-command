@@ -258,3 +258,54 @@ func TestAnAntigravitySessionsTranscriptComesFromItsHooks(t *testing.T) {
 		t.Errorf("after the marker: changed %v, %s", changed, after.Status)
 	}
 }
+
+// A transcript bigger than one message comes in pages that each fit, from the
+// end and when following, and every entry comes once.
+func TestALongTranscriptComesInPagesThatFit(t *testing.T) {
+	p := testPaths(t)
+	path := filepath.Join(t.TempDir(), "conv-1.jsonl")
+	const n = 60 // 60 KiB each: about 3.6 MiB in all
+	var lines strings.Builder
+	for i := range n {
+		lines.WriteString(promptLine(fmt.Sprintf("%02d %s", i, strings.Repeat("x", 60<<10))))
+	}
+	must(t, os.WriteFile(path, []byte(lines.String()), 0o600))
+	id := seedSession(t, p, &core.Session{ClaudeSessionID: "conv-1", HarnessKind: core.HarnessClaude,
+		Status: core.StatusDone, TranscriptPath: path})
+	start(t, p)
+	c := dial(t, p)
+
+	var seqs []int
+	req := ipc.TranscriptRequest{ID: id, Page: ipc.Page{Limit: ipc.PageMax}}
+	for pages := 0; ; pages++ {
+		var page ipc.Transcript
+		must(t, c.Call(ipc.OpSessionTranscript, req, &page))
+		if pages == 0 && len(page.Entries) == n {
+			t.Fatal("the whole transcript came in one page")
+		}
+		got := make([]int, 0, len(page.Entries))
+		for _, e := range page.Entries {
+			got = append(got, e.Seq)
+		}
+		seqs = append(got, seqs...)
+		if req.Cursor = page.NextCursor; req.Cursor == "" {
+			break
+		}
+	}
+	if len(seqs) != n || seqs[0] != 0 || seqs[n-1] != n-1 {
+		t.Fatalf("from the end: %v", seqs)
+	}
+
+	end, followed := 0, 0
+	for end < n {
+		var next ipc.Transcript
+		must(t, c.Call(ipc.OpSessionTranscript, ipc.TranscriptRequest{ID: id, After: ptr(end), Page: ipc.Page{Limit: ipc.PageMax}}, &next))
+		if len(next.Entries) == 0 || next.Entries[0].Seq != end || next.End != end+len(next.Entries) {
+			t.Fatalf("following from %d: %d entries, end %d", end, len(next.Entries), next.End)
+		}
+		end, followed = next.End, followed+len(next.Entries)
+	}
+	if followed != n {
+		t.Errorf("followed %d entries, want %d", followed, n)
+	}
+}

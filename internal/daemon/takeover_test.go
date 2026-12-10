@@ -50,7 +50,7 @@ func TestTakeOverStartsASessionBesideTheOldOne(t *testing.T) {
 	}
 	prompt, err := os.ReadFile(d.cfg.Paths.HeldPrompt(got.ID))
 	must(t, err)
-	for _, want := range []string{"acmd transcript " + from.ID, from.TranscriptPath, "Change nothing until I say yes"} {
+	for _, want := range []string{"Read its transcript first: " + from.TranscriptPath, "Change nothing until I say yes"} {
 		if !strings.Contains(string(prompt), want) {
 			t.Errorf("the prompt has no %q:\n%s", want, prompt)
 		}
@@ -73,7 +73,7 @@ func TestTakeOverIntoASessionYouHaveTypesThePrompt(t *testing.T) {
 		t.Fatalf("the taker %+v", got)
 	}
 	typed := strings.Join(keys.keys[into.ID], "")
-	if !strings.HasPrefix(typed, "\x1b[200~Take over from another session.") || !strings.Contains(typed, "acmd transcript "+from.ID) {
+	if !strings.HasPrefix(typed, "\x1b[200~Take over from another session.") || !strings.Contains(typed, from.TranscriptPath) {
 		t.Errorf("typed %q", typed)
 	}
 }
@@ -116,7 +116,7 @@ func TestTakeOverSaysWhyNot(t *testing.T) {
 // sub-agents, screen, the harness's files and its workspace's links.
 func TestTakeOverPromptListsWhatTheSessionLeft(t *testing.T) {
 	s := &core.Session{ID: "abc", Name: "fix login", Cwd: "/w", HarnessKind: core.HarnessClaude, Description: "the OAuth bug",
-		TranscriptPath: "/p/c0.jsonl", Subagents: []core.Subagent{{ID: "a1", Description: "find the callers"}, {ID: "a2", Type: "Explore"}}}
+		TranscriptPath: "/p/c0.jsonl", Subagents: []core.Subagent{{ID: "a1", Description: "find the callers"}, {ID: "a2", Type: "Explore"}, {ID: "../x"}}}
 	got := takeOverPrompt(handover{
 		from: s, screen: true,
 		stored:    []transcript.Stored{{What: "Claude's notes on this project (its memory)", Path: "/p/memory"}},
@@ -125,9 +125,9 @@ func TestTakeOverPromptListsWhatTheSessionLeft(t *testing.T) {
 	for _, want := range []string{
 		`The session: "fix login" (acmd session abc), Claude Code, in /w.`,
 		"Its description: the OAuth bug",
-		"The raw file is /p/c0.jsonl",
-		`- Its sub-agent "find the callers": ` + "`acmd transcript abc --agent a1`",
-		`- Its sub-agent "Explore": ` + "`acmd transcript abc --agent a2`",
+		"Read its transcript first: /p/c0.jsonl\n",
+		`- Its sub-agent "find the callers"'s transcript: ` + filepath.FromSlash("/p/c0/subagents/agent-a1.jsonl"),
+		`- Its sub-agent "Explore"'s transcript: ` + filepath.FromSlash("/p/c0/subagents/agent-a2.jsonl"),
 		"- Its last screen, which shows where it stopped: `acmd screen abc --lines 60`",
 		"- Claude's notes on this project (its memory): /p/memory",
 		`- Its workspace, "Auth": Login work. Its links: PAN-1 https://l/1, https://doc`,
@@ -136,6 +136,10 @@ func TestTakeOverPromptListsWhatTheSessionLeft(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("the prompt has no %q:\n%s", want, got)
 		}
+	}
+
+	if strings.Contains(got, "acmd transcript") || strings.Contains(got, "../x") {
+		t.Errorf("the prompt reads transcripts through acmd, or names a sub-agent that isn't one:\n%s", got)
 	}
 
 	bare := takeOverPrompt(handover{from: &core.Session{ID: "abc", Cwd: "/w", HarnessKind: core.HarnessAntigravity, TranscriptPath: "/t"}})

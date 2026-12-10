@@ -180,8 +180,16 @@ struct ResumeRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                HarnessMark(harness: session.harness, isSelected: isSelected)
-                    .help(session.harnessTitle)
+                // An acmd session's mark says its state, in the sidebar's colors.
+                // An agent's own session acmd doesn't have has none to say.
+                Group {
+                    if session.id.isEmpty {
+                        HarnessMark(harness: session.harness, isSelected: isSelected)
+                    } else {
+                        SessionMark(session: session, onBar: isSelected)
+                    }
+                }
+                .help(session.harnessTitle)
                 Text(session.displayName.isEmpty ? "Untitled" : session.displayName)
                     .fontWeight(isSelected ? .bold : .regular)
                     .foregroundStyle(isSelected ? theme.bg : theme.fg)
