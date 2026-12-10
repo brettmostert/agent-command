@@ -210,9 +210,12 @@ type serverState struct {
 	size    pty.Winsize
 	closed  bool
 	// active is the pane whose size the PTY has: the last to attach with a
-	// size or to type. Nil when it has gone, until another attaches, types
-	// or resizes.
+	// size, or that the user used. When it goes, the pane used before it
+	// takes over. Nil when no pane is left that has a size.
 	active *client
+	uses   uint64 // how many times a pane became active: the next one's turn
+
+	focus focusFilter // the program's output, as the panes get it
 
 	osc   oscAgentScanner
 	agent AgentState // the agent's last OSC 7501 report
@@ -228,6 +231,7 @@ type client struct {
 	finish chan struct{} // the server is ending: send what's queued, then close
 	gone   chan struct{} // dropped: stop at once
 	size   pty.Winsize   // the size it asks for, zero until known
+	used   uint64        // when it last became active (st.uses), 0 if never
 }
 
 func newClient(conn net.Conn) *client {
@@ -282,7 +286,10 @@ func (st *serverState) drop(c net.Conn) {
 	}
 	delete(st.clients, c)
 	if st.active == cl {
-		st.active = nil // the size stays until another pane takes it
+		st.active = nil
+		if next := st.lastUsed(); next != nil && !st.closed {
+			st.activate(next) // back to the pane used before
+		}
 	}
 	close(cl.gone)
 	_ = c.Close()
@@ -306,7 +313,11 @@ func (st *serverState) output(p []byte) {
 		st.mu.Unlock()
 		return
 	}
-	b := append([]byte(nil), p...) // the read loop reuses p
+	b := st.focus.filter(p) // a copy: the read loop reuses p
+	if len(b) == 0 {
+		st.mu.Unlock()
+		return
+	}
 	var full []*client
 	for _, cl := range st.clients {
 		select {
@@ -347,22 +358,44 @@ func (st *serverState) attach(a attachRequest) {
 		cl.size = pty.Winsize{Rows: a.rows, Cols: a.cols}
 		st.activate(cl)
 	}
-	cl.out <- st.screen.Replay()
+	cl.out <- replayWithFocus(st.screen.Replay())
 	go st.writes(cl)
 }
 
 // A PTY has one size, and the active pane decides it: the last one to attach
-// with its size, or to type. Other panes keep their own size, and get output
+// with its size, or that the user switches to, types in, clicks or scrolls in
+// (input.go says what counts). Other panes keep their own size, and get output
 // laid out for the active pane's. A pane's resize changes the PTY only while
 // it is active, or when no pane is. So resizing one machine's window doesn't
 // reshape the terminal under another, and a pane that attaches again without
 // a size (the Remote proxy, after its connection dropped) doesn't take it.
+// When the active pane detaches, the pane used before it takes over, with its
+// size: closing a small window gives the terminal back to the big one. What a
+// terminal sends by itself (its answers to the program's questions) reaches
+// the program only from the active pane, or when no pane is active: the
+// program gets one answer, from the terminal whose size it has.
 
 // activate makes cl the active pane and gives the PTY its size. Call with mu
 // held.
 func (st *serverState) activate(cl *client) {
-	st.active = cl
+	st.uses++
+	st.active, cl.used = cl, st.uses
 	st.resize(cl.size)
+}
+
+// lastUsed is the pane with a size that was active last, or nil. Call with
+// mu held.
+func (st *serverState) lastUsed() *client {
+	var last *client
+	for _, cl := range st.clients {
+		if cl.size.Rows == 0 || cl.size.Cols == 0 {
+			continue
+		}
+		if last == nil || cl.used > last.used {
+			last = cl
+		}
+	}
+	return last
 }
 
 // resized records the size a pane asks for, and applies it if the pane is
@@ -378,20 +411,25 @@ func (st *serverState) resized(c net.Conn, ws pty.Winsize) {
 	}
 }
 
-// typed makes the pane that typed p active, with the size it last asked for.
-// A focus-out report (what a terminal sends as its window loses focus) is not
-// the user typing there, so it changes nothing. Call with mu held.
-func (st *serverState) typed(c net.Conn, p []byte) {
+// input takes what pane c sent: if the user did something there, the pane
+// becomes active, with the size it last asked for. It returns what to write to
+// the PTY: all of it from the active pane, or when none is; from another, only
+// the user's doing. Focus reports go only to a program that asked for them.
+// Call with mu held.
+func (st *serverState) input(c net.Conn, p []byte) []byte {
 	cl, ok := st.clients[c]
-	if !ok || st.active == cl || cl.size.Rows == 0 || cl.size.Cols == 0 || string(p) == focusOut {
-		return
+	if !ok {
+		return p
 	}
-	st.activate(cl)
+	control, all, acts := sortInput(p, st.focus.program)
+	if control && st.active != cl && cl.size.Rows != 0 && cl.size.Cols != 0 {
+		st.activate(cl)
+	}
+	if st.active == nil || st.active == cl {
+		return all
+	}
+	return acts
 }
-
-// focusOut is the report a terminal sends when it loses focus, with focus
-// events (mode 1004) on.
-const focusOut = "\x1b[O"
 
 // resize gives the PTY a size. Call with mu held.
 func (st *serverState) resize(ws pty.Winsize) {
@@ -463,10 +501,12 @@ func (st *serverState) frames(c net.Conn, hangup func()) {
 		case frameInput:
 			st.mu.Lock()
 			if !st.closed {
-				st.typed(c, p)
+				p = st.input(c, p)
 			}
 			st.mu.Unlock()
-			_, _ = st.ptmx.Write(p)
+			if len(p) > 0 {
+				_, _ = st.ptmx.Write(p)
+			}
 		case frameResize:
 			if len(p) != 4 {
 				continue

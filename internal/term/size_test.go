@@ -118,7 +118,7 @@ func TestLosingFocusDoesNotTakeTheSize(t *testing.T) {
 	sock, _ := startServer(t)
 	a := attachSized(t, sock, 24, 80)
 	attachSized(t, sock, 30, 100)
-	a.in <- []byte(focusOut)
+	a.in <- []byte("\x1b[O") // focus lost
 	settle()
 	// A shell without line editing (dash) keeps the report on its line:
 	// clear it (Ctrl+U) before asking.
@@ -129,17 +129,37 @@ func TestLosingFocusDoesNotTakeTheSize(t *testing.T) {
 	wantSize(t, sock, a.out, "30x100")
 }
 
-func TestTheSizeStaysWhenTheActivePaneDetaches(t *testing.T) {
+// Closing the window in use gives the terminal back to the one used before.
+func TestThePaneUsedBeforeTakesOverWhenTheActiveOneDetaches(t *testing.T) {
 	sock, _ := startServer(t)
 	a := attachSized(t, sock, 24, 80)
 	b := attachSized(t, sock, 30, 100)
-	b.detach()
+	c := attachSized(t, sock, 40, 120)
+	b.in <- []byte("\x1b[I") // b, then c, then b was used last
 	settle()
 	wantSize(t, sock, a.out, "30x100")
+	b.detach()
+	settle()
+	wantSize(t, sock, a.out, "40x120")
+	c.detach()
+	settle()
+	wantSize(t, sock, a.out, "24x80")
 
-	a.size <- [2]int{20, 70} // no pane is active: a resize takes it
+	a.size <- [2]int{20, 70} // a is active again: its resizes count
 	settle()
 	wantSize(t, sock, a.out, "20x70")
+}
+
+func TestTheSizeStaysWhenTheLastPaneDetaches(t *testing.T) {
+	sock, _ := startServer(t)
+	a := attachSized(t, sock, 24, 80)
+	b := attachSized(t, sock, 30, 100)
+	a.detach()
+	settle() // a is gone before b goes
+	b.detach()
+	settle()
+	probe := attachSized(t, sock, 0, 0) // attaches without taking the size
+	wantSize(t, sock, probe.out, "30x100")
 }
 
 func TestAttachingWithoutASizeDoesNotTakeIt(t *testing.T) {
