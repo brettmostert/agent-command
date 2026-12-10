@@ -200,6 +200,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         notifier.start()
         store.onNotices = { [weak notifier] notices in notifier?.receive(notices) }
         store.onRemote = { [weak remote] status in remote?.update(status) }
+        store.onTailscale = { [weak remote] status in remote?.tailscale.update(status) }
         remote.onNewRequests = { [weak notifier] requests in notifier?.notify(requests) }
         remote.onChange = { [weak self] in self?.settingsModel?.load() }
         notifier.onRemoteRequest = { [weak self] answer in self?.answerRemoteRequest(answer) }

@@ -30,15 +30,18 @@ func newRemoteCmd() *cobra.Command {
 			"<session> to make a session Remote. On a client: acmd remote add a Remote host, then\n" +
 			"acmd remote browse it, and open or attach to its Remote sessions; acmd new --on <host>\n" +
 			"starts one there.\n\n" +
+			"Over the internet: acmd remote tailscale on joins your tailnet, with Tailscale built in.\n" +
+			"Your machines signed in as you find each other (acmd remote tailscale peers and add), and\n" +
+			"get in without a request.\n\n" +
 			"This is separate from Agent Remote Control, which starts agents with --remote-control.\n\n" +
 			exitCodesHelp + "\n\n" +
-			"The guide, for a local network, Cloudflare Tunnel and your own certs:\n" +
+			"The guide, for a local network, Tailscale, Cloudflare Tunnel and your own certs:\n" +
 			"  https://github.com/brettmostert/agent-command/blob/main/docs/remote-sessions.md",
 		Args: cobra.NoArgs,
 	}
 	cmd.AddCommand(newRemoteIdentityCmd(), newRemoteHostingCmd(), newRemoteStatusCmd(), newRemoteClientsCmd(),
 		newRemoteAuthorizeCmd(), newRemoteRevokeCmd(), newRemoteDropCmd(), newRemoteRequestsCmd(),
-		newRemoteRenameCmd(), newRemoteScopeCmd(), newRemoteCertCmd())
+		newRemoteRenameCmd(), newRemoteScopeCmd(), newRemoteCertCmd(), newRemoteTailscaleCmd())
 	cmd.AddCommand(remoteSessionCmds()...)
 	cmd.AddCommand(remoteClientCmds()...)
 	return cmd

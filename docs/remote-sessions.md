@@ -8,6 +8,7 @@ The app steps below are for the macOS app. On Linux, the daemon and `acmd` do ev
 
 - [Concepts](#concepts)
 - [Quick start on a local network](#quick-start-on-a-local-network)
+- [Over the internet with Tailscale](#over-the-internet-with-tailscale)
 - [Over the internet with Cloudflare Tunnel](#over-the-internet-with-cloudflare-tunnel)
 - [Using your own certs](#using-your-own-certs)
 - [Ports](#ports)
@@ -196,6 +197,56 @@ What Windows can't do, and why:
 - **Jobs, hooks, speech, the editor and waking.** They all go with sessions on the same machine.
 
 acmd's files are in `%LOCALAPPDATA%\agent-command`: state at the top, `config\` and the daemon's socket, `run\daemon.sock`. The folder's access list lets only you in, which is what keeps other users off the socket: AF_UNIX on Windows has no peer credentials. `acmd service status` shows the logon task, and `acmd doctor` checks the folder.
+
+## Over the internet with Tailscale
+
+The simplest way to reach your own machines from anywhere. acmd has [Tailscale](https://tailscale.com) built in: it joins your tailnet as a node of its own, named `acmd-` and the machine's name (`acmd-studio`). There's nothing else to install, no port to open, and the Tailscale app, if you have it, isn't used. Hosting can stay on **Localhost**: the tailnet reaches acmd's node, not the machine's network.
+
+What you get, once each machine has signed in:
+
+- **Your machines find each other.** A client lists your other acmds on the tailnet, and adds one as a known host in one step, with no fingerprint to copy. The fingerprint is pinned the first time it connects, through the tailnet.
+- **Your machines get in without a request.** A host lets in a client signed in as the same Tailscale user, and gives it the `act` scope. Anyone else on the tailnet (another user, a tagged node, a machine shared with you) leaves a request, as on a local network. A client you revoke stays out until you approve it again.
+- **acmd's mutual TLS still runs inside the tailnet.** Tailscale carries the connection, encrypted with WireGuard, and each side still checks the other's fingerprint.
+
+### What you need
+
+- **A Tailscale account.** The free plan is enough. Each account has a tailnet of its own; an organization's accounts share theirs.
+- **The same Tailscale account on every machine.** Only machines signed in as the same user are found, and let in without a request.
+- **To sign in once on each machine**, in a browser. Each acmd node signs in by itself, even on a machine whose Tailscale app is signed in already. There's no way round it: every Tailscale node must be signed in, or have an auth key.
+- **Key expiry.** A node's key expires after 180 days, and it must sign in again. To keep it signed in, turn **key expiry** off for each acmd node in the [Tailscale admin console](https://login.tailscale.com/admin/machines) (its menu, **Disable key expiry**).
+- **The tailnet's policy must let your acmds reach port 7433 on each other.** The default policy lets your own machines reach each other. If you've written your own, allow it.
+
+### Turn it on
+
+On each machine, in the app: Settings → Remote → **Tailscale**, then **Sign In…**, and sign in in the browser. On the command line, or on Windows:
+
+```sh
+acmd remote tailscale on
+```
+
+It prints the link to sign in at, and waits for you to. `acmd remote tailscale` shows where it stands, and the link again. The terminal UI (`acmd --terminal`) shows it too: press `T`, and `c` copies the link.
+
+On the host, turn Hosting on as well (`acmd remote hosting on`). It listens on the tailnet, at port 7433, as well as where it listens already.
+
+### Add a host
+
+In the app: Settings → Remote → **Tailscale** lists your acmds on the tailnet. Click **Add** beside one. On the command line:
+
+```sh
+acmd remote tailscale peers           # your acmds on the tailnet
+acmd remote tailscale add acmd-studio # adds it as "studio"; --name chooses another
+```
+
+In the terminal UI, press `T`, move to it, and press Enter. The host shows in the known hosts with "over Tailscale". Its sessions show in the sidebar, as with any host, and there's nothing to approve on the host.
+
+### Good to know
+
+- **Windows** joins the tailnet too: its acmd connects to hosts over it, with `acmd remote tailscale` and the terminal UI. It doesn't host.
+- **Turning it off** (`acmd remote tailscale off`) keeps the node signed in, for next time. **Signing out** (`acmd remote tailscale logout`, or **Sign Out…**) removes it from the tailnet: it must sign in again.
+- **The node's state** is in `~/.local/state/agent-command/tsnet/`. Its logs stay on this machine: acmd turns off Tailscale's log upload. Set `ACMD_TAILSCALE_LOG=1` in the daemon's environment for its detailed logs in the daemon log.
+- **A name of your own** (`remote.tailscale.hostname`) must still start with `acmd-` for your other machines to find it.
+- **Headscale.** Set `remote.tailscale.control_url` to your own coordination server.
+- **The size.** Tailscale makes acmd about 17 MB larger.
 
 ## Over the internet with Cloudflare Tunnel
 
@@ -395,6 +446,11 @@ On either:
 
 | Command | What it does |
 |---|---|
+| `tailscale [status] [--json]` | acmd's Tailscale node: on or off, signed in as whom, and the link to sign in at. |
+| `tailscale on [--no-wait]` / `tailscale off` | Turns the node on (printing the link to sign in at, and waiting up to two minutes for you to), or off. |
+| `tailscale logout [-y]` | Signs the node out of the tailnet. |
+| `tailscale peers [--json]` | Your other acmds on the tailnet, signed in as you, and which are added here. |
+| `tailscale add <peer> [--name N]` | Adds one of them as a known host, with its fingerprint pinned through the tailnet. |
 | `identity [--json] [--regenerate [-y]]` | This Mac's fingerprints and certs, for each role. `--regenerate` makes a new identity. |
 | `cert host\|client (<cert-file> <key-file> \| --default)` | Uses your own cert and key for a role, or acmd's identity again. |
 
@@ -444,6 +500,8 @@ If you don't know why, don't connect: something else may be answering at that ad
 - the address and port match the host's status, which shows a fallback port if 7433 was taken,
 - the host's firewall lets the connection in.
 
+**Over Tailscale.** `acmd remote tailscale` on each machine shows whether its node is on and signed in, and as whom. A host must be signed in as the same Tailscale user as the client to be listed, and its Hosting must be on to be added ("is Hosting on there?"). A client that the host says is waiting for approval is signed in as another user, or was revoked there: approve it on the host. If a node signed out by itself, its key expired: sign in again, and turn key expiry off for it.
+
 **Through a tunnel.** If the client says unreachable, check that `cloudflared access tcp` is still running on the client, and at the address the host was added with (`localhost:17433`). On the host, check that the tunnel is running and that its ingress rule points at the port `acmd remote status` shows. With an Access policy, `cloudflared access tcp` needs you to sign in in a browser; its output says if it's waiting. A fingerprint mismatch through a tunnel means the address leads somewhere other than the host you pinned.
 
 ## Configuration reference
@@ -470,6 +528,11 @@ key = ""
 cert = ""
 key = ""
 
+[remote.tailscale]
+enabled = false
+hostname = ""      # "acmd-" and this machine's name
+control_url = ""   # Tailscale's; or your Headscale server
+
 [[remote.authorized_clients]]
 name = "laptop"
 fingerprint = "SHA256:…"
@@ -489,6 +552,9 @@ fingerprint = "SHA256:…"   # or cert = "/path/to/host.pem"
 | `remote.host.port_fallback` | `true` | When the port is taken, listen on another free one instead of failing. |
 | `remote.host.cert`, `remote.host.key` | `""` | Your own cert and key for Hosting. Empty is acmd's identity. Set both or neither, with `acmd remote cert host`. |
 | `remote.client.cert`, `remote.client.key` | `""` | Your own cert and key for connecting to hosts. Empty is acmd's identity. `acmd remote cert client`. |
+| `remote.tailscale.enabled` | `false` | acmd's own Tailscale node on or off. `acmd remote tailscale on\|off`. |
+| `remote.tailscale.hostname` | `""` | The node's name on the tailnet. Empty is `acmd-` and this machine's name. Keep the `acmd-` start, so your other machines find it. |
+| `remote.tailscale.control_url` | `""` | The coordination server. Empty is Tailscale's; set it for a Headscale server of your own. |
 | `[[remote.authorized_clients]]` | none | On a host, clients allowed in that you list yourself: `name`, and `fingerprint` (required). Read-only to acmd; the ones you approve, `authorize`, `rename` and `revoke` are kept in its database. |
 | `[[remote.hosts]]` | none | On a client, known hosts you list yourself: `name` (unique), `address` (`host:port`), and `fingerprint` or `cert` (a path to the host's cert, to pin its fingerprint). Read-only to acmd; the ones you `add`, `edit` and `remove` are kept in its database. |
 
@@ -498,3 +564,4 @@ Other files:
 
 - `~/.config/agent-command/identity/`: acmd's own identity, `cert.pem` and `key.pem` (the key `0600`, the folder `0700`). acmd makes it the first time it's needed: when Hosting starts, a known host is added, or `acmd remote identity` runs.
 - `~/.local/state/agent-command/state.db`: the authorized clients and known hosts added through acmd, Hosting's pending requests, and the port the fallback picked.
+- `~/.local/state/agent-command/tsnet/`: acmd's Tailscale node, and what keeps it signed in.

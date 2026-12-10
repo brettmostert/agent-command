@@ -100,6 +100,7 @@ func entitiesOf(s ipc.Snapshot) ([]entity, error) {
 	add(ipc.EntitySpeech, "", s.Speech)
 	add(ipc.EntityRemote, "", s.Remote)
 	add(ipc.EntityWake, "", s.Wake)
+	add(ipc.EntityTailscale, "", s.Tailscale)
 	return out, err
 }
 
@@ -114,6 +115,7 @@ func only(s ipc.Snapshot, wants func(string) bool) ipc.Snapshot {
 		ipc.EntityHealth:   func() { s.Health = nil }, ipc.EntityDismissed: func() { s.Dismissed = nil },
 		ipc.EntityFeatures: func() { s.Features = nil }, ipc.EntityUpdate: func() { s.Update = nil },
 		ipc.EntitySpeech: func() { s.Speech = nil }, ipc.EntityRemote: func() { s.Remote = nil }, ipc.EntityWake: func() { s.Wake = nil },
+		ipc.EntityTailscale: func() { s.Tailscale = nil },
 	} {
 		if !wants(typ) {
 			clear()

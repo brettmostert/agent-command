@@ -52,7 +52,7 @@ func (s *Store) RemoveAuthorizedClient(ctx context.Context, fingerprint string) 
 
 // KnownHosts lists the known hosts, oldest first.
 func (s *Store) KnownHosts(ctx context.Context) ([]config.KnownHost, error) {
-	rows, err := s.q.QueryContext(ctx, `SELECT name, address, fingerprint, cert FROM remote_hosts ORDER BY added_at, rowid`)
+	rows, err := s.q.QueryContext(ctx, `SELECT name, address, fingerprint, cert, tailnet FROM remote_hosts ORDER BY added_at, rowid`)
 	if err != nil {
 		return nil, err
 	}
@@ -60,7 +60,7 @@ func (s *Store) KnownHosts(ctx context.Context) ([]config.KnownHost, error) {
 	var out []config.KnownHost
 	for rows.Next() {
 		var h config.KnownHost
-		if err := rows.Scan(&h.Name, &h.Address, &h.Fingerprint, &h.Cert); err != nil {
+		if err := rows.Scan(&h.Name, &h.Address, &h.Fingerprint, &h.Cert, &h.Tailnet); err != nil {
 			return nil, err
 		}
 		out = append(out, h)
@@ -72,12 +72,12 @@ func (s *Store) KnownHosts(ctx context.Context) ([]config.KnownHost, error) {
 // name with it (keeping its place in the list).
 func (s *Store) SaveKnownHost(ctx context.Context, replace string, h config.KnownHost) error {
 	if replace == "" {
-		_, err := s.q.ExecContext(ctx, `INSERT INTO remote_hosts (name, address, fingerprint, cert, added_at) VALUES (?, ?, ?, ?, ?)`,
-			h.Name, h.Address, h.Fingerprint, h.Cert, ms(s.now().UTC()))
+		_, err := s.q.ExecContext(ctx, `INSERT INTO remote_hosts (name, address, fingerprint, cert, tailnet, added_at) VALUES (?, ?, ?, ?, ?, ?)`,
+			h.Name, h.Address, h.Fingerprint, h.Cert, h.Tailnet, ms(s.now().UTC()))
 		return err
 	}
-	res, err := s.q.ExecContext(ctx, `UPDATE remote_hosts SET name = ?, address = ?, fingerprint = ?, cert = ? WHERE name = ?`,
-		h.Name, h.Address, h.Fingerprint, h.Cert, replace)
+	res, err := s.q.ExecContext(ctx, `UPDATE remote_hosts SET name = ?, address = ?, fingerprint = ?, cert = ?, tailnet = ? WHERE name = ?`,
+		h.Name, h.Address, h.Fingerprint, h.Cert, h.Tailnet, replace)
 	if err != nil {
 		return err
 	}

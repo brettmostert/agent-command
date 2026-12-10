@@ -8,6 +8,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/brettmostert/agent-command/internal/core"
+	"github.com/brettmostert/agent-command/internal/ipc"
 )
 
 // Styles: plain ANSI, which every terminal draws, Windows' included.
@@ -19,7 +20,7 @@ const (
 )
 
 // keysHelp is the bottom line in the list.
-const keysHelp = "↑↓/jk move · enter attach (ctrl+] comes back) or fold · ←→ fold · a answer · n new · / filter · w workspace · v view · s sort · S reverse · A archived · q quit"
+const keysHelp = "↑↓/jk move · enter attach (ctrl+] comes back) or fold · ←→ fold · a answer · n new · / filter · w workspace · v view · s sort · S reverse · A archived · T tailscale · q quit"
 
 // View draws the list in the whole terminal.
 func (m Model) View() tea.View {
@@ -36,15 +37,18 @@ func (m Model) render() string {
 	}
 	var b strings.Builder
 	b.WriteString(bold + m.title() + reset + "\n")
-	lines := m.lines(width)
+	lines, sel := m.lines(width), m.sel
+	if m.mode == modeTailnet {
+		lines, sel = m.tailnetLines(width)
+	}
 	// Room for the title, the status line and the keys.
 	room := len(lines)
 	if m.height > 0 {
 		room = max(m.height-3, 1)
 	}
 	first := 0
-	if m.sel >= room {
-		first = m.sel - room + 1
+	if sel >= room {
+		first = sel - room + 1
 	}
 	for i := first; i < len(lines) && i < first+room; i++ {
 		b.WriteString(lines[i] + "\n")
@@ -57,6 +61,9 @@ func (m Model) render() string {
 func (m Model) title() string {
 	if !m.loaded {
 		return "acmd · loading…"
+	}
+	if m.mode == modeTailnet {
+		return "acmd · Tailscale"
 	}
 	t := fmt.Sprintf("acmd · %d sessions", m.total)
 	if m.needYou > 0 {
@@ -83,6 +90,9 @@ func (m Model) title() string {
 	}
 	if m.filter != "" {
 		t += " · filter: " + m.filter
+	}
+	if ts := m.snap.Tailscale; ts != nil && ts.Enabled && ts.State == ipc.TailscaleNeedsLogin {
+		t += " · Tailscale: sign in (T)"
 	}
 	return t
 }
@@ -156,6 +166,8 @@ func (m Model) prompt() string {
 		return fmt.Sprintf("answer %s: press 1-%d (esc cancels)", m.name(m.item), len(m.item.Options))
 	case modeReply:
 		return "reply to " + m.name(m.item) + ": " + m.input + "▏ (enter sends, esc cancels)"
+	case modeTailnet:
+		return tailnetHelp
 	case modeNew:
 		where := "here"
 		if m.newOn != "" {

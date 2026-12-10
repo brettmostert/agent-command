@@ -69,7 +69,9 @@ type RemoteHost struct {
 	Address     string `json:"address"`
 	Fingerprint string `json:"fingerprint"`    // pinned
 	Cert        string `json:"cert,omitempty"` // the cert file it was pinned from
-	State       string `json:"state"`          // Host*
+	// Tailnet is a host reached through acmd's Tailscale node.
+	Tailnet bool   `json:"tailnet,omitempty"`
+	State   string `json:"state"` // Host*
 	// Error says what went wrong, for every state but idle, connecting and
 	// connected.
 	Error string `json:"error,omitempty"`

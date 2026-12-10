@@ -27,6 +27,7 @@ type fakeDaemon struct {
 	snap  ipc.Snapshot
 	calls []string
 	fail  error
+	peers []ipc.TailscalePeer // remote.tailscale.peers' answer
 }
 
 func (f *fakeDaemon) Call(op string, in, out any) error {
@@ -38,6 +39,10 @@ func (f *fakeDaemon) Call(op string, in, out any) error {
 	}
 	if f.fail != nil {
 		return f.fail
+	}
+	if op == ipc.OpTailscalePeers {
+		b, _ := json.Marshal(f.peers)
+		return json.Unmarshal(b, out)
 	}
 	b, _ := json.Marshal(in)
 	f.calls = append(f.calls, op+" "+string(b))
@@ -99,7 +104,7 @@ func newHarnessWith(t *testing.T, snap ipc.Snapshot, viewFile string) *harness {
 		h.execs = append(h.execs, c)
 		return nil
 	}
-	h.send(tea.WindowSizeMsg{Width: 160, Height: 30})
+	h.send(tea.WindowSizeMsg{Width: 180, Height: 30})
 	h.send(h.m.load()())
 	return h
 }

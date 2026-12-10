@@ -67,12 +67,21 @@ type PeerError struct {
 func (e *PeerError) Error() string { return e.Err.Error() }
 func (e *PeerError) Unwrap() error { return e.Err }
 
+// AddrOf is c's remote address, or "unknown" when it has none: a tailnet
+// connection that has already closed doesn't say.
+func AddrOf(c net.Conn) string {
+	if a := c.RemoteAddr(); a != nil {
+		return a.String()
+	}
+	return "unknown"
+}
+
 // Accept runs the host's side of a new connection: TLS, the client's hello,
 // cfg.Authorize and the welcome. Anything but StatusOK closes raw and returns
 // a *PeerError wrapping ErrPending, ErrUnauthorized or a *VersionError.
 func Accept(ctx context.Context, raw net.Conn, cfg ServerConfig) (*Conn, error) {
 	tc := tls.Server(raw, ServerTLS(cfg.Identity))
-	c, err := accept(ctx, tc, raw.RemoteAddr().String(), cfg)
+	c, err := accept(ctx, tc, AddrOf(raw), cfg)
 	if err != nil {
 		_ = tc.Close()
 	}
@@ -142,7 +151,7 @@ func Dial(ctx context.Context, addr string, id *identity.Identity, pinned string
 // as Dial does; raw is closed when it fails.
 func Handshake(ctx context.Context, raw net.Conn, id *identity.Identity, pinned string, me Hello) (*Conn, error) {
 	tc := tls.Client(raw, ClientTLS(id, pinned))
-	c, err := handshake(ctx, tc, raw.RemoteAddr().String(), me)
+	c, err := handshake(ctx, tc, AddrOf(raw), me)
 	if err != nil {
 		_ = tc.Close()
 	}

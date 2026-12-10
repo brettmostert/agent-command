@@ -112,7 +112,7 @@ Open them with ⇧⌘J, or **Scheduled** in the status bar.
   - **Appearance:** the theme, and the terminal's font and size.
   - **Keyboard:** the shortcuts list.
   - **Editor:** where `acmd` opens folders.
-  - **Remote:** Hosting, this Mac's identity, clients and known hosts for Remote sessions.
+  - **Remote:** Hosting, this Mac's identity, clients, Tailscale (to find and reach your other machines over your tailnet) and known hosts for Remote sessions.
   - **Advanced:** checking and repairing the setup, and the settings files.
 - **The settings file:** acmd's settings live in `~/.config/agent-command/config.toml`, which `acmd config show` lists and `acmd config set` changes (`acmd config set notify.cooldown 1m`). The daemon is the file's only writer and keeps its comments. A change, in the app, with `acmd` or by hand, applies straight away.
 - **Setup:** acmd sets itself up the first time its daemon starts, whether the app, the CLI or a hook starts it: it adds the Claude Code hooks and the service. `acmd init` does the same by hand.

@@ -309,6 +309,38 @@
       }
     }
   ],
+  "remote_hosts": [
+    {
+      "version": "v1",
+      "name": "studio",
+      "address": "10.0.0.2:7433",
+      "fingerprint": "SHA256:sssssssssssssssssssssssssssssssssssssssssss",
+      "state": "connected",
+      "sessions": 1
+    },
+    {
+      "version": "v2",
+      "name": "mini",
+      "address": "acmd-mini:7433",
+      "fingerprint": "SHA256:mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
+      "tailnet": true,
+      "state": "connecting",
+      "sessions": 0
+    }
+  ],
+  "tailscale": {
+    "enabled": true,
+    "state": "running",
+    "login": "you@example.com",
+    "tailnet": "example.com",
+    "name": "acmd-mac",
+    "dns_name": "acmd-mac.tail1234.ts.net",
+    "addresses": [
+      "100.64.0.1",
+      "fd7a:115c:a1e0::1"
+    ],
+    "key_expiry": "2027-05-19T09:00:00Z"
+  },
   "harnesses": [
     {
       "type": "harness",

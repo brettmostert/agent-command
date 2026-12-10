@@ -11,10 +11,15 @@ import (
 )
 
 // state is what Hosting keeps between runs that isn't config: the port the
-// fallback picked, so clients find it there next time, and pending requests.
+// fallback picked, so clients find it there next time, pending requests, and
+// the clients you revoked.
 type state struct {
 	Port     *rememberedPort      `json:"port,omitempty"`
 	Requests []*ipc.RemoteRequest `json:"requests,omitempty"`
+	// Revoked are the fingerprints of clients you revoked. One of them that
+	// connects through the tailnet leaves a request, as any unknown client
+	// does, even when it's the same Tailscale user.
+	Revoked []string `json:"revoked,omitempty"`
 }
 
 // rememberedPort is the port the fallback picked for a listen setting and

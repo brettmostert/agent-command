@@ -12,6 +12,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -27,6 +28,7 @@ import (
 	"github.com/brettmostert/agent-command/internal/ipc"
 	"github.com/brettmostert/agent-command/internal/remote/api"
 	"github.com/brettmostert/agent-command/internal/remote/identity"
+	"github.com/brettmostert/agent-command/internal/remote/tailnet"
 	"github.com/brettmostert/agent-command/internal/remote/wire"
 )
 
@@ -58,6 +60,18 @@ type Options struct {
 	OnConnect func(fingerprint, name string) (closed func())
 	// Listen opens a TCP listener (net.Listen by default).
 	Listen func(addr string) (net.Listener, error)
+	// Tailnet is acmd's Tailscale node: while it's on the tailnet, Hosting
+	// listens there too, on config.TailnetPort, and lets in a client of the
+	// same Tailscale user without a request. nil is none.
+	Tailnet Tailnet
+}
+
+// Tailnet is what Hosting needs of acmd's Tailscale node.
+type Tailnet interface {
+	Status() ipc.TailscaleStatus
+	Listen(port int) (net.Listener, error)
+	// WhoIs says who a connection from addr comes from.
+	WhoIs(ctx context.Context, addr string) (tailnet.Who, error)
 }
 
 // Host is Hosting. Its methods are safe to call at once.
@@ -75,6 +89,8 @@ type Host struct {
 	key         listenKey                 // what the listener was started with
 	id          *identity.Identity
 	ln          net.Listener
+	tln         net.Listener // on the tailnet
+	tlnName     string       // its node's name and port
 	since       time.Time
 	err         string
 	conns       map[*wire.Conn]*conn
@@ -98,6 +114,7 @@ type listenKey struct {
 type conn struct {
 	id    string
 	c     *wire.Conn
+	ln    net.Listener // the listener it came through
 	name  string
 	since time.Time
 }
@@ -209,6 +226,7 @@ func (h *Host) Apply(r config.Remote) {
 	h.remote = r
 	h.closeUnauthorizedLocked()
 	if h.closed || (key == h.key && h.err == "") {
+		h.applyTailnetLocked()
 		h.mu.Unlock()
 		h.changed()
 		return
@@ -237,12 +255,55 @@ func (h *Host) Apply(r config.Remote) {
 	if h.err != "" {
 		h.o.Log.Printf("remote: Hosting can't start: %s", h.err)
 	}
+	h.applyTailnetLocked()
 	h.mu.Unlock()
 	h.changed()
 }
 
-// stopLocked closes the listener and every connection (h.mu is held).
+// applyTailnetLocked listens on the tailnet while Hosting is on and the
+// Tailscale node runs, and stops when either doesn't (h.mu is held).
+func (h *Host) applyTailnetLocked() {
+	want := !h.closed && h.remote.Host.Enabled && h.id != nil && h.o.Tailnet != nil
+	var ts ipc.TailscaleStatus
+	if want {
+		ts = h.o.Tailnet.Status()
+		want = ts.State == ipc.TailscaleRunning
+	}
+	switch {
+	case want && h.tln == nil:
+		ln, err := h.o.Tailnet.Listen(config.TailnetPort)
+		if err != nil {
+			h.o.Log.Printf("remote: Hosting can't listen on the tailnet: %v", err)
+			return
+		}
+		h.tln, h.tlnName = ln, net.JoinHostPort(cmp.Or(ts.Name, "tailnet"), strconv.Itoa(config.TailnetPort))
+		h.o.Log.Printf("remote: Hosting on the tailnet at %s", h.tlnName)
+		id := h.id
+		h.wg.Go(func() { h.acceptLoop(ln, id) })
+	case !want && h.tln != nil:
+		h.stopTailnetLocked()
+	}
+}
+
+// stopTailnetLocked closes the tailnet listener and the connections that
+// came through it (h.mu is held).
+func (h *Host) stopTailnetLocked() {
+	if h.tln == nil {
+		return
+	}
+	_ = h.tln.Close()
+	h.o.Log.Printf("remote: stopped listening on the tailnet")
+	for c, cn := range h.conns {
+		if cn.ln == h.tln {
+			h.dropLocked(c)
+		}
+	}
+	h.tln, h.tlnName = nil, ""
+}
+
+// stopLocked closes the listeners and every connection (h.mu is held).
 func (h *Host) stopLocked() {
+	h.stopTailnetLocked()
 	if h.ln != nil {
 		_ = h.ln.Close()
 		h.o.Log.Printf("remote: stopped listening on %s", h.ln.Addr())
@@ -301,7 +362,7 @@ func (h *Host) acceptLoop(ln net.Listener, id *identity.Identity) {
 		select {
 		case h.sem <- struct{}{}:
 		default:
-			h.o.Log.Printf("remote: too many connections at once: closed one from %s", raw.RemoteAddr())
+			h.o.Log.Printf("remote: too many connections at once: closed one from %s", wire.AddrOf(raw))
 			_ = raw.Close()
 			continue
 		}
@@ -310,14 +371,20 @@ func (h *Host) acceptLoop(ln net.Listener, id *identity.Identity) {
 }
 
 func (h *Host) serve(raw net.Conn, ln net.Listener, id *identity.Identity) {
+	authorize := h.authorize
+	h.mu.Lock()
+	if ln == h.tln {
+		authorize = h.authorizeTailnet
+	}
+	h.mu.Unlock()
 	c, err := wire.Accept(h.ctx, raw, wire.ServerConfig{
 		Identity:  id,
 		Hello:     wire.Hello{Version: h.o.Version, Name: id.CommonName},
-		Authorize: h.authorize,
+		Authorize: authorize,
 	})
 	<-h.sem
 	if err != nil {
-		h.logRefusal(raw.RemoteAddr().String(), err)
+		h.logRefusal(wire.AddrOf(raw), err)
 		return
 	}
 	cn := h.register(c, ln)
@@ -356,11 +423,11 @@ func (h *Host) register(c *wire.Conn, ln net.Listener) *conn {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	ac, ok := h.authorizedLocked(c.Peer.Fingerprint)
-	if h.ln != ln || !ok {
+	if (ln != h.ln && ln != h.tln) || !ok {
 		return nil
 	}
 	h.connSeq++
-	cn := &conn{id: "c" + strconv.Itoa(h.connSeq), c: c, name: ac.Name, since: h.o.Now()}
+	cn := &conn{id: "c" + strconv.Itoa(h.connSeq), c: c, ln: ln, name: ac.Name, since: h.o.Now()}
 	h.conns[c] = cn
 	return cn
 }
@@ -427,6 +494,9 @@ func (h *Host) Status() ipc.RemoteStatus {
 		// As configured: Go shows 0.0.0.0 as [::], as it listens on IPv6 too.
 		ip, _, _ := net.SplitHostPort(hc.BindAddress())
 		s.Address = net.JoinHostPort(ip, strconv.Itoa(s.Port))
+	}
+	if h.tln != nil {
+		s.Listening, s.Tailnet = true, h.tlnName
 	}
 	if h.id != nil {
 		s.Fingerprint, s.Name, s.Cert = h.id.Fingerprint(), h.id.CommonName, h.id.CertPath

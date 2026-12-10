@@ -27,6 +27,7 @@ import (
 	"github.com/brettmostert/agent-command/internal/reconcile"
 	"github.com/brettmostert/agent-command/internal/remote/client"
 	"github.com/brettmostert/agent-command/internal/remote/host"
+	"github.com/brettmostert/agent-command/internal/remote/tailnet"
 	"github.com/brettmostert/agent-command/internal/store"
 	"github.com/brettmostert/agent-command/internal/term"
 	"github.com/brettmostert/agent-command/internal/transcript"
@@ -197,6 +198,7 @@ type Daemon struct {
 
 	remoteHooks remoteHooks    // remote.go
 	remote      *host.Host     // Hosting (hosting.go)
+	tailnet     *tailnet.Node  // acmd's Tailscale node (tailscale.go)
 	client      *client.Client // Remote hosts: sessions added from them (remotehosts.go)
 }
 
@@ -291,10 +293,13 @@ func Run(ctx context.Context, cfg Config) error {
 	if err := d.moveRemoteData(ctx); err != nil {
 		cfg.Log.Printf("config: %v", err)
 	}
+	d.startTailnet()
+	defer d.tailnet.Close()
 	d.startRemote()
 	defer d.remote.Close()
 	d.startRemoteHosts(ctx)
 	defer d.client.Close()
+	go d.applyTailnet()
 	d.startSettings(ctx)
 	d.startHealth(ctx)
 	d.startUpdates(ctx)
@@ -455,6 +460,9 @@ func (d *Daemon) run(ctx context.Context, req ipc.Request) (any, error) {
 	}
 	if isRemoteHostsOp(req.Op) {
 		return d.handleRemoteHosts(ctx, req)
+	}
+	if isTailscaleOp(req.Op) {
+		return d.handleTailscale(ctx, req)
 	}
 	if isRemoteOp(req.Op) {
 		return d.handleRemote(req)

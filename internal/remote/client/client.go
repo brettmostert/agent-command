@@ -79,6 +79,9 @@ type Options struct {
 	Socket func(id string) string
 	// Dial connects to a host (wire.Dial by default).
 	Dial func(ctx context.Context, addr string, id *identity.Identity, pinned string, hello wire.Hello) (*wire.Conn, error)
+	// Tailnet dials the hosts reached through acmd's Tailscale node. nil is
+	// none: those hosts can't be reached.
+	Tailnet Tailnet
 	// CheckPeer checks who connected to a local socket (peer.Check: the same
 	// user).
 	CheckPeer func(net.Conn) error

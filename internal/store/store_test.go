@@ -810,6 +810,7 @@ func TestNoDefaultGroupMigration(t *testing.T) {
 // undoWorkspaces takes a database back to before 0029, for the tests of
 // earlier migrations.
 var undoWorkspaces = []string{
+	`ALTER TABLE remote_hosts DROP COLUMN tailnet`,                                               // 0037
 	`ALTER TABLE sessions DROP COLUMN worktree`, `ALTER TABLE groups DROP COLUMN worktree_setup`, // 0033
 	`ALTER TABLE sessions DROP COLUMN parent_session`,   // 0034
 	`ALTER TABLE harnesses DROP COLUMN fanout_settings`, // 0036
