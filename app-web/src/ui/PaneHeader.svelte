@@ -18,7 +18,7 @@
 </script>
 
 {#snippet tag(label: string, id: string, title: string)}
-  <button class={["none", copied === id ? "green" : "dim"]} title="{title}: {id}. Click to copy it." onclick={() => copy(id)}>{copied === id ? "copied" : `${label} ${shortID(id).toLowerCase()}`}</button>
+  <button class={["cut tag", copied === id ? "green" : "dim"]} title="{title}: {id}. Click to copy it." onclick={() => copy(id)}>{copied === id ? "copied" : `${label} ${shortID(id).toLowerCase()}`}</button>
 {/snippet}
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -28,9 +28,9 @@
 }}>
   <Mark {session} />
   <span class="bold cut name">{nameOf(session)}</span>
-  <span class="dim none">{statusLine(session)}</span>
-  <span class="dim none">{app.harnessName(session)}</span>
-  {#if session.description}<span class="dim cut">{session.description}</span>{/if}
+  <span class="dim cut status" title={statusLine(session)}>{statusLine(session)}</span>
+  <span class="dim cut status">{app.harnessName(session)}</span>
+  {#if session.description}<span class="dim cut path">{session.description}</span>{/if}
   <span class="grow"></span>
   {@render tag("acmd", session.id, "acmd session ID")}
   {#if agent}{@render tag(agent.short, agent.id, agent.title)}{/if}
@@ -40,6 +40,10 @@
 
 <style>
   .bar { height: 22px; padding: 0 8px; border-bottom: 1px solid var(--line); flex: none; white-space: nowrap; overflow: hidden; }
+  /* In a narrow pane, the path goes first, then the ids and the status. The name is last.
+     Each is far from the next, so one goes before the next loses a letter. */
   .name { flex-shrink: 1; }
-  .path { flex-shrink: 20; }
+  .status { flex-shrink: 1e4; }
+  .tag { flex-shrink: 1e8; }
+  .path { flex-shrink: 1e12; }
 </style>
