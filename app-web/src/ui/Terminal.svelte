@@ -80,6 +80,10 @@
   /** Copy, paste and find, where the browser or the program would have the key. */
   function keys(e: KeyboardEvent): boolean {
     if (e.type !== "keydown" || !view) return true;
+    if (view.typeKey(e)) {
+      e.preventDefault(); // or the browser's keypress would be a Return too
+      return false;
+    }
     const held = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && e.shiftKey;
     if (!held) return true;
     const k = e.key.toLowerCase();
