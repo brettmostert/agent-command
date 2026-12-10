@@ -34,7 +34,7 @@ func TestAllow(t *testing.T) {
 		ipc.OpSnapshot: "", ipc.OpSessionScreen: "", ipc.MutRename: "", ipc.OpNew: "", ipc.OpJobSave: "",
 		ipc.OpInboxAnswer: "", ipc.OpConfigSet: "", ipc.MutPurge: "", ipc.OpRemoteScope: "", ipc.OpSubscribe: "",
 		ipc.OpSessionAttach: "",
-		ipc.OpEvent:         errcode.Forbidden, ipc.OpShutdown: errcode.Forbidden, ipc.OpWakeSet: errcode.Forbidden,
+		ipc.OpEvent:         errcode.Forbidden, ipc.OpShutdown: errcode.Forbidden, ipc.OpWakeSet: errcode.Forbidden, ipc.OpWakeAllow: errcode.Forbidden, ipc.OpThemes: errcode.Forbidden,
 		ipc.OpSpeechSay: errcode.Forbidden, ipc.OpRemoteHosts: errcode.Forbidden, ipc.OpRemoteCall: errcode.Forbidden,
 		ipc.OpRemoteNew: errcode.Forbidden,
 	} {

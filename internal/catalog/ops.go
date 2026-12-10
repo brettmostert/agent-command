@@ -34,7 +34,7 @@ func withOwnHosts(ops []Op) []Op {
 // client-only daemon the only sessions are a host's.
 var sessionOps = []string{ipc.OpEvent, ipc.OpNew, ipc.OpFanOutNew, ipc.OpFanOutAdd,
 	ipc.OpJobSave, ipc.OpJobCheck, ipc.OpJobPromptRead, ipc.OpJobPromptWrite, ipc.OpJobDelete, ipc.OpJobPause,
-	ipc.OpJobRun, ipc.OpJobRuns, ipc.OpHarnessSettings, ipc.OpWakeSet,
+	ipc.OpJobRun, ipc.OpJobRuns, ipc.OpHarnessSettings, ipc.OpWakeSet, ipc.OpWakeAllow,
 	ipc.OpFoldersRecent, ipc.OpFoldersList, ipc.OpFoldersMkdir,
 	ipc.OpHarnessAdd, ipc.OpHarnessUpdate, ipc.OpHarnessRemove,
 	ipc.OpRemoteStatus, ipc.OpRemoteHosting, ipc.OpRemoteReload, ipc.OpRemoteClients, ipc.OpRemoteRequests,
@@ -182,6 +182,11 @@ func localOps() []Op {
 		read(ipc.OpJobRuns, "Lists a job's runs, newest first.", host, ipc.JobRunsRequest{}, ipc.JobRunPage{}),
 		read(ipc.OpHarnessSettings, "Lists the settings a harness and its jobs take.", host, ipc.HarnessRef{}, []harness.Setting{}),
 		admin(ipc.OpWakeSet, "Turns waking the host for jobs on or off, checking the sudoers rule again.", host, ipc.WakeRef{}, ipc.WakeState{}).hostOnly(),
+		admin(ipc.OpWakeAllow, "Lets acmd wake this machine for jobs, or stops it: adds or removes its sudoers rule, asking for the password in a dialog on this machine's screen.",
+			host, ipc.WakeAllow{}, ipc.WakeState{}).hostOnly(),
+
+		// The web UI, on this machine's localhost.
+		read(ipc.OpWebStatus, "Returns the web UI's state: whether it's on, its address, and why it isn't listening.", host, nil, ipc.WebStatus{}),
 
 		// Hosting: this machine's listener for other acmds.
 		read(ipc.OpRemoteStatus, "Returns Hosting's state: whether it's on, where it listens, and why not.", host, nil, ipc.RemoteStatus{}),
@@ -252,6 +257,8 @@ func localOps() []Op {
 			entities, ipc.TakeOverRequest{}, ipc.Session{}).runsCode().retryable(),
 		read(ipc.OpSessionScreen, "Returns a session's screen and recent history as plain text: all of it, or its last lines. Sessions on this machine only, for now.",
 			entities, ipc.ScreenRequest{}, ipc.Screen{}),
+		act(ipc.OpSessionFile, "Saves a file on a session's machine, for its agent to read, and returns its path there: what the web UI does with one dropped on a terminal. Data is at most 512 KiB a request; send the path back with the next part. The file is deleted with the session.",
+			entities, ipc.SessionFile{}, ipc.SessionFileSaved{}),
 
 		// Speech: device ops, on this machine only.
 		act(ipc.OpSpeechSay, "Reads text aloud, and answers when it's done or stopped.", host, ipc.SpeechSay{}, nil).hostOnly(),
@@ -268,6 +275,8 @@ func localOps() []Op {
 			host, ipc.EditorOpen{}, nil).hostOnly().runsCode(),
 		admin(ipc.OpInit, "Sets acmd up as acmd init does: the agents' hooks, the settings, and the login shell's environment.",
 			host, nil, ipc.InitResult{}).runsCode(),
+		read(ipc.OpThemes, "Reads this machine's own Ghostty themes and settings, as they're written, for a client that draws terminals itself.",
+			host, nil, ipc.Themes{}).hostOnly(),
 		read(ipc.OpReportDetails, "Returns what a report adds about the host: its version, OS, and for a bug the end of its log, cleaned of secrets.",
 			host, ipc.ReportRequest{}, ipc.ReportDetails{}),
 		read(ipc.OpReportPage, "Makes the GitHub page for a report from its title and body, cleaned of secrets.",

@@ -109,6 +109,7 @@ func ListFolders(home string, p api.FolderPath) (api.FolderList, error) {
 	if parent := filepath.Dir(dir); parent != dir {
 		out.Parent = parent
 	}
+	out.Repo = repoOf(dir)
 	for _, e := range entries {
 		name := e.Name()
 		if hidden(name) && !p.Hidden {
@@ -142,6 +143,20 @@ func ListFolders(home string, p api.FolderPath) (api.FolderList, error) {
 	slices.SortFunc(out.Folders, byName)
 	slices.SortFunc(out.Files, byName)
 	return out, nil
+}
+
+// repoOf is the top folder of the git repo a folder is in, or "".
+func repoOf(dir string) string {
+	for {
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+			return dir
+		}
+		up := filepath.Dir(dir)
+		if up == dir {
+			return ""
+		}
+		dir = up
+	}
 }
 
 func (a *API) mkdir(_ context.Context, c *wire.Call) (any, error) {

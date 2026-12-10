@@ -30,6 +30,8 @@ nonisolated struct AcmdSettings: Equatable {
         var clearAfter = "336h"
         var worktreesFolder = ""
         var worktreesSetup = ""
+        var webEnabled = false
+        var webPort = WebState.defaultPort
 
         enum CodingKeys: String, CodingKey {
             case agentRemoteControl = "agent_remote_control"
@@ -43,6 +45,7 @@ nonisolated struct AcmdSettings: Equatable {
             case hostCert = "remote.host.cert", clientCert = "remote.client.cert"
             case clearAfter = "archive.clear_after"
             case worktreesFolder = "worktrees.folder", worktreesSetup = "worktrees.setup"
+            case webEnabled = "web.enabled", webPort = "web.port"
         }
 
         init() {}
@@ -75,6 +78,8 @@ nonisolated struct AcmdSettings: Equatable {
             clearAfter = try c.decodeIfPresent(String.self, forKey: .clearAfter) ?? d.clearAfter
             worktreesFolder = try c.decodeIfPresent(String.self, forKey: .worktreesFolder) ?? d.worktreesFolder
             worktreesSetup = try c.decodeIfPresent(String.self, forKey: .worktreesSetup) ?? d.worktreesSetup
+            webEnabled = try c.decodeIfPresent(Bool.self, forKey: .webEnabled) ?? d.webEnabled
+            webPort = try c.decodeIfPresent(Int.self, forKey: .webPort) ?? d.webPort
         }
     }
 

@@ -48,6 +48,11 @@ private func fixture(_ name: String) throws -> Data {
     #expect(harnesses[1].fanOutSettings == ["model": ["opus"], "permission-mode": ["auto"]] && harnesses[0].fanOutSettings.isEmpty)
     #expect(api.harnessID == "h-work" && api.harnessKind == "claude" && sessions[2].harnessKind == "terminal")
 
+    // The web UI.
+    let web = try #require(snap.web)
+    #expect(web == WebState(enabled: true, listening: true, port: 7434, url: "http://localhost:7434"))
+    #expect(web.line == "On, at http://localhost:7434" && web.page?.port == 7434)
+
     let groups = try #require(snap.groups)
     #expect(groups[0] == SessionGroup(id: "g1", name: "Backend", color: "blue", order: 10, workspaceID: "local"))
     #expect(groups[1].workspaceID == "w2" && groups[1].workspaceKey == Workspace.key("", "w2"))

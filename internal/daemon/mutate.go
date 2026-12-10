@@ -65,7 +65,7 @@ func (d *Daemon) snapshot(ctx context.Context, clientID string) (ipc.Snapshot, e
 		Sets:       append(wireSets(sets), tree.Sets...), Notices: d.notices(), Inbox: d.withHostInbox(queue),
 		Jobs: jobs, Wake: wake, Remote: remote, RemoteHosts: d.remoteHosts(), Tailscale: tailscale, Harnesses: d.harnesses(ctx).Harnesses,
 		Settings: config.Values(d.config()), Health: d.health(sessions, jobs, wake, remote, tailscale), Dismissed: dismissed,
-		Features: d.features(), Update: d.update(), Speech: d.speechStatus()}, nil
+		Features: d.features(), Update: d.update(), Speech: d.speechStatus(), Web: d.webStatus()}, nil
 }
 
 // mutate applies one client change. It returns a value for group.create.

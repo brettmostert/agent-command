@@ -70,6 +70,7 @@ const (
 	OpJobRun        = "job.run"        // runs it now (JobRef.ID) → core.JobRun
 	OpJobRuns       = "job.runs"       // its runs, newest first (JobRunsRequest) → JobRunPage
 	OpWakeSet       = "wake.set"       // wakes the host for every job or not (WakeRef), checking the sudoers rule again → WakeState
+	OpWakeAllow     = "wake.allow"     // adds or removes the sudoers rule that lets acmd wake this machine, asking for the password on its screen (WakeAllow) → WakeState
 	// Remote sessions: Hosting, this machine's listener for other acmds.
 	OpRemoteStatus     = "remote.status"              // → RemoteStatus
 	OpRemoteHosting    = "remote.hosting"             // turns Hosting on or off (RemoteRef.Enabled) → RemoteStatus
@@ -210,6 +211,13 @@ type WakeRef struct {
 	All bool `json:"all"`
 }
 
+// WakeAllow adds the sudoers rule that lets acmd wake this machine, or removes
+// it. With On, All wakes it for every job, not only those set to.
+type WakeAllow struct {
+	On  bool `json:"on"`
+	All bool `json:"all,omitempty"`
+}
+
 // WakeState is waking the host for jobs: whether acmd may (its sudoers rule is
 // in place), whether every job wakes it, and the wake it set.
 type WakeState struct {
@@ -280,6 +288,8 @@ type Snapshot struct {
 	Features *Features `json:"features,omitempty"`
 	// Update is this daemon's version, and a newer release if there is one.
 	Update *Update `json:"update,omitempty"`
+	// Web is the web UI: whether it's on, and its address.
+	Web *WebStatus `json:"web,omitempty"`
 	// Speech is how reading aloud stands on this machine.
 	Speech *SpeechState `json:"speech,omitempty"`
 }
@@ -525,8 +535,8 @@ type FanOutNewRequest struct {
 	// Worktree gives each session its own git worktree of Dir's repo: nil is
 	// on when Dir is in a git repo.
 	Worktree *bool `json:"worktree,omitempty"`
-	// WorktreeFolder is where its worktrees go: a folder, "beside" the repo
-	// or "inside" it. "" is the worktrees.folder setting.
+	// WorktreeFolder is where its worktrees go: a folder, "beside" the repo,
+	// "inside" it, or "state", acmd's state folder. "" is the worktrees.folder setting.
 	WorktreeFolder string `json:"worktree_folder,omitempty"`
 	// GroupID is the top-level group or folder it goes in: "" the top of
 	// WorkspaceID ("" the default).
@@ -664,6 +674,7 @@ const (
 	KindLinux    = "linux"
 	KindWindows  = "windows"
 	KindTerminal = "terminal" // acmd attach, acmd watch and the terminal UI
+	KindWeb      = "web"      // the web UI, in a browser on this machine
 	KindAndroid  = "android"
 	KindCLI      = "cli"
 	// KindMachine is a paired machine, as its host sees it: its daemon stands
@@ -1021,6 +1032,35 @@ type Screen struct {
 	// Lines cut it.
 	Lines int `json:"lines"`
 	Total int `json:"total"`
+}
+
+// OpSessionFile saves a file on a session's machine (SessionFile →
+// SessionFileSaved), for a client that can't name one there: the web UI, when
+// you drop or paste a file on a terminal. It goes with the session.
+const OpSessionFile = "session.file"
+
+// SessionFileChunk is the most of a file one request carries, and
+// SessionFileMax the most a file may have.
+const (
+	SessionFileChunk = 512 << 10
+	SessionFileMax   = 50 << 20
+)
+
+// SessionFile is a file, or the next part of one: the first request names it,
+// and those after it send the path the first returned.
+type SessionFile struct {
+	Host string `json:"host,omitempty"` // the session's host; "" for this machine
+	ID   string `json:"id"`
+	// Name is the file's own name, without folders.
+	Name string `json:"name,omitempty"`
+	// Path adds Data to the end of a file saved for this session.
+	Path string `json:"path,omitempty"`
+	Data []byte `json:"data"`
+}
+
+// SessionFileSaved is where the file is, on the session's machine.
+type SessionFileSaved struct {
+	Path string `json:"path"`
 }
 
 // OpSessionTakeOver continues a session's work in another session

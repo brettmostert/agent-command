@@ -3,7 +3,7 @@
 > [!WARNING]
 > **Very early development: not even beta yet.** Expect rough edges, missing pieces and breaking changes between releases, with no upgrade path kept for old versions. Don't rely on it for anything important yet.
 
-Run Claude Code and Antigravity sessions, and terminals, side by side, in a native macOS app built on [libghostty](https://github.com/ghostty-org/ghostty). Sessions run in a daemon, so they keep running when you close a pane or quit the app. Each one shows its live status: busy, waiting on you, done, paused or error.
+Run Claude Code and Antigravity sessions, and terminals, side by side, in a native macOS app built on [libghostty](https://github.com/ghostty-org/ghostty), or in your browser. Sessions run in a daemon, so they keep running when you close a pane or quit the app. Each one shows its live status: busy, waiting on you, done, paused or error.
 
 ![Agent Command: groups and folders in the sidebar, a Claude session and a terminal split side by side](docs/images/demo.png)
 
@@ -76,11 +76,15 @@ Run Claude Code and Antigravity sessions, and terminals, side by side, in a nati
 - **Release notes:** after an update, the app shows what changed once, with a link to each change's PR, and says first what to expect when a release breaks something. Help → Release Notes opens them again, and `acmd release-notes` prints them anywhere.
 - **Bug reports:** open a filled-in GitHub issue, with a scrubbed daemon log if you choose.
 
+**The web UI**
+
+- Agent Command in a browser on this machine: sessions and their terminals, the Inbox, scheduled jobs, Settings and your Remote hosts. Turn it on with `acmd web on`, and open it with `acmd web open`. See [The web UI](#the-web-ui).
+
 **Platforms**
 
-- **macOS:** the app and acmd.
-- **Linux and WSL2:** acmd and its terminal UI. A GTK4 Linux UI can be [built from source](#the-linux-ui).
-- **Windows:** acmd as a client only: it connects to hosts, but runs no sessions.
+- **macOS:** the app, the web UI and acmd.
+- **Linux and WSL2:** acmd, its terminal UI and the web UI. A GTK4 Linux UI can be [built from source](#the-linux-ui).
+- **Windows:** acmd as a client only: it connects to hosts, but runs no sessions. The web UI shows those hosts' sessions.
 
 ## Remote sessions
 
@@ -89,6 +93,24 @@ Pair another Agent Command with this one, and it shows this Mac's sessions, grou
 To reach your machines from anywhere, acmd has Tailscale built in: turn it on (Settings → Remote → Tailscale, or `acmd remote tailscale on`) and sign in once on each machine, as the same Tailscale account. Your machines then find each other, one click adds a host, and a host lets in your own machines without a request. There's nothing else to install, and no port to open.
 
 [docs/remote-sessions.md](docs/remote-sessions.md) has a quick start for a local network, guides for the internet through Tailscale or Cloudflare Tunnel, your own certs, the security notes, every `acmd remote` command and exit code, and troubleshooting. Remote sessions are separate from Agent Remote Control, which is for claude.ai, the Claude app and Antigravity.
+
+## The web UI
+
+The web UI does in a browser what the Mac app does in its window. acmd's daemon serves it, so there's nothing more to install. It's off by default:
+
+```sh
+acmd web on               # at http://localhost:7434, until you turn it off
+acmd web on --port 8080   # on another port
+acmd web open             # open it in your browser
+acmd web                  # is it on, and where
+acmd web off
+```
+
+Settings → Web UI does the same in the Mac app. If another program has the port, the web UI doesn't start and says so: it never moves to another port by itself.
+
+It's only for this machine, and only for you. It listens on localhost, there's no sign-in, and it refuses programs of other accounts and every other website. Sessions on your Remote hosts are in it too, through the daemon here. To use a machine's web UI from another one, [tunnel to it with SSH](docs/remote-sessions.md#a-hosts-web-ui-over-ssh).
+
+Its shortcuts are its own, as browsers keep keys such as ⌘T and ⌘W for themselves: most are Alt+Shift and a letter. Alt+Shift+/ lists them, and you can change each one. [docs/features.md](docs/features.md#the-web-ui) has what differs from the Mac app.
 
 ## Scripting with acmd
 
@@ -300,13 +322,14 @@ The app runs `/opt/homebrew/bin/acmd`, or the acmd that opens it (`acmd`).
 
 ## Development
 
-Requires Go (version from `go.mod`), Xcode, and the Zig version Ghostty's pinned release asks for.
+Requires Go (version from `go.mod`), Xcode, and the Zig version Ghostty's pinned release asks for. The web UI's page needs Node (version from `app-web/.node-version`): without it, acmd still builds, and its web UI says it has no page.
 
 ```sh
 make help                # list targets
 make ci                  # lint, test (race + coverage), vuln, build
 scripts/build-ghostty.sh # build libghostty once
 make app                 # build "dist/Agent Command.app"
+make web                 # build the web UI's page, which acmd embeds
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow and release process.

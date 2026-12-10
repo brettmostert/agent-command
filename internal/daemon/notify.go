@@ -134,6 +134,7 @@ func (d *Daemon) addNotice(no ipc.Notice) {
 // Call with d.mu held.
 func (d *Daemon) forget(id string) {
 	d.dropPrompt(id)
+	d.dropFiles(id)
 	if n := d.notify; n != nil {
 		delete(n.busySince, id)
 		delete(n.last, id)

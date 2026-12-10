@@ -172,6 +172,12 @@ var Specs = []Spec{
 		Description: "Look for newer releases of acmd every few hours. Off makes no request at all.",
 		get:         func(c Config) any { return c.Updates.Check }},
 
+	{Key: "web.enabled", Type: TypeBool, Default: false, Where: WhereDevice,
+		Description: "The web UI: use Agent Command in a browser on this machine. Only programs of your own account can connect to it.",
+		get:         func(c Config) any { return c.Web.Enabled }},
+	{Key: "web.port", Type: TypeInt, Default: DefaultWebPort, Min: num(1), Max: num(65535), Where: WhereDevice,
+		Description: "The web UI's port on localhost.", get: func(c Config) any { return c.Web.Port }},
+
 	{Key: "remote.new_sessions_remote", Type: TypeBool, Default: false, Where: WhereHost,
 		Description: "Whether a new session is Remote unless it says otherwise.",
 		get:         func(c Config) any { return c.Remote.NewSessionsRemote }},

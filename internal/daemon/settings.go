@@ -67,6 +67,9 @@ func (d *Daemon) followSettings() {
 	if d.client != nil {
 		_ = d.client.Reload()
 	}
+	if d.web != nil {
+		d.web.Reload()
+	}
 }
 
 // configState is config.get's answer.

@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -209,6 +210,18 @@ func (d *Daemon) wakeState(ctx context.Context) *ipc.WakeState {
 	d.wake.mu.Lock()
 	defer d.wake.mu.Unlock()
 	return &ipc.WakeState{Allowed: d.wake.allowed, All: all == "1", Next: d.wake.at, Error: d.wake.lastErr}
+}
+
+// allowWake adds or removes the rule that lets acmd wake this machine, then
+// turns waking on or off to match. The password is asked for on its screen.
+func (d *Daemon) allowWake(ctx context.Context, w ipc.WakeAllow) (*ipc.WakeState, error) {
+	if d.cfg.Waker == nil || d.cfg.AllowWake == nil {
+		return nil, &codedError{code: ipc.CodeNotSupported, err: errors.New("acmd can't wake this machine")}
+	}
+	if err := d.cfg.AllowWake(ctx, w.On); err != nil {
+		return nil, err
+	}
+	return d.setWake(ctx, ipc.WakeRef{All: w.On && w.All})
 }
 
 // setWake turns waking for every job on or off, checks the rule again and

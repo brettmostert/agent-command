@@ -93,6 +93,7 @@ func sampleSnapshot() Snapshot {
 		Health:   []Health{{ID: "hooks", Severity: HealthWarning, Title: "Claude's hooks aren't installed", Fix: &HealthFix{Op: OpInit}}},
 		Features: &Features{Host: HostFeatures{OS: "darwin", HarnessKinds: []string{"claude", "terminal"}, Sessions: true, Wake: true}, Device: DeviceFeatures{Speech: true}},
 		Speech:   &SpeechState{Supported: true, Enabled: true, Installed: true, Voice: "af_bella"},
+		Web:      &WebStatus{Enabled: true, Listening: true, Port: 7434, URL: "http://localhost:7434"},
 		// Known hosts: one on the network, one reached through the tailnet.
 		RemoteHosts: []RemoteHost{
 			{Version: "v1", Name: "studio", Address: "10.0.0.2:7433", Fingerprint: "SHA256:" + strings.Repeat("s", 43), State: HostConnected, Sessions: 1},

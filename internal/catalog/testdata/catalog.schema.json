@@ -1475,6 +1475,22 @@
       }
     },
     {
+      "name": "session.file",
+      "description": "Saves a file on a session's machine, for its agent to read, and returns its path there: what the web UI does with one dropped on a terminal. Data is at most 512 KiB a request; send the path back with the next part. The file is deleted with the session.",
+      "scope": "act",
+      "kind": "change",
+      "grant": "entities",
+      "transport": {
+        "op": "session.file"
+      },
+      "input": {
+        "$ref": "#/$defs/ipc.SessionFile"
+      },
+      "output": {
+        "$ref": "#/$defs/ipc.SessionFileSaved"
+      }
+    },
+    {
       "name": "session.finish",
       "description": "Stops a session's agent and marks it finished.",
       "scope": "act",
@@ -1827,6 +1843,38 @@
       }
     },
     {
+      "name": "themes",
+      "description": "Reads this machine's own Ghostty themes and settings, as they're written, for a client that draws terminals itself.",
+      "scope": "read",
+      "kind": "read",
+      "grant": "host",
+      "host_only": true,
+      "transport": {
+        "op": "themes"
+      },
+      "output": {
+        "$ref": "#/$defs/ipc.Themes"
+      }
+    },
+    {
+      "name": "wake.allow",
+      "description": "Lets acmd wake this machine for jobs, or stops it: adds or removes its sudoers rule, asking for the password in a dialog on this machine's screen.",
+      "scope": "admin",
+      "kind": "change",
+      "grant": "host",
+      "host_only": true,
+      "needs_sessions": true,
+      "transport": {
+        "op": "wake.allow"
+      },
+      "input": {
+        "$ref": "#/$defs/ipc.WakeAllow"
+      },
+      "output": {
+        "$ref": "#/$defs/ipc.WakeState"
+      }
+    },
+    {
       "name": "wake.set",
       "description": "Turns waking the host for jobs on or off, checking the sudoers rule again.",
       "scope": "admin",
@@ -1858,6 +1906,19 @@
       },
       "output": {
         "$ref": "#/$defs/ipc.WatchResponse"
+      }
+    },
+    {
+      "name": "web.status",
+      "description": "Returns the web UI's state: whether it's on, its address, and why it isn't listening.",
+      "scope": "read",
+      "kind": "read",
+      "grant": "host",
+      "transport": {
+        "op": "web.status"
+      },
+      "output": {
+        "$ref": "#/$defs/ipc.WebStatus"
       }
     },
     {
@@ -2063,6 +2124,9 @@
             "$ref": "#/$defs/api.Folder"
           },
           "type": "array"
+        },
+        "repo": {
+          "type": "string"
         }
       },
       "type": "object",
@@ -4603,6 +4667,42 @@
         "archived_at"
       ]
     },
+    "ipc.SessionFile": {
+      "properties": {
+        "host": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "data": {
+          "type": "string",
+          "contentEncoding": "base64"
+        }
+      },
+      "type": "object",
+      "required": [
+        "id",
+        "data"
+      ]
+    },
+    "ipc.SessionFileSaved": {
+      "properties": {
+        "path": {
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "required": [
+        "path"
+      ]
+    },
     "ipc.SessionFilter": {
       "properties": {
         "on": {
@@ -4796,6 +4896,9 @@
         },
         "update": {
           "$ref": "#/$defs/ipc.Update"
+        },
+        "web": {
+          "$ref": "#/$defs/ipc.WebStatus"
         },
         "speech": {
           "$ref": "#/$defs/ipc.SpeechState"
@@ -5026,6 +5129,38 @@
         "id"
       ]
     },
+    "ipc.ThemeFile": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "required": [
+        "name",
+        "text"
+      ]
+    },
+    "ipc.Themes": {
+      "properties": {
+        "themes": {
+          "items": {
+            "$ref": "#/$defs/ipc.ThemeFile"
+          },
+          "type": "array"
+        },
+        "config": {
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "required": [
+        "themes"
+      ]
+    },
     "ipc.Transcript": {
       "properties": {
         "id": {
@@ -5105,6 +5240,20 @@
         "current"
       ]
     },
+    "ipc.WakeAllow": {
+      "properties": {
+        "on": {
+          "type": "boolean"
+        },
+        "all": {
+          "type": "boolean"
+        }
+      },
+      "type": "object",
+      "required": [
+        "on"
+      ]
+    },
     "ipc.WakeRef": {
       "properties": {
         "all": {
@@ -5162,6 +5311,31 @@
       "type": "object",
       "required": [
         "rev"
+      ]
+    },
+    "ipc.WebStatus": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "listening": {
+          "type": "boolean"
+        },
+        "port": {
+          "type": "integer"
+        },
+        "url": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "required": [
+        "enabled",
+        "listening",
+        "port"
       ]
     },
     "ipc.Workspace": {

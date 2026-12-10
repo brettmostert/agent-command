@@ -131,6 +131,9 @@ func (d *Daemon) health(sessions []*core.Session, jobs []*core.Job, wake *ipc.Wa
 	if r := hostingHealth(sessions, remote); r != nil {
 		out = append(out, *r)
 	}
+	if w := webHealth(d.webStatus()); w != nil {
+		out = append(out, *w)
+	}
 	if ts := tailscaleHealth(tailscale); ts != nil {
 		out = append(out, *ts)
 	}
@@ -273,7 +276,7 @@ func (d *Daemon) setDismissed(ctx context.Context, clientID string, ids []string
 
 func isHealthOp(op string) bool {
 	switch op {
-	case ipc.OpHealthDismiss, ipc.OpHealthRestore, ipc.OpInit, ipc.OpReportDetails, ipc.OpReportPage, ipc.OpDoctor, ipc.OpEditorOpen:
+	case ipc.OpHealthDismiss, ipc.OpHealthRestore, ipc.OpInit, ipc.OpReportDetails, ipc.OpReportPage, ipc.OpDoctor, ipc.OpEditorOpen, ipc.OpThemes:
 		return true
 	}
 	return false
@@ -310,6 +313,8 @@ func (d *Daemon) handleHealth(ctx context.Context, req ipc.Request) (any, error)
 			return nil, &codedError{code: ipc.CodeNotSupported, err: errors.New("this daemon can't check acmd's setup: run acmd doctor")}
 		}
 		return d.cfg.Doctor(ctx), nil
+	case ipc.OpThemes:
+		return d.themes(), nil
 	case ipc.OpEditorOpen:
 		r, err := decode[ipc.EditorOpen](req.Data)
 		if err != nil {

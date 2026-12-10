@@ -7,7 +7,8 @@
 #                                         (run scripts/build-ghostty.sh first)
 #   pack-acmd.sh <version> <dist> <from>  macOS: packs the signed acmd and speech
 #                                         engine scripts/build-app.sh built in <from>
-# Either way it checks that acmd names the version and keeps the exact screen.
+# Either way it checks that acmd names the version, keeps the exact screen and
+# has its web UI.
 set -euo pipefail
 
 [[ $# -eq 2 || $# -eq 3 ]] || { sed -n '6,10p' "$0" >&2; exit 2; }
@@ -54,6 +55,7 @@ darwin)
 	exit 1
 	;;
 esac
+"$root/scripts/check-web.sh" "$stage/bin/acmd"
 cp "$stage/bin/acmd" "$stage/bin/agent-command"
 rm -rf "$stage/out"
 

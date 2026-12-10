@@ -51,10 +51,17 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: app-web/.node-version
+          package-manager-cache: false
       - name: lint the macOS build
         run: make lint CHECK_GOOS=darwin
       - name: lint the Windows build
         run: make lint CHECK_GOOS=windows
+      # Here, not in a job of its own: this one is required.
+      - name: check and test the web UI
+        run: make test-web
 
   swift:
     runs-on: macos-26
@@ -91,10 +98,16 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: app-web/.node-version
+          package-manager-cache: false
       - name: scan the macOS build for known vulnerabilities
         run: make vuln CHECK_GOOS=darwin
       - name: scan the history for secrets
         run: make secrets
+      - name: scan the web UI's packages for known vulnerabilities
+        run: make vuln-web
 
   # The fuzz targets are plain Go with no build tags, so they don't need a Mac.
   fuzz:
@@ -217,6 +230,10 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: app-web/.node-version
+          package-manager-cache: false
       # No Zig cache: it saves about 400 MB under a new key every run, which filled
       # the repo's 10 GB of caches and pushed out the ones that matter (Ghostty's,
       # cached below). The Ghostty build is what Zig's cache would have saved.
@@ -303,6 +320,10 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: app-web/.node-version
+          package-manager-cache: false
       # No Zig cache: it saves about 400 MB under a new key every run, which filled
       # the repo's 10 GB of caches and pushed out the ones that matter (Ghostty's,
       # cached below). The Ghostty build is what Zig's cache would have saved.

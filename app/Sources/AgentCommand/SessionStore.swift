@@ -44,6 +44,8 @@ final class SessionStore {
     var jobs: [Job] = []
     /// Waking the Mac for jobs; nil when the daemon can't.
     var wake: WakeState?
+    /// The web UI; nil when the daemon has none.
+    var web: WebState?
     /// The groups sessions can go in, in order.
     var groups: [SessionGroup] = []
     /// Every group, archived ones too, for the Archived section.
@@ -778,6 +780,7 @@ final class SessionStore {
             let jobs = snapshot.jobs ?? []
             if jobs != self.jobs { self.jobs = jobs }
             if snapshot.wake != self.wake { self.wake = snapshot.wake }
+            if snapshot.web != self.web { self.web = snapshot.web }
             let all = snapshot.groups ?? []
             if all != self.allGroups { self.allGroups = all }
             let spaces = snapshot.workspaces ?? []

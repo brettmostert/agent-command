@@ -26,11 +26,18 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: app-web/.node-version
+          package-manager-cache: false
       - name: scan the macOS build
         run: make vuln CHECK_GOOS=darwin
       - name: scan the Linux build
         if: ${{ !cancelled() }}
         run: make vuln
+      - name: scan the web UI's packages
+        if: ${{ !cancelled() }}
+        run: make vuln-web
       - name: open an issue when a scan fails
         if: failure()
         env:
@@ -43,5 +50,5 @@ jobs:
             gh issue comment "$open" --repo "$GITHUB_REPOSITORY" --body "It failed again: $run_url"
           else
             gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" \
-              --body "govulncheck reported a known vulnerability in code we call, or couldn't run. See $run_url. Run \`make vuln\` and \`make vuln CHECK_GOOS=darwin\` to see it locally."
+              --body "govulncheck or npm audit reported a known vulnerability, or couldn't run. See $run_url. Run \`make vuln\`, \`make vuln CHECK_GOOS=darwin\` and \`make vuln-web\` to see it locally."
           fi

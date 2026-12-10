@@ -46,6 +46,13 @@ else
 BUILD_CGO    := 1
 endif
 
+# Without Node, acmd still builds: its web UI then says it has no page. The
+# release's packing refuses such a build (scripts/check-web.sh).
+ifneq ($(shell command -v npm 2>/dev/null),)
+BUILD_WEB     := web
+CI_WEB_CHECKS := test-web
+endif
+
 # Coverage gates: all code, internal/core and internal/remote.
 COVER_MIN_TOTAL  := 60
 COVER_MIN_CORE   := 80
@@ -201,9 +208,35 @@ endif
 endif
 
 .PHONY: ci
-ci: lint secrets test $(CI_DARWIN_CHECKS) $(CI_GHOSTTY_CHECKS) vuln build ## Everything CI checks on a PR (the Ghostty tests once scripts/build-ghostty.sh has run)
+ci: lint secrets test $(CI_WEB_CHECKS) $(CI_DARWIN_CHECKS) $(CI_GHOSTTY_CHECKS) vuln build ## Everything CI checks on a PR (the Ghostty tests once scripts/build-ghostty.sh has run)
+
+# The web UI (app-web), which acmd embeds from internal/web/dist. npm ci
+# installs exactly what package-lock.json names, and runs no package's scripts.
+WEB := $(CURDIR)/app-web
+WEB_DIST := $(CURDIR)/internal/web/dist
+WEB_SOURCES := $(shell find app-web/src app-web/public app-web/index.html app-web/vite.config.ts app-web/package-lock.json -type f 2>/dev/null)
+
+$(WEB)/node_modules/.package-lock.json: $(WEB)/package.json $(WEB)/package-lock.json
+	cd $(WEB) && npm ci --ignore-scripts --no-audit --no-fund
+	touch $@
+
+.PHONY: test-web
+test-web: $(WEB)/node_modules/.package-lock.json ## Check the web UI's types, and run its tests and coverage gate (needs Node)
+	cd $(WEB) && npm run types:check && npm run check && npm test
+
+.PHONY: vuln-web
+vuln-web: $(WEB)/node_modules/.package-lock.json ## Scan the packages the web UI's page has in it for known vulnerabilities
+	cd $(WEB) && npm audit --omit=dev
 
 ##@ Build & release
+
+$(WEB_DIST)/index.html: $(WEB)/node_modules/.package-lock.json $(WEB_SOURCES)
+	cd $(WEB) && npm run build
+	touch $(WEB_DIST)/.keep $@
+
+.PHONY: web
+web: $(WEB_DIST)/index.html ## Build the web UI's page, for acmd to embed (needs Node)
+
 
 .PHONY: speech-helper
 # With SPEECH_CACHE set (CI restores it, keyed on the helper's sources and
@@ -250,7 +283,7 @@ linux-ui: ## Build ./dist/agent-command-ui (needs GTK4, libadwaita, vte4)
 	CGO_ENABLED=1 go build -trimpath -ldflags '$(LDFLAGS)' -o $(DIST)/agent-command-ui ./cmd/agent-command-ui
 
 .PHONY: build
-build: ## Build ./dist/agent-command (+ acmd symlink, + acmd-speech on macOS) for this machine
+build: $(BUILD_WEB) ## Build ./dist/agent-command (+ acmd symlink, + acmd-speech on macOS) for this machine
 	mkdir -p $(DIST)
 	CGO_ENABLED=$(BUILD_CGO) go build -trimpath -tags '$(BUILD_TAGS)' -ldflags '$(LDFLAGS) $(STATIC_FLAGS)' -o $(DIST)/agent-command ./cmd/agent-command
 	ln -sf agent-command $(DIST)/acmd
@@ -266,7 +299,7 @@ endif
 # window. Cross-compiled with cgo off: no libghostty-vt, which only hosts need.
 WINDOWS_ARCH ?= amd64
 .PHONY: build-windows
-build-windows: ## Build ./dist/windows-<arch>/acmd.exe and acmdw.exe (WINDOWS_ARCH=amd64|arm64)
+build-windows: $(BUILD_WEB) ## Build ./dist/windows-<arch>/acmd.exe and acmdw.exe (WINDOWS_ARCH=amd64|arm64)
 	mkdir -p $(DIST)/windows-$(WINDOWS_ARCH)
 	GOOS=windows GOARCH=$(WINDOWS_ARCH) CGO_ENABLED=0 go build -trimpath -ldflags '$(LDFLAGS)' -o $(DIST)/windows-$(WINDOWS_ARCH)/acmd.exe ./cmd/agent-command
 	GOOS=windows GOARCH=$(WINDOWS_ARCH) CGO_ENABLED=0 go build -trimpath -ldflags '-s -w -H=windowsgui' -o $(DIST)/windows-$(WINDOWS_ARCH)/acmdw.exe ./cmd/acmdw

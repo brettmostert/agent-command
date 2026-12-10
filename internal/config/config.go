@@ -37,7 +37,17 @@ type Config struct {
 	Inbox          Inbox     `toml:"inbox"`
 	Archive        Archive   `toml:"archive"`
 	Worktrees      Worktrees `toml:"worktrees"`
+	Web            Web       `toml:"web"`
 }
+
+// Web is the [web] section: the web UI, which the daemon serves on localhost.
+type Web struct {
+	Enabled bool `toml:"enabled"`
+	Port    int  `toml:"port"`
+}
+
+// DefaultWebPort is the web UI's port unless the user picks another.
+const DefaultWebPort = 7434
 
 // Worktrees is the [worktrees] section: the git worktrees acmd makes for
 // sessions.
@@ -170,6 +180,7 @@ func Default() Config {
 		Speech:  Speech{Voice: "af_heart:0.6,af_bella:0.4", Speed: 1.0},
 		Remote:  DefaultRemote(),
 		Updates: Updates{Check: true},
+		Web:     Web{Port: DefaultWebPort},
 	}
 }
 
@@ -270,6 +281,13 @@ speed = 1.0
 # Look for newer releases of acmd every few hours, and say when there is one.
 # Off makes no request at all.
 check = true
+
+[web]
+# The web UI: Agent Command in a browser on this machine, at
+# http://localhost:7434. acmd web on turns it on. Only programs of your own
+# account on this machine can connect. A change applies straight away.
+enabled = false
+port = 7434
 
 # Remote sessions: use sessions on another acmd. Hosting ([remote.host]) lets
 # the clients in [[remote.authorized_clients]] connect; acmd remote hosting on

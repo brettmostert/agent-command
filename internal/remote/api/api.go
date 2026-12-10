@@ -193,6 +193,9 @@ type FolderList struct {
 	Folders []Folder `json:"folders"`
 	// Files are its Markdown and text files, with FolderPath.Files.
 	Files []Folder `json:"files,omitempty"`
+	// Repo is the git repo the folder is in, by its top folder: a worktree of
+	// it can be made from here.
+	Repo string `json:"repo,omitempty"`
 }
 
 // Harness is one of the host's harnesses: what its sessions run in.
