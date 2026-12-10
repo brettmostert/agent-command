@@ -1767,6 +1767,19 @@
       }
     },
     {
+      "name": "web.status",
+      "description": "Returns the web UI's state: whether it's on, its address, and why it isn't listening.",
+      "scope": "read",
+      "kind": "read",
+      "grant": "host",
+      "transport": {
+        "op": "web.status"
+      },
+      "output": {
+        "$ref": "#/$defs/ipc.WebStatus"
+      }
+    },
+    {
       "name": "workspace.archive",
       "description": "Archives a workspace, its groups and its sessions.",
       "scope": "act",
@@ -4694,6 +4707,9 @@
         "update": {
           "$ref": "#/$defs/ipc.Update"
         },
+        "web": {
+          "$ref": "#/$defs/ipc.WebStatus"
+        },
         "speech": {
           "$ref": "#/$defs/ipc.SpeechState"
         }
@@ -4947,6 +4963,31 @@
       "type": "object",
       "required": [
         "rev"
+      ]
+    },
+    "ipc.WebStatus": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "listening": {
+          "type": "boolean"
+        },
+        "port": {
+          "type": "integer"
+        },
+        "url": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "required": [
+        "enabled",
+        "listening",
+        "port"
       ]
     },
     "ipc.Workspace": {

@@ -8,13 +8,14 @@ For a problem with Remote sessions, say so in the title, and include the output 
 
 ## Scope
 
-Agent Command runs locally, on macOS 26 or later. It adds hooks to your Claude Code settings (with a backup), listens on a unix socket only you can use, and runs Claude Code and shells in terminals it hosts. With Remote sessions it can also listen on the network (see [Network surface](#network-surface-remote-sessions)). Of particular interest:
+Agent Command runs locally, on macOS 26 or later. It adds hooks to your Claude Code settings (with a backup), listens on a unix socket only you can use, and runs Claude Code and shells in terminals it hosts. With Remote sessions it can also listen on the network (see [Network surface](#network-surface-remote-sessions)), and with the web UI on a localhost port (see [The web UI](#the-web-ui)). Of particular interest:
 
 - Command injection through session names, folder paths or prompts
 - Access to the sockets by other users
 - Hooks influencing Claude Code's permission decisions (they must only observe)
 - Sensitive data in the state database, logs or bug reports
 - Getting past Hosting's checks: connecting without an authorized fingerprint, reaching a session that isn't Remote, or a host or client being impersonated
+- Getting past the web UI's checks: another account, another website or another machine reaching the daemon through its port
 
 ## Network surface: Remote sessions
 
@@ -28,6 +29,18 @@ Agent Command listens on the network only when **Hosting** is on, for [Remote se
 - **Logs:** each connection, disconnection, request and refused handshake is logged in `daemon.log`, with the peer's fingerprint and address.
 
 Agent Remote Control is a different thing: it starts Claude and Antigravity with `--remote-control`, and their own services carry that traffic. acmd doesn't listen for it.
+
+## The web UI
+
+The web UI is a page the daemon serves to a browser on the same machine. It's off by default, and `acmd web on` turns it on.
+
+- **What listens:** the daemon, on one TCP port, 7434 unless you choose another, on `127.0.0.1` and `::1` only. If the port is taken, the web UI doesn't start.
+- **What it can do:** everything the app can, including running programs as you. So there's no sign-in, but each connection is checked.
+- **Your account only:** the daemon finds the program on the other end of each connection in the system's table of sockets. If it belongs to another account, or its owner can't be told, the connection is refused. A program that already runs as you can connect, as it can to the daemon's socket.
+- **Not other websites:** a request must name `localhost`, so a website can't point its own name at your machine (DNS rebinding). A WebSocket must come from the page itself, which the browser says in `Origin`. The page's Content-Security-Policy allows scripts and connections only from the page's own address, and no site may frame it.
+- **Agents:** `inbox.permission_answers` applies as it does on the socket: by default, a program an agent started can't answer a permission prompt through the port. Like the socket's, this is a guardrail, not protection.
+- **From another machine:** only through a tunnel you make, such as `ssh -L 7434:localhost:7434 <host>`. The tunnel runs as you on the host, so it gets in. Anyone who can use the tunnel's port on the other machine does too, as that machine makes no such check.
+- **On WSL2,** Windows passes a Windows browser's connection on as root, so it's refused. Use a browser inside WSL2, or run acmd on Windows and add the WSL2 one as a Remote host.
 
 ## What's kept on disk
 

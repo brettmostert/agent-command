@@ -66,11 +66,12 @@ const (
 	EntitySpeech    = "speech"
 	EntityRemote    = "remote"
 	EntityWake      = "wake"
+	EntityWeb       = "web"
 )
 
 // EntityTypes are every entity type, in the snapshot's order.
 var EntityTypes = []string{EntitySession, EntityGroup, EntityWorkspace, EntitySet, EntityInbox, EntityJob, EntityNotice, EntityRemoteHost, EntityHarness,
-	EntitySettings, EntityHealth, EntityDismissed, EntityFeatures, EntityUpdate, EntitySpeech, EntityRemote, EntityWake}
+	EntitySettings, EntityHealth, EntityDismissed, EntityFeatures, EntityUpdate, EntitySpeech, EntityRemote, EntityWake, EntityWeb}
 
 // Subscribe turns the connection into an event stream: read it with
 // NextEvent. Nothing else can be called on it after.

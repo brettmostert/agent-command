@@ -396,6 +396,12 @@
       "editor": false
     }
   },
+  "web": {
+    "enabled": true,
+    "listening": true,
+    "port": 7434,
+    "url": "http://localhost:7434"
+  },
   "speech": {
     "supported": true,
     "enabled": true,

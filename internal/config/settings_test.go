@@ -42,7 +42,7 @@ func TestEverySettingIsDescribed(t *testing.T) {
 
 func TestDeviceAndCodeSettings(t *testing.T) {
 	for _, s := range Specs {
-		device := strings.HasPrefix(s.Key, "editor.") || strings.HasPrefix(s.Key, "speech.")
+		device := strings.HasPrefix(s.Key, "editor.") || strings.HasPrefix(s.Key, "speech.") || strings.HasPrefix(s.Key, "web.")
 		if device != (s.Where == WhereDevice) {
 			t.Errorf("%s is %s", s.Key, s.Where)
 		}

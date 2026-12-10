@@ -31,6 +31,7 @@ import (
 	"github.com/brettmostert/agent-command/internal/term"
 	"github.com/brettmostert/agent-command/internal/transcript"
 	"github.com/brettmostert/agent-command/internal/wake"
+	"github.com/brettmostert/agent-command/internal/web"
 )
 
 // ErrAlreadyRunning means another daemon holds the lock.
@@ -154,6 +155,10 @@ type Config struct {
 	// OSVersion is the OS and its version, for reports, such as "macOS 27.2"
 	// ("" when unknown).
 	OSVersion func(ctx context.Context) string
+	// WebOwner finds the process on the other end of one of the web UI's
+	// connections, and refuses one that isn't the user's (default:
+	// peer.Loopback).
+	WebOwner func(net.Conn) (int, error)
 	// Speaker is the speech engine for the settings given (default: the
 	// speech helper, internal/speech).
 	Speaker func(config.Config) Speaker
@@ -198,6 +203,7 @@ type Daemon struct {
 	remoteHooks remoteHooks    // remote.go
 	remote      *host.Host     // Hosting (hosting.go)
 	client      *client.Client // Remote hosts: sessions added from them (remotehosts.go)
+	web         *web.Server    // the web UI (web.go)
 }
 
 // Run starts the daemon and blocks until ctx is canceled or a client asks
@@ -295,6 +301,8 @@ func Run(ctx context.Context, cfg Config) error {
 	defer d.remote.Close()
 	d.startRemoteHosts(ctx)
 	defer d.client.Close()
+	d.startWeb(ctx)
+	defer d.web.Close()
 	d.startSettings(ctx)
 	d.startHealth(ctx)
 	d.startUpdates(ctx)
@@ -388,22 +396,7 @@ func (d *Daemon) serve(ctx context.Context, c net.Conn) {
 			d.serveEvents(ctx, c, r, req)
 			return
 		}
-		data, err := d.dispatch(ctx, req)
-		resp := ipc.Response{OK: err == nil}
-		if err != nil {
-			// Every error has its code: a client decides from it, never from
-			// the message.
-			r := resultOf("", err)
-			resp.Error, resp.Code = r.Error, r.Code
-		} else if data != nil {
-			b, merr := json.Marshal(d.onTheWire(ctx, data))
-			if merr != nil {
-				resp = ipc.Response{Error: merr.Error()}
-			} else {
-				resp.Data = b
-			}
-		}
-		if err := ipc.WriteJSON(c, resp); err != nil {
+		if err := ipc.WriteJSON(c, d.answer(ctx, req)); err != nil {
 			return
 		}
 		if req.Op == ipc.OpShutdown {
@@ -411,6 +404,26 @@ func (d *Daemon) serve(ctx context.Context, c net.Conn) {
 			return
 		}
 	}
+}
+
+// answer runs req and makes its reply, for every transport.
+func (d *Daemon) answer(ctx context.Context, req ipc.Request) ipc.Response {
+	data, err := d.dispatch(ctx, req)
+	if err != nil {
+		// Every error has its code: a client decides from it, never from
+		// the message.
+		r := resultOf("", err)
+		return ipc.Response{Error: r.Error, Code: r.Code}
+	}
+	resp := ipc.Response{OK: true}
+	if data != nil {
+		b, err := json.Marshal(d.onTheWire(ctx, data))
+		if err != nil {
+			return ipc.Response{Error: err.Error()}
+		}
+		resp.Data = b
+	}
+	return resp
 }
 
 // changesState reports whether a successful request may have changed state.
@@ -470,6 +483,8 @@ func (d *Daemon) run(ctx context.Context, req ipc.Request) (any, error) {
 			return nil, badRequest("bad event: %v", err)
 		}
 		return nil, d.ApplyHook(ctx, ev)
+	case ipc.OpWebStatus:
+		return d.webStatus(), nil
 	case ipc.OpHarnesses:
 		return d.harnesses(ctx), nil
 	case ipc.OpHarnessAdd, ipc.OpHarnessUpdate:

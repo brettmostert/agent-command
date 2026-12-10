@@ -131,6 +131,9 @@ func (d *Daemon) health(sessions []*core.Session, jobs []*core.Job, wake *ipc.Wa
 	if r := hostingHealth(sessions, remote); r != nil {
 		out = append(out, *r)
 	}
+	if w := webHealth(d.webStatus()); w != nil {
+		out = append(out, *w)
+	}
 	if a := d.acmdOlderHealth(); a != nil {
 		out = append(out, *a)
 	}

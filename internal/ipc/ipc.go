@@ -275,6 +275,8 @@ type Snapshot struct {
 	Features *Features `json:"features,omitempty"`
 	// Update is this daemon's version, and a newer release if there is one.
 	Update *Update `json:"update,omitempty"`
+	// Web is the web UI: whether it's on, and its address.
+	Web *WebStatus `json:"web,omitempty"`
 	// Speech is how reading aloud stands on this machine.
 	Speech *SpeechState `json:"speech,omitempty"`
 }
@@ -659,6 +661,7 @@ const (
 	KindLinux    = "linux"
 	KindWindows  = "windows"
 	KindTerminal = "terminal" // acmd attach, acmd watch and the terminal UI
+	KindWeb      = "web"      // the web UI, in a browser on this machine
 	KindAndroid  = "android"
 	KindCLI      = "cli"
 	// KindMachine is a paired machine, as its host sees it: its daemon stands

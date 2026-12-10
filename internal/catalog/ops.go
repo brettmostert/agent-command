@@ -182,6 +182,9 @@ func localOps() []Op {
 		read(ipc.OpHarnessSettings, "Lists the settings a harness and its jobs take.", host, ipc.HarnessRef{}, []harness.Setting{}),
 		admin(ipc.OpWakeSet, "Turns waking the host for jobs on or off, checking the sudoers rule again.", host, ipc.WakeRef{}, ipc.WakeState{}).hostOnly(),
 
+		// The web UI, on this machine's localhost.
+		read(ipc.OpWebStatus, "Returns the web UI's state: whether it's on, its address, and why it isn't listening.", host, nil, ipc.WebStatus{}),
+
 		// Hosting: this machine's listener for other acmds.
 		read(ipc.OpRemoteStatus, "Returns Hosting's state: whether it's on, where it listens, and why not.", host, nil, ipc.RemoteStatus{}),
 		admin(ipc.OpRemoteHosting, "Turns Hosting on or off.", host, ipc.RemoteRef{}, ipc.RemoteStatus{}),
