@@ -34,7 +34,7 @@
   <span class="grow"></span>
   {@render tag("acmd", session.id, "acmd session ID")}
   {#if agent}{@render tag(agent.short, agent.id, agent.title)}{/if}
-  <span class="dim head path" title={session.cwd}>{session.host ? session.cwd : tilde(session.cwd, app.home)}</span>
+  <span class="dim cut-start path" title={session.cwd}>{session.host ? session.cwd : tilde(session.cwd, app.home)}</span>
   {#if close}<button class="dim none" aria-label="Close pane" title={app.tip("Close pane", "panes.close")} onclick={close}>✕</button>{/if}
 </div>
 

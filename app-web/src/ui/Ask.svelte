@@ -5,7 +5,8 @@
   import { useApp } from "./context";
   import PopupBox from "./PopupBox.svelte";
 
-  let { ask }: { ask: Extract<Popup, { kind: "ask" }> } = $props();
+  const given: { ask: Extract<Popup, { kind: "ask" }> } = $props();
+  const ask = untrack(() => given.ask); // kept: what it runs, it runs once it has closed
   const app = useApp();
   let text = $state(untrack(() => ask.value));
   let checked = $state(untrack(() => Object.fromEntries((ask.boxes ?? []).map((b) => [b.id, b.on]))));

@@ -1,7 +1,9 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import type { Confirm } from "../lib/app.svelte";
   import { autofocus, trap } from "./context";
-  let { ask }: { ask: Confirm } = $props();
+  const given: { ask: Confirm } = $props();
+  const ask = untrack(() => given.ask); // kept: what it runs, it runs once it has closed
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->

@@ -136,9 +136,9 @@
     {/if}
   {/key}</div>
 {/if}
-{#if app.picking}<FolderChooser ask={app.picking} />{/if}
+{#if app.picking}{#key app.picking}<FolderChooser ask={app.picking} />{/key}{/if}
 {#if app.menu}{#key app.menu}<Menu x={app.menu.x} y={app.menu.y} items={app.menu.items} close={() => { app.menu = undefined; app.refocus(); }} />{/key}{/if}
-{#if app.confirming}<Confirm ask={app.confirming} />{/if}
+{#if app.confirming}{#key app.confirming}<Confirm ask={app.confirming} />{/key}{/if}
 
 <style>
   .page { height: 100%; }

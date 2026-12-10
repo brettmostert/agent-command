@@ -5,7 +5,8 @@
   import { autofocus, useApp } from "./context";
   import Sheet from "./Sheet.svelte";
 
-  let { ask }: { ask: Extract<Popup, { kind: "workspace" }> } = $props();
+  const given: { ask: Extract<Popup, { kind: "workspace" }> } = $props();
+  const ask = untrack(() => given.ask); // kept: what it runs, it runs once it has closed
   const app = useApp();
   const w = untrack(() => ask.editing);
   const draft = $state({ name: w?.name ?? "", description: w?.description ?? "", path: w?.path ?? "", setup: w?.worktree_setup ?? "", links: (w?.links ?? []).map((l) => ({ name: l.name ?? "", url: l.url })) });
@@ -37,7 +38,7 @@
   <label>Name<input class="field" placeholder="Work" bind:value={draft.name} use:autofocus /></label>
   <label>Description<input class="field" placeholder="What it's for" bind:value={draft.description} /></label>
   <div class="row"><span class="dim small">Folder</span>
-    <div class="line"><span class={["grow", "head", !draft.path && "dim"]}>{draft.path ? tilde(draft.path, app.home) : "None: new groups and sessions ask, as they do today"}</span><button class="btn" onclick={choose}>Choose…</button>{#if draft.path}<button class="btn" onclick={() => (draft.path = "")}>Clear</button>{/if}</div></div>
+    <div class="line"><span class={["grow", "cut-start", !draft.path && "dim"]}>{draft.path ? tilde(draft.path, app.home) : "None: new groups and sessions ask, as they do today"}</span><button class="btn" onclick={choose}>Choose…</button>{#if draft.path}<button class="btn" onclick={() => (draft.path = "")}>Clear</button>{/if}</div></div>
   <label>Worktree setup command<input class="field" placeholder="npm install" bind:value={draft.setup} /><span>Runs in each new worktree made from inside it, before its agent starts. A folder's own comes first.</span></label>
   <div class="row"><span class="dim small">Links</span>
     {#each draft.links as l, i (i)}

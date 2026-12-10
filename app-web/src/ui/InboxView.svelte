@@ -32,6 +32,8 @@
   });
   const set = (k: "sessions" | "list" | "message" | "reply") => (v: number): void => void (sizes.value = { ...sizes.value, [k]: v });
   const columns = $derived(app.inboxLayout.value === "columns");
+  // A narrow window takes from the sessions first, then the messages: the open message keeps 340 px.
+  const sessionsWidth = $derived(Math.min(sizes.value.sessions, Math.max(160, width - 560)));
   const onFilter = (f: Filter): boolean => inbox.panel === "sessions" && !inbox.typing && sameFilter(inbox.sessionCursor, f);
 
   function menu(e: MouseEvent, s: Session): void {
@@ -117,7 +119,7 @@
   }
 }} onclick={(e) => !(e.target as HTMLElement).closest("textarea, input, button, a, .md, .message") && el.focus()}>
   <div class="grow parts" bind:clientWidth={width} bind:clientHeight={height}>
-    <div class="scroll none" role="listbox" aria-label="Sessions" style:width="{sizes.value.sessions}px">
+    <div class="scroll none" role="listbox" aria-label="Sessions" style:width="{sessionsWidth}px">
       {@render filterRow("Queue", "queue", inbox.queue.length)}
       {@render filterRow("All", "all", 0)}
       <div class="rule gap"></div>
@@ -134,10 +136,10 @@
         {/if}
       {/each}
     </div>
-    <Divider vertical value={sizes.value.sessions} set={set("sessions")} min={180} max={width - 500} />
+    <Divider vertical value={sizes.value.sessions} set={set("sessions")} min={180} max={width - 560} />
     {#if columns}
-      <div class="col none" style:width="{Math.min(sizes.value.list, Math.max(200, width - sizes.value.sessions - 260))}px">{@render messages()}</div>
-      <Divider vertical value={sizes.value.list} set={set("list")} min={200} max={width - sizes.value.sessions - 260} />
+      <div class="col none" style:width="{Math.min(sizes.value.list, Math.max(200, width - sessionsWidth - 340))}px">{@render messages()}</div>
+      <Divider vertical value={sizes.value.list} set={set("list")} min={200} max={width - sessionsWidth - 340} />
       <div class="grow">{@render box(height)}</div>
     {:else}
       {@const h = Math.min(sizes.value.message * height, Math.max(200, height - 80))}

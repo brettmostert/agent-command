@@ -10,7 +10,8 @@
   import PickRow from "./PickRow.svelte";
   import PopupBox from "./PopupBox.svelte";
 
-  let { ask }: { ask: Extract<Popup, { kind: "folder" }> } = $props();
+  const given: { ask: Extract<Popup, { kind: "folder" }> } = $props();
+  const ask = untrack(() => given.ask); // kept: what it runs, it runs once it has closed
   const app = useApp();
   type Row = { id: string; text: string; sub?: string; path: string; do: "choose" | "browse" | "name" };
 
@@ -138,11 +139,11 @@
 </script>
 
 <PopupBox title={ask.title} placeholder={naming ? "The new folder's name" : "Search, or type a path"} bind:search close={() => app.close()} move={(s) => rows.length && (at = Math.max(0, Math.min(rows.length - 1, at + s)))} {submit} key={keys}>
-  <div class="line small place">{#if host}<span class="cyan none">↗ {host}</span>{/if}<span class="dim head grow">{place}</span>{#if ask.note}<span class="dim none">{ask.note}</span>{/if}{#if loading}<span class="dim none">…</span>{/if}</div>
+  <div class="line small place">{#if host}<span class="cyan none">↗ {host}</span>{/if}<span class="dim cut-start grow">{place}</span>{#if ask.note}<span class="dim none">{ask.note}</span>{/if}{#if loading}<span class="dim none">…</span>{/if}</div>
   {#if error}<p class="red">{error}</p>{/if}
   <div class="scroll" role="listbox" aria-label="Folders">
     {#each rows as r, i (r.id)}
-      <PickRow selected={i === at} pick={() => { at = i; act(r); }} hover={() => (at = i)}><span class={r.sub ? "none" : "grow cut"}>{r.text}</span>{#if r.sub}<span class="dim head grow">{r.sub}</span>{/if}</PickRow>
+      <PickRow selected={i === at} pick={() => { at = i; act(r); }} hover={() => (at = i)}><span class={r.sub ? "none" : "grow cut"}>{r.text}</span>{#if r.sub}<span class="dim cut-start grow">{r.sub}</span>{/if}</PickRow>
     {/each}
   </div>
   <div class="foot small dim">

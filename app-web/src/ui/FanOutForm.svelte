@@ -13,7 +13,8 @@
   import SettingGrid from "./SettingGrid.svelte";
   import Sheet from "./Sheet.svelte";
 
-  let { ask }: { ask: Extract<Popup, { kind: "fanout" }> } = $props();
+  const given: { ask: Extract<Popup, { kind: "fanout" }> } = $props();
+  const ask = untrack(() => given.ask); // kept: what it runs, it runs once it has closed
   const app = useApp();
   const draft = $state(untrack(() => ({ ...ask.draft, folder: short(ask.draft.folder, app.home) })));
   let repo = $state("");
@@ -62,7 +63,7 @@
     <Field label="Sessions" hint="Each moves into the fan-out and gets the prompt in its own folder: typed in, or as it resumes.">
       {#each draft.members as s (s.id)}
         {@const why = whyLeftOut(s)}
-        <div class="box line" class:out={why}><span class="bold cut">{nameOf(s)}</span><span class="dim none">{app.harnessName(s)}</span><span class="grow"></span>{#if why}<span class="red cut">Left out: {why}</span>{:else}<span class="dim head">{tilde(s.cwd, app.home)}</span>{/if}</div>
+        <div class="box line" class:out={why}><span class="bold cut">{nameOf(s)}</span><span class="dim none">{app.harnessName(s)}</span><span class="grow"></span>{#if why}<span class="red cut">Left out: {why}</span>{:else}<span class="dim cut-start">{tilde(s.cwd, app.home)}</span>{/if}</div>
       {/each}
     </Field>
   {/if}

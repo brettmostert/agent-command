@@ -397,6 +397,7 @@ export class App {
   show(view: View): void {
     this.popup = undefined;
     this.view = view;
+    if (view.kind === "inbox") this.reply.close(); // the same messages, in full
     this.markSeen();
     if (view.kind === "panes") queueMicrotask(() => this.focusTerminal());
   }

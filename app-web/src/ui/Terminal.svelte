@@ -50,7 +50,10 @@
         void app.run("Couldn't open the file", app.client.call("editor.open", { path, in: session.cwd, line, column }));
       },
     }, mac);
-    v.find = () => (finding = true);
+    v.find = () => void setTimeout(() => { // once the palette has given the keyboard back
+      finding = true;
+      el.parentElement?.querySelector<HTMLInputElement>("input")?.focus();
+    });
     v.term.attachCustomKeyEventHandler(keys);
     view = v;
     return () => {

@@ -13,6 +13,7 @@
 
   const app = useApp();
   let el: HTMLElement;
+  let here = $state(false); // the keyboard is in the list itself, not in something over it
   let showArchived = $state(false);
   let over = $state<string>();
   app.focusSidebarElement = () => el?.focus();
@@ -64,11 +65,13 @@
 
   function clickSession(s: Session): void {
     // One click shows it, and leaves the keyboard here to go on from it.
+    el.focus({ preventScroll: true });
     app.setSidebarFocused(true);
     app.setCursor(key(s));
     app.select(key(s));
   }
   function clickGroup(g: Group): void {
+    el.focus({ preventScroll: true });
     app.setSidebarFocused(true);
     app.setCursor(sb.headerID(key(g)));
     app.selectedSpace = undefined;
@@ -162,7 +165,7 @@
   <div class="line picker">
     <button class="cyan bold cut" aria-haspopup="menu" title="Show one workspace, or all of them" onclick={(e) => below(e, pickerMenu())}>{app.shownSpace ? workspaceTitle(app.shownSpace) : "All workspaces"} ▾</button>
     <span class="grow"></span>
-    {#if app.shownSpace?.path}<span class="dim small head" title={app.shownSpace.path}>{tilde(app.shownSpace.path, app.home)}</span>{/if}
+    {#if app.shownSpace?.path}<span class="dim small cut-start" title={app.shownSpace.path}>{tilde(app.shownSpace.path, app.home)}</span>{/if}
   </div>
   <div class="line heading">
     <h2 class="magenta">Sessions</h2>
@@ -171,10 +174,10 @@
     {/if}
     <button class="dim small none" aria-haspopup="menu" title="Show groups or one list, and how sessions are sorted" onclick={(e) => below(e, viewMenu())}>{o.mode === "groups" ? "groups" : "list"} ▾</button>
     <span class="grow"></span>
-    {#if app.sidebarFocused}<span class="dim small cut">{hint}</span>{/if}
+    {#if app.sidebarFocused && here}<span class="dim small cut">{hint}</span>{/if}
   </div>
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_no_noninteractive_tabindex -->
-  <div class="scroll list" role="listbox" aria-label="Sessions and groups" aria-multiselectable="true" tabindex="0" bind:this={el} onkeydown={keydown} onfocus={() => app.setSidebarFocused(true)}>
+  <div class="scroll list" role="listbox" aria-label="Sessions and groups" aria-multiselectable="true" tabindex="0" bind:this={el} onkeydown={keydown} onfocus={() => { here = true; app.setSidebarFocused(true); }} onblur={() => (here = false)}>
     {#if !app.rows.some((r) => r.type !== "workspace")}<p class="dim none-here">{app.loaded ? empty : app.daemon ? "Loading…" : "Connecting…"}</p>{/if}
     {#each app.rows as r (r.id)}
       {#if r.type === "workspace"}
@@ -209,7 +212,7 @@
             {#if r.collapsed && r.urgent}<span class="small none {urgentColor(r.urgent)}">{urgentText(r.urgent)}</span>{/if}
             <span class="dim">{r.count}</span>
           </div>
-          {#if isFolder(g)}<div class="dim small head path" title={g.path}>{g.host ? g.path : tilde(g.path!, app.home)}</div>{/if}
+          {#if isFolder(g)}<div class="dim small cut-start path" title={g.path}>{g.host ? g.path : tilde(g.path!, app.home)}</div>{/if}
         </div>
       {:else if r.type === "nogroup"}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -220,7 +223,7 @@
         <div role="presentation">
           <SessionRow
             session={s} selected={app.selectedKey === r.id && !app.selectedGroup} visible={app.visible.has(r.id)} cursor={app.sidebarFocused && app.cursor === r.id} marked={app.marks.has(r.id)}
-            link={r.link} depth={r.depth} number={app.sidebarFocused ? numbers.get(r.id) : undefined} unread={app.unread.get(r.id) ?? 0} folder
+            link={r.link} depth={r.depth} number={app.sidebarFocused && here ? numbers.get(r.id) : undefined} unread={app.unread.get(r.id) ?? 0} folder
             children={r.children ? { count: r.children, hidden: r.childrenHidden, toggle: () => app.toggleCollapsed(sb.childrenKey(s)) } : undefined}
             click={(e) => (e.metaKey || e.ctrlKey ? (app.setSidebarFocused(true), app.toggleMark(r.id)) : clickSession(s))} open={() => app.activate(r.id)} menu={(e) => menu(e, sessionMenu(app, s))} drag={drag(r.id)} />
           {#if s.subagents?.length}<Subagents agents={s.subagents} inset={31 + r.depth * 16} pick={(a) => app.show({ kind: "transcript", session: r.id, subagent: a.id })} />{/if}

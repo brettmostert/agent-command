@@ -14,7 +14,8 @@
   import PickRow from "./PickRow.svelte";
   import PopupBox from "./PopupBox.svelte";
 
-  let { ask }: { ask: Extract<Popup, { kind: "harness" }> } = $props();
+  const given: { ask: Extract<Popup, { kind: "harness" }> } = $props();
+  const ask = untrack(() => given.ask); // kept: what it runs, it runs once it has closed
   const app = useApp();
   type Choice = Picked["harness"];
   type Row = { label: string; color?: string; folder?: boolean; pick?: Picked["group"] };

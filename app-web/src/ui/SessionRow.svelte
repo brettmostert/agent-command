@@ -59,7 +59,7 @@
     {#if folder && (path || session.host)}
       <div class="line small second">
         {#if session.host}<span class="cyan none">{place?.badge}</span>{/if}
-        <span class="dim head grow">{path}</span>
+        <span class="dim cut-start grow">{path}</span>
         <span class="dim none">{app.harnessName(session)}</span>
       </div>
     {/if}

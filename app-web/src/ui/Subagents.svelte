@@ -10,7 +10,7 @@
   const colors: Record<string, string> = { running: "yellow", done: "green" };
 </script>
 
-<button class="line small head" style:padding-left="{inset}px" aria-expanded={open} onclick={() => (open = !open)}>
+<button class="line small" style:padding-left="{inset}px" aria-expanded={open} onclick={() => (open = !open)}>
   <span class="dim">{open ? "▾" : "▸"} {agents.length === 1 ? "1 sub-agent" : `${agents.length} sub-agents`}</span>
   {#if running}<span class="yellow">· {running} running</span>{/if}
 </button>
