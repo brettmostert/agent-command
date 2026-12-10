@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.123.0](https://github.com/brettmostert/agent-command/compare/v0.122.0...v0.123.0) (2026-12-10)
+
+
+### ⚠ BREAKING CHANGES
+
+* taking over a session needs acmd at this version or later on the machine that runs it, and on a Remote host for its sessions. An older acmd refuses `session.takeover` and `acmd takeover`.
+
+### Features
+
+* take over a session in another harness from its transcript, and copy its transcript's path ([#305](https://github.com/brettmostert/agent-command/issues/305)) ([5d8de71](https://github.com/brettmostert/agent-command/commit/5d8de712daa627ed8d9b1d2a3d7e658fbb8425fc))
+
 ## [0.122.0](https://github.com/brettmostert/agent-command/compare/v0.121.0...v0.122.0) (2026-12-09)
 
 
