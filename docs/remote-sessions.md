@@ -181,15 +181,32 @@ On Windows, acmd only connects to hosts. It runs no sessions of its own, and Hos
 
    The install runs `acmd init`. It sets up acmd's settings, and a logon task that starts the daemon hidden each time you log on.
 
-2. Add the host, with the fingerprint it shows (`acmd remote identity` on the host):
+2. Add the host, by one of two ways:
 
-   ```powershell
-   acmd remote add studio studio.local:7433 --fingerprint SHA256:...
-   ```
+   - **Over Tailscale**, from anywhere, with nothing to copy or approve. On the host, turn on Tailscale and Hosting, and sign in (see [Turn it on](#turn-it-on)). Then on Windows:
 
-3. On the host, approve the request (step 3 of the [quick start](#3-on-the-host-approve-the-request)).
+     ```powershell
+     acmd remote tailscale on              # prints a link: sign in there, as the same Tailscale account as the host
+     acmd remote tailscale peers           # your acmds on the tailnet, such as acmd-studio
+     acmd remote tailscale add acmd-studio # adds it as "studio"
+     ```
 
-4. Use the host's sessions: `acmd list` shows them, `acmd attach <id>` attaches this terminal to one (Ctrl+] detaches), `acmd inbox` answers what's waiting, and `acmd watch` shows notices as they come.
+     The host lets Windows in without a request, with the `act` scope. If `peers` doesn't list the host, run `acmd remote tailscale` on both machines: each must be running, and signed in as the same user.
+
+   - **On a local network**, with the fingerprint the host shows (`acmd remote identity` on the host):
+
+     ```powershell
+     acmd remote add studio studio.local:7433 --fingerprint SHA256:...
+     ```
+
+     Then, on the host, approve the request (step 3 of the [quick start](#3-on-the-host-approve-the-request)).
+
+3. Use the host's sessions, in the terminal UI or on the command line.
+
+   - **The terminal UI.** Run `acmd`, or `acmd --terminal`: on Windows, both open it. It lists the host's sessions, grouped as on the host, with what's waiting. Enter attaches to one, and Ctrl+] detaches. `T` shows Tailscale: `o` turns it on or off, `c` copies the link to sign in at, and Enter adds the acmd you've moved to as a host. The bottom line shows the keys, and `q` quits.
+   - **The command line.** `acmd list` shows the sessions, `acmd attach <id>` attaches this terminal to one (Ctrl+] detaches), `acmd new --on studio` starts one on the host, `acmd inbox` answers what's waiting, and `acmd watch` shows notices as they come.
+
+`scoop update acmd` upgrades acmd and restarts the daemon. Keep the host and Windows on the same release.
 
 What Windows can't do, and why:
 
@@ -241,7 +258,7 @@ In the terminal UI, press `T`, move to it, and press Enter. The host shows in th
 
 ### Good to know
 
-- **Windows** joins the tailnet too: its acmd connects to hosts over it, with `acmd remote tailscale` and the terminal UI. It doesn't host.
+- **Windows** joins the tailnet too: its acmd connects to hosts over it, with `acmd remote tailscale` and the terminal UI. It doesn't host. [Windows](#windows) has the steps.
 - **Turning it off** (`acmd remote tailscale off`) keeps the node signed in, for next time. **Signing out** (`acmd remote tailscale logout`, or **Sign Out…**) removes it from the tailnet: it must sign in again.
 - **The node's state** is in `~/.local/state/agent-command/tsnet/`. Its logs stay on this machine: acmd turns off Tailscale's log upload. Set `ACMD_TAILSCALE_LOG=1` in the daemon's environment for its detailed logs in the daemon log.
 - **A name of your own** (`remote.tailscale.hostname`) must still start with `acmd-` for your other machines to find it.
