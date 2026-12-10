@@ -10,6 +10,8 @@ nonisolated struct Snapshot: Decodable {
     /// Each host's workspaces, archived ones too: this Mac's, then each host's.
     var workspaces: [Workspace]? = nil
     let wake: WakeState?
+    /// The web UI; nil from a daemon without it.
+    var web: WebState? = nil
     /// Hosting, for Remote sessions; nil from a daemon without it.
     var remote: RemoteStatus? = nil
     /// The Remote hosts this Mac uses sessions on, and their connections.
@@ -34,7 +36,7 @@ nonisolated struct Snapshot: Decodable {
     var harnesses: [Harness]? = nil
 
     enum CodingKeys: String, CodingKey {
-        case sessions, notices, inbox, jobs, groups, workspaces, wake, remote, sets, settings, health, dismissed, features, update, speech, others, harnesses
+        case sessions, notices, inbox, jobs, groups, workspaces, wake, web, remote, sets, settings, health, dismissed, features, update, speech, others, harnesses
         case remoteHosts = "remote_hosts"
     }
 
@@ -116,6 +118,43 @@ nonisolated struct HealthItem: Decodable, Equatable {
         detail = try c.decodeIfPresent(String.self, forKey: .detail) ?? ""
         fix = try c.decodeIfPresent(Fix.self, forKey: .fix)
     }
+}
+
+/// The web UI, which the daemon serves on localhost (internal/ipc.WebStatus):
+/// whether it's on, where it listens, and why not.
+nonisolated struct WebState: Decodable, Equatable {
+    var enabled = false
+    var listening = false
+    var port = defaultPort
+    var url = ""
+    var error = ""
+
+    static let defaultPort = 7434
+
+    enum CodingKeys: String, CodingKey { case enabled, listening, port, url, error }
+
+    init(enabled: Bool = false, listening: Bool = false, port: Int = defaultPort, url: String = "", error: String = "") {
+        (self.enabled, self.listening, self.port, self.url, self.error) = (enabled, listening, port, url, error)
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        listening = try c.decodeIfPresent(Bool.self, forKey: .listening) ?? false
+        port = try c.decodeIfPresent(Int.self, forKey: .port) ?? Self.defaultPort
+        url = try c.decodeIfPresent(String.self, forKey: .url) ?? ""
+        error = try c.decodeIfPresent(String.self, forKey: .error) ?? ""
+    }
+
+    /// How it stands, in a line.
+    var line: String {
+        if !enabled { return "Off" }
+        if listening { return "On, at \(url)" }
+        return error.isEmpty ? "Starting…" : error
+    }
+
+    /// The page, while it's served.
+    var page: URL? { listening ? URL(string: url) : nil }
 }
 
 /// Waking the Mac for jobs (internal/ipc.WakeState): whether acmd may (its

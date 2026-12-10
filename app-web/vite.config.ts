@@ -11,6 +11,8 @@ export default defineConfig({
   build: {
     outDir: "../internal/web/dist",
     emptyOutDir: true,
+    // The licences of the packages in the page, which ship in acmd with it.
+    license: { fileName: "licenses.txt" },
     target: "es2023",
     // The page's Content-Security-Policy allows no inline scripts.
     modulePreload: { polyfill: false },

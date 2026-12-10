@@ -1,4 +1,4 @@
-# The tools the macOS jobs need on a GitHub-hosted runner: Go, and for the
+# The tools the macOS jobs need on a GitHub-hosted runner: Go and Node, and for the
 # Ghostty and speech builds, Zig and Xcode's Metal toolchain. The Ghostty
 # libraries are cached, keyed like scripts/build-ghostty.sh's own cache.
 # With cache "false" (the release build), Go, Zig and the speech helper start
@@ -7,7 +7,7 @@
 # scripts/ghostty-prebuilt.pin, checked by SHA-256: a release ships those, so
 # nothing it ships comes from a cache.
 name: macos-tools
-description: Go, Zig, the Metal toolchain and the cached Ghostty and speech builds
+description: Go, Node, Zig, the Metal toolchain and the cached Ghostty and speech builds
 inputs:
   ghostty:
     description: '"true" builds libghostty, or restores it from the cache. "prebuilt" installs the pinned, hash-checked libraries'
@@ -28,6 +28,11 @@ runs:
       with:
         go-version-file: go.mod
         cache: ${{ inputs.cache == 'true' }}
+    # For the web UI's page, which acmd embeds.
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version-file: app-web/.node-version
+        package-manager-cache: false
     - name: install the Metal toolchain
       if: inputs.metal == 'true' || inputs.ghostty != 'false' || inputs.speech == 'true'
       shell: bash

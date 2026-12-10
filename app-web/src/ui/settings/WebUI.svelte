@@ -8,6 +8,7 @@
   const app = useApp();
   const c = app.config;
   const web = $derived(app.data.web);
+  const port = $derived(Number(c.value("web.port") ?? web?.port ?? DEFAULT_WEB_PORT));
   let off = $state(false);
 
   async function turnOff(): Promise<void> {
@@ -24,8 +25,8 @@
   }
 </script>
 
-<Section note="Only programs of your own account on this machine can connect: there's no sign-in. To use this machine's web UI from another one, make a tunnel there: ssh -L 7434:localhost:7434 <this machine>.">
+<Section note={`Only programs of your own account on this machine can connect: there's no sign-in. To use this machine's web UI from another one, make a tunnel there: ssh -L ${port}:localhost:${port} <this machine>.`}>
   <Row label="Address" note={off ? "It's off. Run acmd web on to turn it on again." : undefined}><span>{web?.url ?? location.origin}</span><button class="btn" onclick={() => void app.copy(web?.url ?? location.origin)}>Copy</button></Row>
-  <Text label="Port" note="It stays on this port: if another program has it, the web UI doesn't start." numeric width={90} placeholder={String(DEFAULT_WEB_PORT)} value={String(c.value("web.port") ?? web?.port ?? DEFAULT_WEB_PORT)} disabled={off} problem={(v) => (portOf(v) ? undefined : "A port is 1 to 65535.")} set={move} />
+  <Text label="Port" note="It stays on this port: if another program has it, the web UI doesn't start." numeric width={90} placeholder={String(DEFAULT_WEB_PORT)} value={String(port)} disabled={off} problem={(v) => (portOf(v) ? undefined : "A port is 1 to 65535.")} set={move} />
   <Row label="Turn it off" note="acmd web on turns it on again."><button class="btn red" disabled={off} onclick={() => void turnOff()}>Turn Off…</button></Row>
 </Section>

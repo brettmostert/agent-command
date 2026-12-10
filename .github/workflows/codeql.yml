@@ -44,6 +44,7 @@ jobs:
               {name: "actions", language: "actions", category: "/language:actions", "build-mode": "none", runner: "ubuntu-latest"},
               {name: "go", language: "go", goos: "darwin", category: "/language:go", "build-mode": "autobuild", runner: "ubuntu-latest"},
               {name: "go, Linux", language: "go", goos: "linux", category: "/language:go-linux", "build-mode": "autobuild", runner: "ubuntu-latest"},
+              {name: "web UI", language: "javascript-typescript", category: "/language:javascript-typescript", "build-mode": "none", runner: "ubuntu-latest"},
               {name: "swift", language: "swift", category: "/language:swift", "build-mode": "manual", runner: "macos-26"}
             ]}')"
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"

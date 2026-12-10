@@ -43,6 +43,8 @@ private func session(_ id: String, _ name: String = "", status: String = "busy")
     do { let ok = state.apply(["rev": 16, "type": "shuffled", "entity": "session", "id": "a"]); #expect(!ok) }
     do { let ok = state.apply(["rev": 17, "type": "resync"]); #expect(!ok, "a new snapshot follows") }
     do { let ok = state.apply(["rev": 18, "type": "removed", "entity": "speech"]); #expect(ok) }
+    do { let ok = state.apply(["rev": 18, "type": "updated", "entity": "web", "data": ["enabled": true, "listening": false, "port": 7500, "error": "taken"]]); #expect(ok) }
+    #expect(try state.snapshot().web == WebState(enabled: true, port: 7500, error: "taken"))
     do { let ok = state.apply(["rev": 19, "type": "snapshot", "snapshot": ["sessions": [session("z")]]]); #expect(ok) }
     #expect(try state.snapshot().sessions?.map(\.id) == ["z"], "a new snapshot replaces what was there")
 }

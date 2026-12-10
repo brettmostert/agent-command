@@ -95,6 +95,22 @@ private func model(_ fake: FakeCalls, _ given: FakeAcmd? = nil) -> SettingsModel
     #expect(m.error == "Couldn't change notify.cooldown.")
 }
 
+@MainActor @Test func theWebUIIsTurnedOnAndMovedInItsSettings() {
+    let fake = FakeCalls()
+    let m = model(fake)
+    m.load()
+    #expect(!m.values.webEnabled && m.values.webPort == 7434, "off until you turn it on")
+    fake.replies["config.set"] = configState(["web.enabled": true, "web.port": 7500])
+    m.set("web.enabled", true)
+    #expect(fake.last["values"] as? [String: Bool] == ["web.enabled": true])
+    #expect(m.values.webEnabled && m.values.webPort == 7500)
+
+    #expect(WebState().line == "Off" && WebState().page == nil)
+    #expect(WebState(enabled: true).line == "Starting…")
+    let taken = WebState(enabled: true, port: 7500, error: "port 7500 is taken")
+    #expect(taken.line == "port 7500 is taken" && taken.page == nil)
+}
+
 @MainActor @Test func aHostsSettingsAreItsOwn() {
     let fake = FakeCalls()
     let m = model(fake)

@@ -18,7 +18,7 @@ nonisolated struct SnapshotAssembler {
     /// The single values, and their field in the snapshot.
     private static let singles: [String: String] = [
         "settings": "settings", "health": "health", "dismissed": "dismissed", "features": "features",
-        "update": "update", "speech": "speech", "remote": "remote", "wake": "wake",
+        "update": "update", "speech": "speech", "remote": "remote", "wake": "wake", "web": "web",
     ]
 
     /// Applies one event; true when the state changed. An entity type the app

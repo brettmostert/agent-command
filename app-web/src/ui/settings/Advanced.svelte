@@ -20,6 +20,7 @@
 </Section>
 <Section title="Help">
   <Row label="Release notes"><button class="btn" onclick={() => app.open({ kind: "notes" })}>Open</button></Row>
+  <Row label="Licences" note="Of the packages this page is built with."><a class="btn" href="/licenses.txt" target="_blank" rel="noopener">Open</a></Row>
   <Row label="Something wrong, or missing?"><button class="btn" onclick={() => app.open({ kind: "report", what: "bug" })}>Report a Bug…</button><button class="btn" onclick={() => app.open({ kind: "report", what: "feature" })}>Request a Feature…</button></Row>
 </Section>
 

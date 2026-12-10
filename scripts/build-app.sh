@@ -25,9 +25,12 @@ bin="$(cd "$root/app" && swift build -c release --show-bin-path)"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin/AgentCommand" "$app/Contents/MacOS/Agent Command"
+# The web UI's page, which acmd embeds.
+make -C "$root" web
 (cd "$root" && CGO_ENABLED=1 go build -trimpath -tags libghostty \
 	-ldflags "-X $module/internal/version.Version=$version -X $module/internal/version.Commit=$sha -X $module/internal/version.Date=$date" \
 	-o "$dist/agent-command" ./cmd/agent-command)
+"$root/scripts/check-web.sh" "$dist/agent-command"
 # Next to it: mlx.metallib, where MLX looks.
 make -C "$root" speech-helper SPEECH_OUT="$dist/acmd-speech"
 cp -R "$root/app/Sources/AgentCommand/Resources/Fonts" "$app/Contents/Resources/Fonts"

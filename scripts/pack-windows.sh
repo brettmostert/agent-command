@@ -2,8 +2,8 @@
 # Packs acmd for Scoop as <dist>/acmd-<version>-windows-<arch>.zip, for amd64
 # and arm64. Each holds acmd.exe and acmdw.exe, the logon task's launcher, at
 # its top. Cross-compiled with cgo off, on any OS. It checks each binary names
-# the version and is built for its architecture, and that acmdw opens no
-# console window.
+# the version and is built for its architecture, that acmdw opens no
+# console window, and that acmd.exe has its web UI.
 #   pack-windows.sh <version> <dist>
 set -euo pipefail
 
@@ -36,6 +36,7 @@ for arch in amd64 arm64; do
 		echo "pack-windows: acmd.exe doesn't name version $version" >&2
 		exit 1
 	}
+	"$root/scripts/check-web.sh" "$out/acmd.exe"
 	# acmd.exe is a console program; acmdw.exe a GUI one, so no window opens.
 	file "$out/acmd.exe" | grep -Eq "\(console\).*$machine" || { echo "pack-windows: acmd.exe: $(file "$out/acmd.exe")" >&2; exit 1; }
 	file "$out/acmdw.exe" | grep -Eq "\(GUI\).*$machine" || { echo "pack-windows: acmdw.exe: $(file "$out/acmdw.exe")" >&2; exit 1; }

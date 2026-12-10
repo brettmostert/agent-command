@@ -4,7 +4,7 @@ import SwiftUI
 
 /// The parts of the Settings window, in its sidebar.
 nonisolated enum SettingsSection: String, CaseIterable, Identifiable {
-    case general, harnesses, notifications, popup, speech, scheduled, remote, appearance, keyboard, editor, advanced
+    case general, harnesses, notifications, popup, speech, scheduled, remote, appearance, keyboard, editor, web, advanced
 
     var id: String { rawValue }
 
@@ -20,6 +20,7 @@ nonisolated enum SettingsSection: String, CaseIterable, Identifiable {
         case .appearance: "Appearance"
         case .keyboard: "Keyboard"
         case .editor: "Editor"
+        case .web: "Web UI"
         case .advanced: "Advanced"
         }
     }
@@ -36,6 +37,7 @@ nonisolated enum SettingsSection: String, CaseIterable, Identifiable {
         case .appearance: "paintpalette"
         case .keyboard: "keyboard"
         case .editor: "chevron.left.forwardslash.chevron.right"
+        case .web: "globe"
         case .advanced: "wrench.and.screwdriver"
         }
     }
@@ -120,7 +122,7 @@ struct SettingsView: View {
     }
 
     private var needsAcmd: Bool {
-        [.harnesses, .notifications, .speech, .editor, .remote].contains(section)
+        [.harnesses, .notifications, .speech, .editor, .web, .remote].contains(section)
     }
 
     @ViewBuilder private var form: some View {
@@ -135,6 +137,7 @@ struct SettingsView: View {
             RemoteSettings(model: model, remote: remote, store: store, knownHosts: knownHosts, browseHosts: browseHosts)
         case .appearance: AppearanceSettings(model: model, chooseTheme: chooseTheme)
         case .editor: EditorSettings(model: model)
+        case .web: WebSettings(model: model, store: store)
         case .advanced: AdvancedSettings(model: model)
         case .keyboard: EmptyView()
         }
@@ -514,6 +517,57 @@ private struct EditorSettings: View {
             }
         }
         .onAppear { if v.editorPreset == "custom" { custom = ShellWords.join(v.editorCommand) } }
+    }
+}
+
+/// Agent Command in a browser, which the daemon serves on this Mac.
+private struct WebSettings: View {
+    let model: SettingsModel
+    let store: SessionStore
+    @State private var port = ""
+
+    var body: some View {
+        let v = model.values
+        if let web = store.web {
+            Section {
+                Toggle(isOn: Binding(get: { v.webEnabled }, set: { model.set("web.enabled", $0) })) {
+                    Text("Web UI")
+                    Text("Agent Command in a browser on this Mac. Only programs of your own account can connect, so there's no sign-in.")
+                }
+                .disabled(model.busy == "web.enabled")
+                LabeledContent("Status") {
+                    HStack {
+                        Text(web.line)
+                            .foregroundStyle(web.enabled && !web.listening && !web.error.isEmpty ? .red : .secondary)
+                            .textSelection(.enabled)
+                        if let page = web.page {
+                            Button("Open") { NSWorkspace.shared.open(page) }
+                            Button("Copy") { Clipboard.copy(web.url) }
+                        }
+                    }
+                }
+                LabeledContent {
+                    HStack {
+                        TextField(String(WebState.defaultPort), text: $port).labelsHidden().frame(width: 80)
+                        Button("Save") {
+                            if let n = RemoteSettingsModel.port(port) { model.set("web.port", String(n)) }
+                        }
+                        .disabled(RemoteSettingsModel.port(port).map { $0 == v.webPort } ?? true)
+                    }
+                } label: {
+                    Text("Port")
+                    Text("If another program has it, the web UI doesn't start. A browser keeps its own settings for each port.")
+                }
+                Text("To use it from another machine, make a tunnel there: ssh -L \(String(v.webPort)):localhost:\(String(v.webPort)) <this Mac>.")
+                    .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+            .onAppear { port = String(v.webPort) }
+            .onChange(of: v.webPort) { port = String(v.webPort) }
+        } else {
+            Section {
+                Text("acmd's background service has no web UI. Upgrade acmd to use it.").foregroundStyle(.secondary)
+            }
+        }
     }
 }
 
