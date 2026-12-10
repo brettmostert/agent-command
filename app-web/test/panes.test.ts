@@ -7,6 +7,12 @@ const focus = (p: pn.Panes): string | undefined => pn.focusedSession(pn.shownTre
 const sets = (m: Record<string, string[]>): Map<string, string[]> => new Map(Object.entries(m));
 const three = (): pn.Panes => pn.splitPanes(pn.splitPanes(pn.select(pn.noPanes(), "a"), "right", "b", "t"), "down", "c");
 
+test("a split goes where you asked, though its set showed the session first", () => {
+  const two = pn.splitPanes(pn.select(pn.noPanes(), "a"), "right", "b", "t");
+  const shown = pn.reconcile(two, new Map([["t", ["a", "b", "c"]]]));
+  expect(pn.focusedSession(pn.editShown(pn.splitPanes(shown, "down", "c"), (t) => pn.focusToward(t, "left")).current)).toBe("a");
+});
+
 test("splits put the new session beside the focused one", () => {
   const p = three();
   expect(p.setID).toBe("t");

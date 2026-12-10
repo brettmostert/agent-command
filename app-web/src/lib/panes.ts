@@ -239,7 +239,10 @@ export function closeFocused(p: Panes): Panes {
 /** Adds a new session beside the focused pane, in the set the daemon put it in. */
 export function splitPanes(p: Panes, dir: Direction, session: string, setID?: string): Panes {
   const q = { ...p, side: undefined };
-  if (sessionsIn(q.current).includes(session) || !focusedSession(q.current)) return { ...q, current: show(q.current, session) };
+  const from = focusedSession(q.current);
+  if (!from || from === session) return { ...q, current: show(q.current, session) };
+  // Its set may have put it in a pane already, where it fits rather than where you asked.
+  q.current = keepIn(q.current, new Set(sessionsIn(q.current).filter((s) => s !== session)));
   return { ...q, current: split(q.current, dir, session), setID: q.setID ?? setID ?? newID() };
 }
 

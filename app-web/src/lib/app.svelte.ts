@@ -1088,7 +1088,7 @@ export class App {
       await this.client.call("wake.allow", { on, all });
       return true;
     } catch (e) {
-      if (!/canceled/.test(errorText(e))) this.say(`Couldn't change waking the Mac: ${errorText(e)}`);
+      if (!/canceled/i.test(errorText(e))) this.say(`Couldn't change waking the Mac: ${errorText(e)}`);
       return false;
     }
   }
