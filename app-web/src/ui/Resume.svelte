@@ -1,16 +1,16 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { errorText } from "../lib/client";
-  import { agentTitle, can, hostOf, key, nameOf, tilde } from "../lib/model";
+  import { agentTitle, can, hostOf, key } from "../lib/model";
   import { matches, typedID } from "../lib/resume";
   import { effectiveFilter, type Filter } from "../lib/sidebar";
   import { Stored } from "../lib/stored.svelte";
-  import { age } from "../lib/time";
   import type { Session } from "../lib/wire.gen";
   import { useApp } from "./context";
   import Mark from "./Mark.svelte";
   import PickRow from "./PickRow.svelte";
   import PopupBox from "./PopupBox.svelte";
+  import SessionLine from "./SessionLine.svelte";
 
   const app = useApp();
   const filter = new Stored<Filter>("resumeFilter", "all");
@@ -100,11 +100,7 @@
     {#each rows as r, i (r.id)}
       <PickRow selected={i === at} pick={() => void pick(r)} hover={() => (at = i)}>
         {#if r.session}
-          {@const s = r.session}
-          <div class="grow two">
-            <div class="line"><Mark agent={s.harness_kind} plain /><span class="grow cut">{nameOf(s) || "Untitled"}</span>{#if s.host}<span class="cyan">↗ {s.host}</span>{/if}<span class={s.agent_live ? "yellow" : "dim"}>{s.agent_live ? "running" : s.id ? s.status : ""}</span><span class="dim">{age(s.last_event_at ?? s.created_at)}</span></div>
-            <div class="line dim small under"><span class="grow cut">{s.host ? s.cwd : tilde(s.cwd, app.home)}{s.branch ? ` · ${s.branch}` : ""}</span><span>{app.harnessName(s)}</span></div>
-          </div>
+          <SessionLine session={r.session} selected={i === at} />
         {:else if r.typed}
           <Mark agent={r.typed.kind} plain /><span class="grow">As {r.typed.kind === "antigravity" ? "an" : "a"} {app.harnesses.find((h) => h.id === r.typed!.harness)?.name ?? agentTitle(r.typed.kind)} session</span>{#if r.typed.host}<span class="cyan">↗ {r.typed.host}</span>{/if}
         {/if}
@@ -118,6 +114,4 @@
   .where button { padding: 0 6px; }
   .on { background: var(--yellow); color: var(--bg); font-weight: bold; }
   p { padding: 0 24px 6px; }
-  .two { padding: 3px 0; }
-  .under { padding-left: 19px; }
 </style>

@@ -31,6 +31,7 @@
   import Shortcuts from "./Shortcuts.svelte";
   import Sidebar from "./Sidebar.svelte";
   import StatusBar from "./StatusBar.svelte";
+  import TakeOver from "./TakeOver.svelte";
   import TextView from "./TextView.svelte";
   import Themes from "./Themes.svelte";
   import TranscriptView from "./TranscriptView.svelte";
@@ -144,6 +145,7 @@
     {:else if p.kind === "harness"}<HarnessPicker ask={p} />
     {:else if p.kind === "folder"}<FolderChooser ask={p} />
     {:else if p.kind === "resume"}<Resume />
+    {:else if p.kind === "takeover"}<TakeOver into={p.into} />
     {:else if p.kind === "ask"}<Ask ask={p} />
     {:else if p.kind === "workspace"}<WorkspaceForm ask={p} />
     {:else if p.kind === "fanout"}<FanOutForm ask={p} />

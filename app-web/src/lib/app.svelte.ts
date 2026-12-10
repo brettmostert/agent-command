@@ -40,9 +40,10 @@ export interface Warning {
 /** What covers the page: one at a time. */
 export type Popup =
   | { kind: "commands" }
-  | { kind: "harness"; title: string; host?: string; group?: Group; firstTime?: boolean; split?: boolean; pick: (p: Picked) => void }
+  | { kind: "harness"; title: string; host?: string; group?: Group; firstTime?: boolean; split?: boolean; agents?: boolean; pick: (p: Picked) => void }
   | { kind: "folder"; host: string; title: string; start?: string; note?: string; boxes?: Box[]; file?: string[]; choose: (path: string, checked: Record<string, boolean>) => Promise<string | undefined> }
   | { kind: "resume" }
+  | { kind: "takeover"; into?: Session }
   | { kind: "ask"; title: string; value: string; placeholder?: string; note?: string; button?: string; boxes?: Box[]; empty?: boolean; done: (text: string, checked: Record<string, boolean>) => void }
   | { kind: "workspace"; editing?: Workspace; made?: (w: Workspace) => void }
   | { kind: "fanout"; draft: fo.Draft }
@@ -772,6 +773,22 @@ export class App {
       this.popup = undefined;
       void this.split(dir, p.harness);
     } });
+  }
+
+  /** Asks which session to take over from, then the harness to continue in, unless it's a session you have. */
+  takeOver(into?: Session): void {
+    this.open({ kind: "takeover", into });
+  }
+  async takeOverFrom(from: Session, into?: Session): Promise<void> {
+    const take = async (h?: Picked["harness"]): Promise<void> => {
+      this.popup = undefined;
+      const s = await this.run(`Couldn't take over from ${nameOf(from)}`, this.client.call("session.takeover", { host: from.host, from: from.id, into: into?.id, harness_id: h?.id || undefined, harness_kind: h?.kind }));
+      if (!s) return;
+      this.adopt(s);
+      this.activateNew(s);
+    };
+    if (into) return take();
+    this.open({ kind: "harness", split: true, agents: true, title: `Continue ${nameOf(from)} in`, host: from.host, pick: (p) => void take(p.harness) });
   }
 
   async resume(s: Session): Promise<void> {

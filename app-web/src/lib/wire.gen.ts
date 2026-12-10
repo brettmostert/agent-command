@@ -878,6 +878,14 @@ export interface SubscribeRequest {
   since?: number;
 }
 
+export interface TakeOverRequest {
+  host?: string;
+  from: string;
+  into?: string;
+  harness_id?: string;
+  harness_kind?: string;
+}
+
 export interface Target {
   host?: string;
   id: string;
@@ -1187,6 +1195,8 @@ export interface Ops {
   "session.screen": { in: ScreenRequest; out: Screen };
   /** Marks a session as seen: you've looked at it. */
   "session.seen": { in: Mutation; out: unknown };
+  /** Continues a session's work in another one: a new session in a harness, started in its folder beside it, or one you have. The taker is told to read its transcript and what its harness and acmd kept, sum it up, and ask before it carries on. Both on one host. */
+  "session.takeover": { in: TakeOverRequest; out: Session };
   /** Returns what a session's agent did, from its transcript: your prompts, its replies, and the tools it ran with what they returned. A page from the end, older pages with a cursor, or the entries after one, to follow it. Claude sessions only, for now. */
   "session.transcript": { in: TranscriptRequest; out: Transcript };
   /** Unarchives sessions, bringing back their group and workspace if they're archived; with a workspace, into its No group instead. */

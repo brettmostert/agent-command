@@ -1,6 +1,7 @@
 <script lang="ts">
   import { commands } from "../lib/commands";
   import { useApp } from "./context";
+  import Mark from "./Mark.svelte";
   import PickRow from "./PickRow.svelte";
   import PopupBox from "./PopupBox.svelte";
 
@@ -29,7 +30,7 @@
     {#if !list.length}<p class="dim none">No matching commands</p>{/if}
     {#each list as c, i (c.section + c.title + (c.key ?? ""))}
       {#if i === 0 || list[i - 1]!.section !== c.section}<h3 class:first={i === 0}>{c.section}</h3>{/if}
-      <PickRow selected={i === at} pick={() => run(i)} hover={() => (at = i)}><span class="grow cut">{c.title}</span><span class="dim">{c.shortcut ?? ""}</span></PickRow>
+      <PickRow selected={i === at} pick={() => run(i)} hover={() => (at = i)}>{#if c.session}<Mark session={c.session} plain={i === at} />{/if}<span class="grow cut">{c.title}</span><span class="dim">{c.shortcut ?? ""}</span></PickRow>
     {/each}
   </div>
 </PopupBox>

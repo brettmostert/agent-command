@@ -37,7 +37,7 @@
   const full = $derived(!ask.split && !ask.firstTime);
   const list = $derived.by(() => {
     const q = mode === "harness" ? search.trim().toLowerCase() : "";
-    return [...found, TERMINAL].filter((h) => (!ask.firstTime || h.kind !== "terminal") && (!q || h.name.toLowerCase().includes(q)));
+    return [...found, TERMINAL].filter((h) => (!(ask.firstTime || ask.agents) || h.kind !== "terminal") && (!q || h.name.toLowerCase().includes(q)));
   });
   const groupRows = $derived.by((): Row[] => {
     const q = search.trim();

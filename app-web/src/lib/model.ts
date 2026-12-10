@@ -129,3 +129,6 @@ export function freeName(name: string, taken: string[]): string {
 export const short = (path: string, home: string): string => (home && (path === home || path.startsWith(home + "/")) ? "~" + path.slice(home.length) : path);
 /** A path with its ~ written out, as an op wants it. */
 export const untilde = (path: string, home: string): string => (home && /^~(?=$|[/\\])/.test(path.trim()) ? home + path.trim().slice(1) : path.trim());
+
+/** Another session can take over from it: its agent has a transcript. */
+export const canBeTakenOver = (s: Session): boolean => !!s.transcript_path && s.harness_kind !== "terminal";

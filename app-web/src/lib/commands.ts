@@ -16,6 +16,8 @@ export interface Command {
   shortcut?: string;
   /** Tells apart commands whose section and title are the same. */
   key?: string;
+  /** The session it goes to: its mark shows before the title. */
+  session?: Session;
   run: () => void;
 }
 
@@ -70,6 +72,8 @@ export function commands(app: App): Command[] {
       add(section, "Copy session ID", () => void app.copy(one.id));
       const a = agentID(one);
       if (a) add(section, `Copy ${a.title}`, () => void app.copy(a.id));
+      if (one.transcript_path) add(section, "Copy transcript path", () => void app.copy(one.transcript_path!));
+      if (!isTerminal(one)) add(section, "Take over from…", () => app.takeOver(one));
     }
   }
 
@@ -104,12 +108,13 @@ export function commands(app: App): Command[] {
   }
 
   if (app.attention.length) add("Go to", "Next needing attention", () => app.nextAttention(), "go.next-attention");
-  for (const s of app.listed.flatMap((k) => app.session(k) ?? [])) if (s !== one) out.push({ section: "Go to", title: nameOf(s), shortcut: s.status, key: key(s), run: () => app.activate(key(s)) });
+  for (const s of app.listed.flatMap((k) => app.session(k) ?? [])) if (s !== one) out.push({ section: "Go to", title: nameOf(s), shortcut: s.status, key: key(s), session: s, run: () => app.activate(key(s)) });
 
   for (const h of app.harnesses) if (h.installed) add("New", `${h.name} session`, () => void app.newHere(h), h === app.defaultHarness ? "app.new-claude" : undefined, h.id);
   add("New", "Terminal", () => void app.newHere(TERMINAL), "app.new-terminal");
   add("New", "New session…", () => app.chooseNew(), "app.new-session");
   add("New", "Resume a session…", () => app.open({ kind: "resume" }), "app.resume");
+  add("New", "Take over from a session…", () => app.takeOver(), "app.take-over");
   add("New", "Group…", () => app.newGroup());
   add("New", "Folder…", () => app.newFolder());
   add("New", app.marks.size > 1 ? `Fan out ${app.marks.size} marked sessions…` : "Fan-out…", () => perform(app, "app.new-fan-out"), "app.new-fan-out");
@@ -193,6 +198,7 @@ export function perform(app: App, action: Action): void {
       return app.newFanOut(marked);
     }
     case "app.resume": return app.open({ kind: "resume" });
+    case "app.take-over": return app.takeOver();
     case "app.focus-sidebar":
       if (app.sidebarFocused) return app.focusTerminal();
       if (app.sidebar.value.hidden) app.sidebar.value = { ...app.sidebar.value, hidden: false };
@@ -247,6 +253,8 @@ const tidy = (items: (MenuItem | false | undefined)[]): MenuItem[] => {
   return list.filter((x, i) => x.label || x.heading || (i > 0 && i < list.length - 1 && !!list[i - 1]!.label));
 };
 
+const copyTranscript = (app: App, s: Session): MenuItem | false => !!s.transcript_path && { label: "Copy Transcript Path", run: () => void app.copy(s.transcript_path!) };
+
 export function sessionMenu(app: App, s: Session): MenuItem[] {
   const list = app.targetsFor(s);
   const mute = app.muteOf(s);
@@ -261,7 +269,9 @@ export function sessionMenu(app: App, s: Session): MenuItem[] {
     { label: "Inbox", run: () => app.show({ kind: "inbox", session: key(s) }) },
     { label: "Copy Session ID", run: () => void app.copy(s.id) },
     a && { label: `Copy ${a.title}`, run: () => void app.copy(a.id) },
+    copyTranscript(app, s),
     { label: "View Transcript", disabled: !can(s, "transcript"), run: () => app.show({ kind: "transcript", session: key(s) }) },
+    !isTerminal(s) && { label: "Take Over From…", run: () => app.takeOver(s) },
     !s.host && { label: "Open in Editor", disabled: !can(s, "open_in_editor"), run: () => app.openInEditor(s) },
     { label: "Rename…", run: () => app.rename(list) },
     mute === "group" ? { label: "Muted by Group", disabled: true } : { label: mute ? "Unmute" : "Mute", run: () => app.mute(list, !mute) },
@@ -356,6 +366,7 @@ function unarchiveInto(app: App, host: string, current: string, into: (w: Worksp
 export function archivedSessionMenu(app: App, s: Session): MenuItem[] {
   return tidy([
     { label: "View Transcript", disabled: !can(s, "transcript"), run: () => app.show({ kind: "transcript", session: key(s) }) },
+    copyTranscript(app, s),
     can(s, "unarchive") && { label: "Unarchive", run: () => app.unarchive(s) },
     can(s, "unarchive") && unarchiveInto(app, hostOf(s), workspaceKey(s), (w) => app.unarchive(s, w)),
     can(s, "purge") && { label: "Delete…", run: () => void app.purge(s) },

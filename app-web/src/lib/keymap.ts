@@ -70,6 +70,7 @@ export const ACTIONS = {
   "app.new-session": a("New session: choose Claude, Antigravity or a terminal", "alt+shift+m"),
   "app.new-fan-out": a("New fan-out, or fan out the marked sessions", "alt+shift+f"),
   "app.resume": a("Resume a session", "alt+shift+o"),
+  "app.take-over": a("Take over from a session, in another harness", "alt+shift+h"),
   "app.focus-sidebar": a("Focus the sidebar", "alt+shift+b", "In the Inbox: switches between sessions and messages."),
   "app.toggle-sidebar": a("Show or hide the sidebar", "alt+shift+\\"),
   "app.inbox": a("Inbox", "alt+shift+i"),
