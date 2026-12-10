@@ -195,6 +195,15 @@ var Specs = []Spec{
 		get:         func(c Config) any { return c.Remote.Client.Cert }},
 	{Key: "remote.client.key", Type: TypeString, Default: "", Where: WhereHost,
 		Description: "The key of remote.client.cert.", get: func(c Config) any { return c.Remote.Client.Key }},
+	{Key: "remote.tailscale.enabled", Type: TypeBool, Default: false, Where: WhereHost,
+		Description: "Join your tailnet as acmd's own Tailscale node: Hosting listens there, and your acmds on it can be added as hosts.",
+		get:         func(c Config) any { return c.Remote.Tailscale.Enabled }},
+	{Key: "remote.tailscale.hostname", Type: TypeString, Default: "", Where: WhereHost,
+		Description: `The node's name on the tailnet. Empty is "acmd-" and this machine's name.`,
+		get:         func(c Config) any { return c.Remote.Tailscale.Hostname }},
+	{Key: "remote.tailscale.control_url", Type: TypeString, Default: "", Where: WhereHost,
+		Description: "The coordination server. Empty is Tailscale's; set it for a Headscale server of your own.",
+		get:         func(c Config) any { return c.Remote.Tailscale.ControlURL }},
 }
 
 // Find finds a setting by its key.

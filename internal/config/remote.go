@@ -19,6 +19,7 @@ type Remote struct {
 	NewSessionsRemote bool               `toml:"new_sessions_remote"`
 	Host              RemoteHost         `toml:"host"`
 	Client            RemoteClient       `toml:"client"`
+	Tailscale         RemoteTailscale    `toml:"tailscale"`
 	AuthorizedClients []AuthorizedClient `toml:"authorized_clients"` // on a host
 	Hosts             []KnownHost        `toml:"hosts"`              // on a client
 }
@@ -33,6 +34,22 @@ type RemoteHost struct {
 	Cert         string `toml:"cert"` // "" is acmd's generated identity
 	Key          string `toml:"key"`
 }
+
+// RemoteTailscale is [remote.tailscale]: acmd's own node on a tailnet,
+// which Hosting listens on and known hosts can be reached through.
+type RemoteTailscale struct {
+	Enabled bool `toml:"enabled"`
+	// Hostname is the node's name on the tailnet. "" is "acmd-" and this
+	// machine's name.
+	Hostname string `toml:"hostname"`
+	// ControlURL is the coordination server. "" is Tailscale's own; set it
+	// for a Headscale server of your own.
+	ControlURL string `toml:"control_url"`
+}
+
+// TailnetPort is the port Hosting listens on in the tailnet. The tailnet
+// node is acmd's alone, so nothing else can take it.
+const TailnetPort = DefaultRemotePort
 
 // RemoteClient is [remote.client]: the cert this acmd shows the hosts it
 // connects to.
@@ -72,6 +89,9 @@ type KnownHost struct {
 	Address     string `toml:"address"` // host:port
 	Fingerprint string `toml:"fingerprint"`
 	Cert        string `toml:"cert"` // a path to the host's cert, in place of Fingerprint
+	// Tailnet is a host reached through acmd's tailnet node: Address is its
+	// node's name, or its tailnet IP, and the port.
+	Tailnet bool `toml:"tailnet,omitempty"`
 }
 
 // Version is a hash of what editing a known host changes, so an edit from

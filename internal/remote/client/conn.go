@@ -102,7 +102,7 @@ func (h *hostConn) wantedLocked() bool { return !h.disconnected }
 
 func (h *hostConn) statusLocked() ipc.RemoteHost {
 	st := ipc.RemoteHost{Version: h.cfg.Version(), Name: h.cfg.Name, Address: h.cfg.Address, Fingerprint: h.cfg.Fingerprint, Cert: h.cfg.Cert,
-		State: h.state, Error: h.err, Since: h.since, RetryAt: h.retryAt, OurFingerprint: h.c.fingerprintLocked(),
+		Tailnet: h.cfg.Tailnet, State: h.state, Error: h.err, Since: h.since, RetryAt: h.retryAt, OurFingerprint: h.c.fingerprintLocked(),
 		Seen: h.seen, InConfig: h.c.inConfig[h.cfg.Name]}
 	if h.state == ipc.HostConnected {
 		st.HostName, st.HostVersion = h.peer.Name, h.peer.Version
@@ -246,7 +246,13 @@ func (h *hostConn) dial(kh config.KnownHost) (*wire.Conn, []string, error) {
 		case <-ctx.Done():
 		}
 	}()
-	conn, err := c.o.Dial(ctx, kh.Address, id, pinned, wire.Hello{Version: c.o.Version, Name: id.CommonName})
+	hello := wire.Hello{Version: c.o.Version, Name: id.CommonName}
+	var conn *wire.Conn
+	if kh.Tailnet {
+		conn, err = c.dialTailnet(ctx, kh.Address, id, pinned, hello)
+	} else {
+		conn, err = c.o.Dial(ctx, kh.Address, id, pinned, hello)
+	}
 	if err != nil {
 		return nil, nil, err
 	}

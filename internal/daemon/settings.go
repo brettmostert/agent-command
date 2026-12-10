@@ -60,6 +60,7 @@ func (d *Daemon) startSettings(ctx context.Context) {
 // followSettings applies the settings to Hosting and the hosts. d.mu isn't
 // held.
 func (d *Daemon) followSettings() {
+	d.applyTailnet()
 	if d.remote != nil {
 		d.remote.Reload()
 	}

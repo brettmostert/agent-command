@@ -55,6 +55,7 @@ var minimums = map[string]float64{
 	"SettingsModel.swift":    95,
 	"SpeechController.swift": 90,
 	"StatusSummary.swift":    95,
+	"Tailscale.swift":        90,
 	"ThemeConfig.swift":      95,
 	"Transcript.swift":       95,
 }

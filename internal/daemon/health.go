@@ -120,7 +120,7 @@ func (d *Daemon) checkHealth(ctx context.Context) {
 }
 
 // health is the list: config.toml, the setup, waking for jobs, and Hosting.
-func (d *Daemon) health(sessions []*core.Session, jobs []*core.Job, wake *ipc.WakeState, remote *ipc.RemoteStatus) []ipc.Health {
+func (d *Daemon) health(sessions []*core.Session, jobs []*core.Job, wake *ipc.WakeState, remote *ipc.RemoteStatus, tailscale *ipc.TailscaleStatus) []ipc.Health {
 	out := d.configHealth()
 	d.healthy.mu.Lock()
 	out = append(out, d.healthy.setup...)
@@ -130,6 +130,9 @@ func (d *Daemon) health(sessions []*core.Session, jobs []*core.Job, wake *ipc.Wa
 	}
 	if r := hostingHealth(sessions, remote); r != nil {
 		out = append(out, *r)
+	}
+	if ts := tailscaleHealth(tailscale); ts != nil {
+		out = append(out, *ts)
 	}
 	if a := d.acmdOlderHealth(); a != nil {
 		out = append(out, *a)

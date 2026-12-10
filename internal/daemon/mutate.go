@@ -53,6 +53,7 @@ func (d *Daemon) snapshot(ctx context.Context, clientID string) (ipc.Snapshot, e
 		remote = &st
 	}
 	wake := d.wakeState(ctx)
+	tailscale := d.tailscaleStatus()
 	dismissed, err := d.dismissed(ctx, clientID)
 	if err != nil {
 		return ipc.Snapshot{}, err
@@ -62,8 +63,8 @@ func (d *Daemon) snapshot(ctx context.Context, clientID string) (ipc.Snapshot, e
 	return ipc.Snapshot{Sessions: append(ipc.SessionsOf(sessions), tree.Sessions...), Groups: append(ipc.GroupsOf(groups), tree.Groups...),
 		Workspaces: append(ipc.WorkspacesOf(workspaces), tree.Workspaces...),
 		Sets:       append(wireSets(sets), tree.Sets...), Notices: d.notices(), Inbox: d.withHostInbox(queue),
-		Jobs: jobs, Wake: wake, Remote: remote, RemoteHosts: d.remoteHosts(), Harnesses: d.harnesses(ctx).Harnesses,
-		Settings: config.Values(d.config()), Health: d.health(sessions, jobs, wake, remote), Dismissed: dismissed,
+		Jobs: jobs, Wake: wake, Remote: remote, RemoteHosts: d.remoteHosts(), Tailscale: tailscale, Harnesses: d.harnesses(ctx).Harnesses,
+		Settings: config.Values(d.config()), Health: d.health(sessions, jobs, wake, remote, tailscale), Dismissed: dismissed,
 		Features: d.features(), Update: d.update(), Speech: d.speechStatus()}, nil
 }
 

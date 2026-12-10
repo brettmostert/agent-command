@@ -65,6 +65,7 @@ type fixture struct {
 	clock   *clock
 	logs    *logs
 	h       *Host
+	tailnet Tailnet // nil: none
 	changes int
 	mu      sync.Mutex
 }
@@ -116,7 +117,7 @@ func (f *fixture) newHost() *Host {
 	h := New(Options{Settings: func() config.Remote { return f.file.Config().Remote },
 		SetSettings: func(m map[string]any) error { _, err := f.file.Set(m); return err },
 		Data:        f.data, IdentityDir: filepath.Join(f.dir, "identity"), Version: "0.59.0",
-		Log: log.New(f.logs, "", 0), Now: f.clock.Now, OnChange: func() { f.mu.Lock(); f.changes++; f.mu.Unlock() }})
+		Log: log.New(f.logs, "", 0), Now: f.clock.Now, Tailnet: f.tailnet, OnChange: func() { f.mu.Lock(); f.changes++; f.mu.Unlock() }})
 	f.t.Cleanup(h.Close)
 	h.Reload()
 	return h

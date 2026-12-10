@@ -1,6 +1,8 @@
 package host
 
 import (
+	"cmp"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -13,6 +15,7 @@ import (
 	"github.com/brettmostert/agent-command/internal/config"
 	"github.com/brettmostert/agent-command/internal/ipc"
 	"github.com/brettmostert/agent-command/internal/remote/identity"
+	"github.com/brettmostert/agent-command/internal/remote/tailnet"
 	"github.com/brettmostert/agent-command/internal/remote/wire"
 )
 
@@ -62,6 +65,47 @@ func (h *Host) authorize(p wire.Peer) wire.Verdict {
 	h.changed()
 	return wire.Verdict{Status: wire.StatusPending,
 		Message: fmt.Sprintf("request %s: approve it on the host, with acmd remote requests approve %s", req.ID, req.ID)}
+}
+
+// authorizeTailnet decides on a client that came through the tailnet: one
+// Tailscale says is the same user as this host's node is authorized there
+// and then, with the act scope, unless you revoked it. Any other is decided
+// as authorize does.
+func (h *Host) authorizeTailnet(p wire.Peer) wire.Verdict {
+	h.mu.Lock()
+	_, known := h.authorizedLocked(p.Fingerprint)
+	revoked := h.revokedLocked(p.Fingerprint)
+	h.mu.Unlock()
+	if known || revoked || h.o.Tailnet == nil {
+		return h.authorize(p)
+	}
+	ctx, cancel := context.WithTimeout(h.ctx, 5*time.Second)
+	who, err := h.o.Tailnet.WhoIs(ctx, p.Addr)
+	cancel()
+	if err != nil {
+		h.o.Log.Printf("remote: who %s on the tailnet is: %v", p.Addr, err)
+		return h.authorize(p)
+	}
+	if !who.SameUser {
+		return h.authorize(p)
+	}
+	name := strings.TrimPrefix(who.Node, tailnet.Prefix)
+	if name == "" || name == who.Node {
+		name = cmp.Or(p.CommonName, who.Node)
+	}
+	c, err := h.addClientLocked(p.Fingerprint, name)
+	if err != nil && !errors.Is(err, ErrAlreadyAuthorized) {
+		h.o.Log.Printf("remote: can't authorize %s (%q), the same Tailscale user: %v", p.Fingerprint, p.CommonName, err)
+		return wire.Verdict{Status: wire.StatusUnauthorized, Message: err.Error()}
+	}
+	h.o.Log.Printf("remote: %q (%s) at %s is authorized: the same Tailscale user (%s)", c.Name, c.Fingerprint, p.Addr, who.Login)
+	return wire.Verdict{Status: wire.StatusOK}
+}
+
+// revokedLocked reports whether you revoked the client with fingerprint fp
+// (h.mu is held).
+func (h *Host) revokedLocked(fp string) bool {
+	return slices.ContainsFunc(h.st.Revoked, func(r string) bool { return identity.Equal(r, fp) })
 }
 
 // authorizedLocked finds a client on the list by its fingerprint (h.mu is
@@ -292,6 +336,10 @@ func (h *Host) addClientLocked(fp, name string) (ipc.RemoteClient, error) {
 	}
 	h.added = append(h.added, ac)
 	h.dropRequestLocked(fp)
+	if h.revokedLocked(fp) { // you authorized it again
+		h.st.Revoked = slices.DeleteFunc(h.st.Revoked, func(r string) bool { return identity.Equal(r, fp) })
+		h.saveLocked()
+	}
 	h.mu.Unlock()
 	h.changed()
 	return ipc.RemoteClient{Name: ac.Name, Fingerprint: ac.Fingerprint}, nil
@@ -332,6 +380,10 @@ func (h *Host) Revoke(client string) (ipc.RemoteClient, error) {
 		return ipc.RemoteClient{}, err
 	}
 	h.added = slices.DeleteFunc(h.added, func(c config.AuthorizedClient) bool { return identity.Equal(c.Fingerprint, ac.Fingerprint) })
+	if !h.revokedLocked(ac.Fingerprint) {
+		h.st.Revoked = append(h.st.Revoked, ac.Fingerprint)
+		h.saveLocked()
+	}
 	n := h.closeUnauthorizedLocked()
 	h.mu.Unlock()
 	h.o.Log.Printf("remote: revoked %q (%s): closed %d connections", ac.Name, ac.Fingerprint, n)

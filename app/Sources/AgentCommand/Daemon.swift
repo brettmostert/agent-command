@@ -32,9 +32,11 @@ nonisolated struct Snapshot: Decodable {
     var others: [EntityRef]? = nil
     /// This Mac's harnesses, in list order.
     var harnesses: [Harness]? = nil
+    /// acmd's own Tailscale node; nil from a daemon without it.
+    var tailscale: TailscaleStatus? = nil
 
     enum CodingKeys: String, CodingKey {
-        case sessions, notices, inbox, jobs, groups, workspaces, wake, remote, sets, settings, health, dismissed, features, update, speech, others, harnesses
+        case sessions, notices, inbox, jobs, groups, workspaces, wake, remote, sets, settings, health, dismissed, features, update, speech, others, harnesses, tailscale
         case remoteHosts = "remote_hosts"
     }
 

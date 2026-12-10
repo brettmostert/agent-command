@@ -1307,6 +1307,82 @@
       }
     },
     {
+      "name": "remote.tailscale",
+      "description": "Returns acmd's Tailscale node: whether it's on, signed in, and where to sign in.",
+      "scope": "read",
+      "kind": "read",
+      "grant": "host",
+      "transport": {
+        "op": "remote.tailscale"
+      },
+      "output": {
+        "$ref": "#/$defs/ipc.TailscaleStatus"
+      }
+    },
+    {
+      "name": "remote.tailscale.add",
+      "description": "Adds one of your acmds on the tailnet as a known host, pinning the fingerprint it shows there.",
+      "scope": "admin",
+      "kind": "change",
+      "grant": "host",
+      "transport": {
+        "op": "remote.tailscale.add"
+      },
+      "input": {
+        "$ref": "#/$defs/ipc.TailscaleAdd"
+      },
+      "output": {
+        "$ref": "#/$defs/ipc.RemoteHost"
+      }
+    },
+    {
+      "name": "remote.tailscale.enable",
+      "description": "Turns acmd's Tailscale node on or off. The first time, it waits for you to sign in at the link its status gives.",
+      "scope": "admin",
+      "kind": "change",
+      "grant": "host",
+      "host_only": true,
+      "transport": {
+        "op": "remote.tailscale.enable"
+      },
+      "input": {
+        "$ref": "#/$defs/ipc.RemoteRef"
+      },
+      "output": {
+        "$ref": "#/$defs/ipc.TailscaleStatus"
+      }
+    },
+    {
+      "name": "remote.tailscale.logout",
+      "description": "Signs acmd's Tailscale node out of its tailnet. It then waits to sign in again.",
+      "scope": "admin",
+      "kind": "destructive",
+      "grant": "host",
+      "host_only": true,
+      "transport": {
+        "op": "remote.tailscale.logout"
+      },
+      "output": {
+        "$ref": "#/$defs/ipc.TailscaleStatus"
+      }
+    },
+    {
+      "name": "remote.tailscale.peers",
+      "description": "Lists your other acmds on the tailnet: nodes named acmd-…, signed in as the same Tailscale user.",
+      "scope": "admin",
+      "kind": "read",
+      "grant": "host",
+      "transport": {
+        "op": "remote.tailscale.peers"
+      },
+      "output": {
+        "items": {
+          "$ref": "#/$defs/ipc.TailscalePeer"
+        },
+        "type": "array"
+      }
+    },
+    {
       "name": "report.details",
       "description": "Returns what a report adds about the host: its version, OS, and for a bug the end of its log, cleaned of secrets.",
       "scope": "read",
@@ -3945,6 +4021,9 @@
         "cert": {
           "type": "string"
         },
+        "tailnet": {
+          "type": "boolean"
+        },
         "state": {
           "type": "string"
         },
@@ -4223,6 +4302,9 @@
         },
         "pending": {
           "type": "integer"
+        },
+        "tailnet": {
+          "type": "string"
         },
         "attached": {
           "additionalProperties": {
@@ -4685,6 +4767,9 @@
           },
           "type": "array"
         },
+        "tailscale": {
+          "$ref": "#/$defs/ipc.TailscaleStatus"
+        },
         "harnesses": {
           "items": {
             "$ref": "#/$defs/ipc.Harness"
@@ -4814,6 +4899,95 @@
         }
       },
       "type": "object"
+    },
+    "ipc.TailscaleAdd": {
+      "properties": {
+        "peer": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "required": [
+        "peer"
+      ]
+    },
+    "ipc.TailscalePeer": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "machine": {
+          "type": "string"
+        },
+        "dns_name": {
+          "type": "string"
+        },
+        "address": {
+          "type": "string"
+        },
+        "os": {
+          "type": "string"
+        },
+        "online": {
+          "type": "boolean"
+        },
+        "known": {
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "required": [
+        "name",
+        "machine",
+        "online"
+      ]
+    },
+    "ipc.TailscaleStatus": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "state": {
+          "type": "string"
+        },
+        "auth_url": {
+          "type": "string"
+        },
+        "login": {
+          "type": "string"
+        },
+        "tailnet": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "dns_name": {
+          "type": "string"
+        },
+        "addresses": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "key_expiry": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "required": [
+        "enabled",
+        "state",
+        "key_expiry"
+      ]
     },
     "ipc.TakeOverRequest": {
       "properties": {
