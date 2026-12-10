@@ -7,6 +7,8 @@ button { background: none; border: 0; padding: 0; cursor: pointer; text-align: i
 button:disabled { opacity: .45; cursor: default; }
 :focus { outline: none; }
 :focus-visible { outline: 1px solid var(--fg); outline-offset: 1px; }
+/* A whole view or dialog that takes keys: what's chosen in it shows where you are. */
+:is(section, [role=dialog], [role=alertdialog])[data-keys]:focus-visible { outline: none; }
 ::selection { background: var(--selection); }
 a { color: var(--blue); }
 h1, h2, h3, p { margin: 0; }

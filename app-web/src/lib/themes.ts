@@ -19,9 +19,9 @@ export function expand(name: string, s: Short): Theme {
   };
 }
 
-/** Reads a Ghostty theme, or config, as it's written: what it sets, over Ghostty's default. */
-export function readTheme(name: string, text: string): Theme {
-  const t: Theme = { ...DEFAULT_THEME, name, palette: [...DEFAULT_THEME.palette] };
+/** Reads a Ghostty theme, or config, as it's written: what it sets, over Ghostty's default or another theme. */
+export function readTheme(name: string, text: string, over: Theme = DEFAULT_THEME): Theme {
+  const t: Theme = { ...over, name, palette: [...over.palette] };
   const names = { background: "background", foreground: "foreground", "cursor-color": "cursor", "cursor-text": "cursorText", "selection-background": "selectionBackground", "selection-foreground": "selectionForeground" } as const;
   for (const line of text.split("\n")) {
     const m = /^\s*([a-z-]+)\s*=\s*(.*?)\s*$/.exec(line);

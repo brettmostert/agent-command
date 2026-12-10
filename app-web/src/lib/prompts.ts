@@ -6,6 +6,12 @@ import type { Group, Session, Workspace } from "./wire.gen";
 export interface Prompt {
   title: string;
   note: string;
+  /** Nothing is lost by it. */
+  safe?: boolean;
+  /** What the other button says. */
+  cancel?: string;
+  /** Something to choose with it: on is what was chosen, once it's answered. */
+  box?: { title: string; on: boolean };
 }
 
 const TERMINALS = "Terminals end, along with everything running in them, and can't be brought back.";

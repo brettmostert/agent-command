@@ -66,3 +66,7 @@ export function cssVars(t: Theme): Record<string, string> {
     "--selection": t.selectionBackground ?? mix(t.foreground, t.background, 0.75), "color-scheme": isDark(t) ? "dark" : "light",
   };
 }
+
+/** Font names as CSS takes them, with what's used when this machine has none of them. */
+export const cssFont = (names: string, fallback: string): string =>
+  [...names.split(",").map((n) => n.trim().replace(/["'\\]/g, "")).filter(Boolean).map((n) => (/^(ui-)?(monospace|sans-serif|serif|system-ui)$/.test(n) ? n : `"${n}"`)), fallback].join(", ");

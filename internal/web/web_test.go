@@ -1,6 +1,7 @@
 package web
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/brettmostert/agent-command/internal/config"
 	"github.com/brettmostert/agent-command/internal/peer"
+	"github.com/brettmostert/agent-command/internal/releasenotes"
 )
 
 func freePort(t *testing.T) int {
@@ -114,6 +116,18 @@ func TestWhoGetsIn(t *testing.T) {
 	res := f.get(t, "GET", "/a?b=c", fmt.Sprintf("127.0.0.1:%d", f.port))
 	if got := res.h.Get("Location"); got != fmt.Sprintf("http://localhost:%d/a?b=c", f.port) {
 		t.Errorf("redirected to %q", got)
+	}
+}
+
+func TestItServesTheReleaseNotes(t *testing.T) {
+	f := start(t)
+	res := f.get(t, "GET", "/release-notes.json", fmt.Sprintf("localhost:%d", f.port))
+	var all []releasenotes.Release
+	if err := json.Unmarshal([]byte(res.body), &all); err != nil || res.code != 200 {
+		t.Fatalf("%d, %v: %.80s", res.code, err, res.body)
+	}
+	if len(all) == 0 || all[0].Version == "" || len(all[0].Changes) == 0 {
+		t.Errorf("the newest release has no version or changes: %+v", all[:min(1, len(all))])
 	}
 }
 

@@ -4,22 +4,28 @@
 import { tick } from "svelte";
 import { Client, errorText } from "./client";
 import { DEFAULT_THEME, type Theme } from "./colors";
+import { Config } from "./config.svelte";
 import { apply, emptyState, setMembers, type State } from "./entities";
 import { ACTIONS, actionFor, comboOf, exported, hint, label, readChanges, type Action, type Changes } from "./keymap";
 import { baseName, can, freeName, groupKey, hostOf, isArchived, key, keyOf, nameOf, parentKey, splitKey, target, workspaceKey, workspaceTitle } from "./model";
 import { groupMute, muteGroup, muteSessions, sessionMute, type Muted, type MuteReason } from "./mute";
 import type { Inbox } from "./inbox.svelte";
 import * as fo from "./fanout";
+import { loadLook } from "./ghostty";
 import { jobState } from "./jobs";
 import { Scheduled } from "./scheduled.svelte";
+import { offerNotes } from "./notes";
 import * as pn from "./panes";
+import { Presence } from "./presence";
 import * as prompts from "./prompts";
+import { requestDetail, requestName, shortPrint } from "./remote";
 import * as sb from "./sidebar";
+import { Remote } from "./remote.svelte";
 import { Reply, type Opens, type PopupLook } from "./reply.svelte";
 import { Speech } from "./speech.svelte";
 import { Stored } from "./stored.svelte";
 import type { TerminalView } from "./terminal";
-import type { Event, Group, Harness, Health, Hello, Mutation, Session, Setting, Target, Workspace } from "./wire.gen";
+import type { Event, Group, Harness, Health, Hello, Mutation, RemoteHost, Session, Setting, Target, Workspace } from "./wire.gen";
 
 export interface Warning {
   id: string;
@@ -45,9 +51,12 @@ export type Popup =
   | { kind: "themes" }
   | { kind: "shortcuts" }
   | { kind: "remote"; host?: string }
+  | { kind: "host"; editing?: RemoteHost }
+  | { kind: "client" }
+  | { kind: "cert"; role: string; title: string }
+  | { kind: "harness-add"; harness: string; added: (h: Harness) => void }
   | { kind: "notes"; since?: string }
-  | { kind: "report"; what: "bug" | "feature" }
-  | { kind: "answer"; id: string };
+  | { kind: "report"; what: "bug" | "feature" };
 
 export interface Box {
   id: string;
@@ -113,8 +122,14 @@ export class App {
   readonly look = new Stored("look", { font: "", size: 13, uiFont: "", optionAsAlt: "auto" as "auto" | "on" | "off" });
   readonly sidebar = new Stored("sidebarSize", { width: 300, hidden: false });
   readonly lastFolder = new Stored("lastFolder", "");
+  /** The last version whose release notes you saw, and whether an update shows them. */
+  readonly notes = new Stored("notes", { seen: "", show: true });
+  /** Setting up was offered here: after that it's a warning like the others. */
+  private readonly setupAsked = new Stored("setupAsked", false);
   panes: pn.Panes = $state.raw(pn.noPanes());
   view: View = $state.raw({ kind: "panes" });
+  /** The section Settings opens at. */
+  settingsSection = $state("general");
   popup: Popup | undefined = $state.raw();
   confirming: Confirm | undefined = $state.raw();
   menu: { x: number; y: number; items: MenuItem[] } | undefined = $state.raw();
@@ -130,6 +145,8 @@ export class App {
   recording = false;
   /** Your own Ghostty themes. */
   ownThemes: Theme[] = $state.raw([]);
+  /** The font your Ghostty settings name. */
+  ownFont = $state.raw({ font: "", size: 13 });
   /** The page is in front and has the keyboard. */
   front = $state(true);
   private restored = false;
@@ -143,6 +160,9 @@ export class App {
   popupOpens: Opens = $state("everything");
   readonly speech: Speech;
   readonly reply: Reply;
+  readonly remote: Remote;
+  readonly presence = new Presence(this);
+  readonly config = new Config(this);
   /** The Inbox while it's open, for the shortcuts that act on it. */
   inbox: Inbox | undefined = $state.raw();
   /** Scheduled, which keeps a job being edited while you look elsewhere. */
@@ -194,6 +214,7 @@ export class App {
   constructor(connect = true) {
     this.speech = new Speech(this);
     this.reply = new Reply(this);
+    this.remote = new Remote(this);
     if (!connect) return;
     this.client = new Client({
       url: `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`,
@@ -226,6 +247,7 @@ export class App {
     if (first) this.loaded = true;
     this.follow();
     for (const f of this.onState) f(now, was);
+    if (first) void this.offerSetup().then(() => offerNotes(this));
   }
 
   /** Keeps the page's view to what's still there. */
@@ -248,6 +270,8 @@ export class App {
     if (!d) return;
     this.lastVersion = d.version;
     if (before && before !== d.version) this.stale = true;
+    this.presence.connected();
+    if (!before) void loadLook(this);
     void this.restore();
     this.client.call("keys.set", exported(this.keys.value)).catch(() => {});
     this.client.call("client.profile").then((p) => p.popup_opens && (this.popupOpens = p.popup_opens as Opens), () => {});
@@ -308,6 +332,7 @@ export class App {
 
   // Questions.
 
+  /** Whether to go on. What's chosen with it is left in its box. */
   confirm(p: prompts.Prompt, button: string): Promise<boolean> {
     return new Promise((resolve) => {
       this.confirming = {
@@ -320,7 +345,10 @@ export class App {
     });
   }
 
+  /** What had the keyboard before the popup. */
+  private from: Element | null = null;
   open(p: Popup): void {
+    if (!this.popup) this.from = document.activeElement;
     this.menu = undefined;
     this.popup = p;
   }
@@ -391,6 +419,7 @@ export class App {
       if (this.popup || this.confirming || this.menu) return;
       if (this.sidebarFocused) this.focusSidebarElement();
       else if (this.view.kind === "panes") this.focusTerminal();
+      else if (this.from instanceof HTMLElement && this.from.isConnected) this.from.focus();
     });
   }
 
@@ -702,7 +731,7 @@ export class App {
   /** Asks for the folder, then starts the session there. */
   chooseFolderFor(p: Picked): void {
     const { harness, host, group } = p;
-    const remote: Box = { id: "remote", title: "Remote: other Agent Commands using this machine's Hosting can see and use it", on: this.setting("new_sessions_remote") === true };
+    const remote: Box = { id: "remote", title: "Remote: other Agent Commands using this machine's Hosting can see and use it", on: this.setting("remote.new_sessions_remote") === true };
     this.open({
       kind: "folder", host, title: "Choose the folder for the new session", start: this.startPath(group.existing, host), boxes: host ? [MUTE] : [remote, MUTE],
       note: `${harness.name}${host ? ` on ${host}` : ""}`,
@@ -983,13 +1012,33 @@ export class App {
     this.activateNew(s);
   }
 
+  /** At first: offers to add the hooks live status needs, or sets up again quietly when acmd has moved. */
+  private async offerSetup(): Promise<void> {
+    const offer = this.data.health.find((h) => h.id === "setup.offer");
+    const moved = this.data.health.find((h) => h.id === "setup.refresh");
+    if (!offer) {
+      if (moved) await this.fix(moved);
+      return;
+    }
+    if (this.setupAsked.value) return;
+    this.setupAsked.value = true;
+    const canWake = this.data.features?.host.wake === true && this.data.wake?.allowed === false;
+    // Opt-in: it adds a sudoers rule, so macOS asks for the password too.
+    const box = canWake ? { title: "Also let scheduled jobs wake the Mac (asks for your password)", on: false } : undefined;
+    if (!(await this.confirm({ title: offer.title, note: offer.detail ?? "", safe: true, cancel: "Not Now", box }, "Set Up"))) return this.refocus();
+    this.refocus();
+    if ((await this.fix(offer)) && box?.on) await this.allowWake(true);
+  }
+
   /** What needs putting right: the daemon's, and this browser's. */
   readonly warnings = $derived.by((): Warning[] => {
     const out: Warning[] = [];
     if (this.reply.permission === "denied") out.push({ id: "web.notifications", title: "Notifications are off", detail: "The browser can't tell you when a session needs you while you're elsewhere.", step: "Allow notifications for this page in the browser's site settings, then reload it." });
     else if (this.reply.permission === "default") out.push({ id: "web.notifications.ask", title: "Notifications aren't on yet", detail: "The browser can tell you when a session needs you while you're elsewhere.", action: "Turn On…", run: () => void this.reply.allow() });
     if (this.speech.state?.failure) out.push({ id: "speech-setup", title: "Speech couldn't be set up", detail: `Messages can't be read aloud until it's done. ${this.speech.state.failure}`, step: "Check your connection, then try again.", action: "Try Again", run: () => void this.speech.install() });
+    for (const r of this.remote.requests) out.push({ id: `remote.request.${r.id}`, title: `${requestName(r)} wants to connect`, detail: `${requestDetail(r)}. Fingerprint ${shortPrint(r.fingerprint)}. Approve it to let it use this machine's Remote sessions.`, action: "Show It…", run: () => this.show({ kind: "settings", section: "remote" }) });
     for (const h of this.data.health) {
+      if (h.id === "setup.refresh") continue; // done without asking
       const f = h.fix;
       const run = f?.op || f?.command ? () => void this.fix(h) : undefined;
       out.push({ id: h.id, title: h.title, detail: h.detail, step: f?.step, action: f?.title ?? "Fix", run });
@@ -1003,14 +1052,18 @@ export class App {
   dismissWarning(id?: string): void {
     void this.run("Couldn't save it", this.client.call(id ? "health.dismiss" : "health.restore", { client_id: this.clientID, id }));
   }
-  async fix(h: Health): Promise<void> {
+  /** Puts a warning right. Whether it did. */
+  async fix(h: Health): Promise<boolean> {
     const f = h.fix;
     if (f?.op === "init") {
       const r = await this.run("Setup didn't finish", this.client.call("init"));
       if (r && !r.done) this.open({ kind: "text", title: "Setup didn't finish", text: r.output || "Run acmd init in a terminal to see why." });
-    } else if (f?.op) await this.run("That didn't work", (this.client.call as (op: string, data?: unknown) => Promise<unknown>).call(this.client, f.op, f.data));
+      return r?.done ?? false;
+    }
+    if (f?.op) await this.run("That didn't work", (this.client.call as (op: string, data?: unknown) => Promise<unknown>).call(this.client, f.op, f.data));
     else if (f?.command?.slice(0, 3).join(" ") === "schedule wake on") await this.allowWake(f.command.includes("--all"));
     else if (f?.command) await this.runInTerminal(`acmd ${f.command.join(" ")}`);
+    return true;
   }
   /** Lets jobs wake this machine, or stops it: macOS asks for the password in its own dialog, on this machine's screen. */
   async allowWake(all: boolean, on = true): Promise<boolean> {
@@ -1026,7 +1079,7 @@ export class App {
   async upgrade(): Promise<void> {
     const v = this.data.update?.latest;
     if (!this.runsHere) return this.open({ kind: "text", title: `v${v} is available`, text: "scoop update acmd" });
-    if (!(await this.confirm({ title: `Upgrade acmd to v${v}?`, note: "It runs in a terminal session here. Your sessions keep running, and the page reconnects when the daemon has restarted." }, "Upgrade"))) return;
+    if (!(await this.confirm({ title: `Upgrade acmd to v${v}?`, note: "It runs in a terminal session here. Your sessions keep running, and the page reconnects when the daemon has restarted.", safe: true }, "Upgrade"))) return;
     await this.runInTerminal("if command -v brew >/dev/null && brew list --formula acmd >/dev/null 2>&1; then brew upgrade acmd; else curl -fsSL https://raw.githubusercontent.com/brettmostert/agent-command/main/scripts/install.sh | sh; fi");
   }
 

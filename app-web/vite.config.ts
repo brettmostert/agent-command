@@ -16,7 +16,7 @@ export default defineConfig({
     modulePreload: { polyfill: false },
     chunkSizeWarningLimit: 1500,
   },
-  server: { port: 7435, proxy: { "/ws": pass, "/term": pass } },
+  server: { port: 7435, proxy: { "/ws": pass, "/term": pass, "/release-notes.json": pass } },
   resolve: process.env.VITEST ? { conditions: ["browser"] } : undefined,
   test: {
     environment: "jsdom",

@@ -22,13 +22,13 @@
       at = Math.max(0, all.findIndex((t) => t.name === before.name));
     }, (e) => (problem = errorText(e)));
     return () => {
-      if (!kept) app.theme.value = before;
+      if (!kept) app.theme.suggest(before);
     };
   });
   function preview(i: number): void {
     at = i;
     const t = rows[i];
-    if (t) app.theme.value = t;
+    if (t) app.theme.suggest(t);
   }
   function commit(): void {
     const t = rows[at];

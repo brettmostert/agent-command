@@ -2,10 +2,13 @@ package web
 
 import (
 	"embed"
+	"encoding/json"
 	"io/fs"
 	"net/http"
 	"path"
 	"strings"
+
+	"github.com/brettmostert/agent-command/internal/releasenotes"
 )
 
 // The page's files, built from app-web by `make web`. They aren't committed:
@@ -22,6 +25,19 @@ const noPage = `<!DOCTYPE html>
 func files() http.Handler {
 	dist, _ := fs.Sub(built, "dist") // "dist" is a valid path, so it can't fail
 	return serveFiles(dist)
+}
+
+// releaseNotes are what changed in each version, newest first: the page is
+// acmd's own version, so they go with it.
+func releaseNotes(w http.ResponseWriter, _ *http.Request) {
+	all, err := releasenotes.All()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-cache")
+	_ = json.NewEncoder(w).Encode(all)
 }
 
 // serveFiles serves the page's files. Anything that isn't a file is the page

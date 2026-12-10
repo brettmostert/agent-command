@@ -7,7 +7,7 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal, type ITheme } from "@xterm/xterm";
-import type { Theme } from "./colors";
+import { cssFont, type Theme } from "./colors";
 import { safeHref } from "./markdown";
 
 const text = new TextEncoder();
@@ -88,7 +88,7 @@ export class TerminalView {
     this.on = on;
     this.term = new Terminal({
       allowProposedApi: true, scrollback: 10000, cursorBlink: true, cursorStyle: "block", macOptionClickForcesSelection: true, rightClickSelectsWord: false,
-      fontFamily: look.font || DEFAULT_FONT, fontSize: look.size, macOptionIsMeta: look.optionAsAlt, theme: xtermTheme(look.theme),
+      fontFamily: cssFont(look.font, DEFAULT_FONT), fontSize: look.size, macOptionIsMeta: look.optionAsAlt, theme: xtermTheme(look.theme),
       linkHandler: { activate: (e, uri) => this.follow(e, uri, mac), allowNonHttpProtocols: false },
     });
     this.term.loadAddon(this.fit);
@@ -188,7 +188,7 @@ export class TerminalView {
   look(l: Look): void {
     const o = this.term.options;
     o.theme = xtermTheme(l.theme);
-    o.fontFamily = l.font || DEFAULT_FONT;
+    o.fontFamily = cssFont(l.font, DEFAULT_FONT);
     o.fontSize = l.size;
     o.macOptionIsMeta = l.optionAsAlt;
     this.fitNow();

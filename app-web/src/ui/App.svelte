@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import type { App } from "../lib/app.svelte";
-  import { cssVars } from "../lib/colors";
+  import { cssFont, cssVars } from "../lib/colors";
   import { perform } from "../lib/commands";
   import { ALL, sectionOf } from "../lib/keymap";
   import { nameOf } from "../lib/model";
@@ -19,6 +19,14 @@
   import ReplyPopup from "./ReplyPopup.svelte";
   import Resume from "./Resume.svelte";
   import Scheduled from "./Scheduled.svelte";
+  import CertSheet from "./CertSheet.svelte";
+  import ClientSheet from "./ClientSheet.svelte";
+  import HarnessAdd from "./HarnessAdd.svelte";
+  import HostSheet from "./HostSheet.svelte";
+  import Notes from "./Notes.svelte";
+  import RemoteHosts from "./RemoteHosts.svelte";
+  import Report from "./Report.svelte";
+  import SettingsView from "./SettingsView.svelte";
   import Sheet from "./Sheet.svelte";
   import Shortcuts from "./Shortcuts.svelte";
   import Sidebar from "./Sidebar.svelte";
@@ -39,7 +47,7 @@
     const style = document.documentElement.style;
     for (const [k, x] of Object.entries(cssVars(app.theme.value))) style.setProperty(k, x);
     const font = app.look.value.uiFont;
-    font ? style.setProperty("--ui-font", `${font}, ui-monospace, Menlo, monospace`) : style.removeProperty("--ui-font");
+    font ? style.setProperty("--ui-font", cssFont(font, "ui-monospace, Menlo, monospace")) : style.removeProperty("--ui-font");
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", app.theme.value.background);
   });
   $effect(() => {
@@ -47,6 +55,11 @@
     document.title = `${n ? `(${n}) ` : ""}${app.selected ? `${nameOf(app.selected)} - ` : ""}Agent Command`;
     const nav = navigator as { setAppBadge?: (n: number) => Promise<void>; clearAppBadge?: () => Promise<void> };
     (n ? nav.setAppBadge?.(n) : nav.clearAppBadge?.())?.catch(() => {});
+  });
+
+  $effect(() => {
+    void [app.selectedKey, app.view];
+    untrack(() => app.presence.update());
   });
 
   /** With the keyboard nowhere (what had it is gone), a key goes to what's on top. */
@@ -84,14 +97,18 @@
 
   onMount(() => {
     const front = (): void => {
+      const was = app.front;
       app.front = document.visibilityState === "visible" && document.hasFocus();
+      if (app.front !== was) app.presence.frontChanged();
       if (app.front) app.markSeen();
     };
     front();
+    const stop = app.presence.start();
     const events = ["focus", "blur"] as const;
     events.forEach((n) => addEventListener(n, front));
     document.addEventListener("visibilitychange", front);
     return () => {
+      stop();
       events.forEach((n) => removeEventListener(n, front));
       document.removeEventListener("visibilitychange", front);
     };
@@ -109,6 +126,7 @@
       {#if v.kind === "inbox"}{#key v.session}<div class="layer over"><InboxView session={v.session} /></div>{/key}
       {:else if v.kind === "transcript"}{#key v.session + (v.subagent ?? "")}<div class="layer over"><TranscriptView session={v.session} subagent={v.subagent} /></div>{/key}
       {:else if v.kind === "scheduled"}<div class="layer over"><Scheduled /></div>
+      {:else if v.kind === "settings"}<div class="layer over"><SettingsView section={v.section} /></div>
       {/if}
     </main>
   </div>
@@ -132,6 +150,13 @@
     {:else if p.kind === "prompt"}<PromptView group={p.group} />
     {:else if p.kind === "text"}<TextView title={p.title} text={p.text} />
     {:else if p.kind === "themes"}<Themes />
+    {:else if p.kind === "remote"}<RemoteHosts ask={p} />
+    {:else if p.kind === "host"}<HostSheet editing={p.editing} />
+    {:else if p.kind === "client"}<ClientSheet />
+    {:else if p.kind === "cert"}<CertSheet ask={p} />
+    {:else if p.kind === "harness-add"}<HarnessAdd ask={p} />
+    {:else if p.kind === "notes"}<Notes ask={p} />
+    {:else if p.kind === "report"}<Report ask={p} />
     {:else if p.kind === "shortcuts"}<Sheet title="Keyboard shortcuts" width={860} close={() => app.close()}><Shortcuts /></Sheet>
     {/if}
   {/key}</div>

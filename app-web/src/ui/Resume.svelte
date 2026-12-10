@@ -71,7 +71,7 @@
     if (!r) return;
     app.close();
     const s = r.session;
-    if (s?.agent_live && !(await app.confirm({ title: "This session looks like it's still running", note: `${app.harnessName(s)} reports it as live, possibly in another terminal. Resuming puts a second process on the same session. Exit the other one first if you can.` }, "Resume Anyway"))) return;
+    if (s?.agent_live && !(await app.confirm({ title: "This session looks like it's still running", note: `${app.harnessName(s)} reports it as live, possibly in another terminal. Resuming puts a second process on the same session. Exit the other one first if you can.`, safe: true }, "Resume Anyway"))) return;
     if (s?.id && can(s, "resume")) {
       await app.resume(s);
       app.adopt(s);

@@ -40,7 +40,7 @@ const FIRST_RETRY = 250;
 const LAST_RETRY = 5000;
 
 /** What an op takes. A change's kind is its op: the client fills it in. */
-type Input<K extends OpName> = [Ops[K]["in"]] extends [Mutation] ? Omit<Ops[K]["in"], "kind"> : Ops[K]["in"];
+type Input<K extends OpName> = [keyof Mutation] extends [keyof Ops[K]["in"]] ? Omit<Ops[K]["in"], "kind"> : Ops[K]["in"];
 
 export class Client {
   private ws?: WebSocket;

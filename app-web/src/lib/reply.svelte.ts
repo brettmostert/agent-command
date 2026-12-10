@@ -117,6 +117,16 @@ export class Reply {
     };
     this.shown.set(session, note);
   }
+  /** Tells you of something that isn't a session's, while you're elsewhere. */
+  tell(title: string, body: string, go: () => void): void {
+    if (!this.leader || this.permission !== "granted" || this.app.front) return;
+    const note = new Notification(title, { body, icon: "/icon.svg" });
+    note.onclick = () => {
+      window.focus();
+      note.close();
+      go();
+    };
+  }
   /** Whether a notice is for this page, and nothing else on it tells you. */
   shows(n: Notice, session: string): boolean {
     if (!n.to?.includes(this.app.clientID) || this.looking(session) || this.muted(session)) return false;

@@ -233,6 +233,7 @@ func (s *Server) handler() http.Handler {
 	for path, h := range s.o.Sockets {
 		mux.HandleFunc(path, sameOrigin(h))
 	}
+	mux.HandleFunc("GET /release-notes.json", releaseNotes)
 	mux.Handle("/", files())
 	return s.track(s.guard(mux))
 }
