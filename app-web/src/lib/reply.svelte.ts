@@ -56,7 +56,7 @@ export class Reply {
   }
 
   private arrived(items: InboxItem[]): void {
-    if (!this.app.popups.value.on || this.isOpen) return;
+    if (!this.app.popups.value.on || this.isOpen || this.app.alone) return;
     const first = items.find((i) => opensFor(this.app.popupOpens, i.kind) && !this.muted(sessionOf(i)) && !this.looking(sessionOf(i)));
     if (first) this.open(false, itemKey(first));
   }

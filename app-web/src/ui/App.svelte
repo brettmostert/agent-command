@@ -52,6 +52,7 @@
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", app.theme.value.background);
   });
   $effect(() => {
+    if (app.alone) return;
     const n = app.unreadCount;
     document.title = `${n ? `(${n}) ` : ""}${app.selected ? `${nameOf(app.selected)} - ` : ""}Agent Command`;
     const nav = navigator as { setAppBadge?: (n: number) => Promise<void>; clearAppBadge?: () => Promise<void> };
@@ -75,7 +76,7 @@
 
   /** The shortcuts that work wherever the keyboard is, ahead of the terminal. */
   function keydown(e: KeyboardEvent): void {
-    if (app.recording || app.picking || app.confirming || app.menu || e.isComposing) return;
+    if (app.alone || app.recording || app.picking || app.confirming || app.menu || e.isComposing) return;
     const a = app.actionFor(e, ANYWHERE);
     if (!a) return;
     // A form keeps what's typed in it: only closing it gets past.
@@ -118,6 +119,9 @@
 
 <svelte:window onkeydowncapture={keydown} onkeydown={(e) => !e.defaultPrevented && rescue(e)} />
 
+{#if app.alone}
+  <div class="page">{#if app.loaded && v.kind === "transcript"}{#key v.session + (v.subagent ?? "")}<TranscriptView session={v.session} subagent={v.subagent} />{/key}{:else}<p class="wait dim">Connecting to acmd…</p>{/if}</div>
+{:else}
 <div class="page col" inert={!!(p || app.picking || app.confirming)}>
   <div class="main grow">
     {#if !app.sidebar.value.hidden}<Sidebar />{/if}
@@ -136,6 +140,7 @@
   {/if}
   <StatusBar />
 </div>
+{/if}
 
 {#if app.reply.inbox}{#key app.reply.inbox}<ReplyPopup inbox={app.reply.inbox} />{/key}{/if}
 
@@ -169,6 +174,7 @@
 
 <style>
   .page { height: 100%; }
+  .wait { padding: 16px; }
   .main { display: flex; min-height: 0; }
   main { position: relative; overflow: hidden; }
   .layer { position: absolute; inset: 0; }

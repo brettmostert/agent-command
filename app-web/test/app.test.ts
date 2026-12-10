@@ -460,6 +460,16 @@ describe("the page's own view", () => {
     expect(app.view.kind).toBe("panes");
   });
 
+  test("a tab that's only a transcript leaves the panes, the popup and first offers to the others", async () => {
+    location.hash = "#transcript=a";
+    const item = { id: 1, session_id: "b", kind: "error", state: "open", text: "x", read: false };
+    const { app, daemon } = await open({ sessions: [a, b], health: [{ id: "setup.offer", severity: "warning", title: "Set up?" }] });
+    location.hash = "";
+    await daemon.change("inbox", item, "added");
+    await settle(500);
+    expect([app.alone, app.view, app.confirming, app.reply.isOpen, daemon.got("layout.set")]).toEqual([true, { kind: "transcript", session: "a", subagent: undefined }, undefined, false, []]);
+  });
+
   test("choosing a folder for a form leaves the form up", async () => {
     const { app } = await open();
     app.open({ kind: "workspace" });

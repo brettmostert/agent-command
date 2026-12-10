@@ -2,7 +2,8 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { DEFAULT_THEME } from "../src/lib/colors";
 import { bytesOf, ENDED, FILE, frame, parts, shellPath, TerminalView, u16, xtermTheme } from "../src/lib/terminal";
-import { Follow, subagentTitle, toolTime, turnsOf } from "../src/lib/transcript.svelte";
+import { keyOf } from "../src/lib/model";
+import { addressOf, Follow, fromAddress, subagentTitle, toolTime, turnsOf } from "../src/lib/transcript.svelte";
 import type { Entry, Transcript, TranscriptRequest } from "../src/lib/wire.gen";
 
 describe("the terminal", () => {
@@ -139,6 +140,12 @@ describe("a transcript", () => {
     expect(turns.map((t) => [t.prompt?.seq, t.tools.map((r) => r.result?.seq), t.said.map((r) => r.entry.seq)])).toEqual([[undefined, [], [1]], [2, [4], [5]]]);
     expect([toolTime(turns[1]!), toolTime(turns[0]!)]).toEqual([5, undefined]);
     expect([subagentTitle({ id: "x", description: "Looks" } as never), subagentTitle({ id: "x" } as never)]).toEqual(["Looks", "Sub-agent x"]);
+  });
+
+  test("it has an address of its own, a host's session and a sub-agent included", () => {
+    const k = keyOf("studio", "a b&c");
+    expect(fromAddress(addressOf(k, "x/1"))).toEqual({ session: k, subagent: "x/1" });
+    expect([fromAddress(addressOf("a")), fromAddress(""), fromAddress("#other=1")]).toEqual([{ session: "a", subagent: undefined }, undefined, undefined]);
   });
 
   test("it follows what's added, gets older pages, and starts again with a new conversation", async () => {

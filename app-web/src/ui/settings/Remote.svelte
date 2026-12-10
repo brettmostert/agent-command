@@ -149,7 +149,7 @@
 <style>
   .item { padding: 8px 0; border-top: 1px solid var(--faint); align-items: flex-start; gap: 8px; }
   .item p { overflow-wrap: anywhere; }
-  .tools { padding-top: 8px; }
+  .tools { padding: 8px 0; }
   .say { padding-bottom: 12px; }
   .status { overflow-wrap: anywhere; text-align: right; user-select: text; }
 </style>

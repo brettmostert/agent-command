@@ -1,9 +1,10 @@
 <!-- What a session's agent did: your prompts, its replies, and the tools it ran. -->
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
-  import { agentOf, agentTitle, can, key, nameOf, target } from "../lib/model";
+  import { App } from "../lib/app.svelte";
+  import { agentOf, agentTitle, can, key, nameOf } from "../lib/model";
   import { full, span, stamp } from "../lib/time";
-  import { Follow, subagentTitle, toolTime, type Row, type Turn } from "../lib/transcript.svelte";
+  import { addressOf, Follow, subagentTitle, toolTime, type Row, type Turn } from "../lib/transcript.svelte";
   import type { Entry } from "../lib/wire.gen";
   import { useApp } from "./context";
   import Markdown from "./Markdown.svelte";
@@ -13,17 +14,13 @@
   const app = useApp();
   const LINES = 40;
   const s = $derived(app.session(session));
-  const follow = untrack(() => new Follow((r) => app.client.call("session.transcript", r), { ...refOf(session), agent: subagent }));
+  const follow = untrack(() => new Follow((r) => app.client.call("session.transcript", r), { ...App.target(session), agent: subagent }));
   let el: HTMLElement;
   let openTurns = $state.raw(new Set<number>());
   let openTools = $state.raw(new Set<number>());
   let whole = $state.raw(new Set<string>());
   let atEnd = $state(true);
 
-  function refOf(k: string): { id: string; host?: string } {
-    const found = app.session(k);
-    return found ? target(found) : { id: k };
-  }
   onMount(() => {
     follow.start();
     el.focus();
@@ -31,6 +28,10 @@
   });
   const who = $derived(agentTitle((s && agentOf(s)) || s?.harness_kind || "claude"));
   const title = $derived(subagent ? (follow.subagents.find((a) => a.id === subagent) ? subagentTitle(follow.subagents.find((a) => a.id === subagent)!) : (s?.subagents?.find((a) => a.id === subagent)?.description ?? "Sub-agent")) : s ? nameOf(s) : "Transcript");
+
+  $effect(() => {
+    if (app.alone) document.title = `${title} - Transcript`;
+  });
 
   // It stays at the end as it grows, unless you've scrolled up.
   $effect(() => {
@@ -57,7 +58,7 @@
   const agentFor = (r: Row) => (r.entry.tool_id ? follow.subagents.find((a) => a.tool_id === r.entry.tool_id) : undefined);
   function back(): void {
     if (subagent) app.show({ kind: "transcript", session });
-    else app.show({ kind: "panes" });
+    else if (!app.alone) app.show({ kind: "panes" });
   }
 </script>
 
@@ -77,12 +78,13 @@
 
 <section class="col view" aria-label="Transcript">
   <div class="line head">
-    <button class="dim" aria-label="Back" onclick={back}>←</button>
+    {#if subagent || !app.alone}<button class="dim" aria-label="Back" onclick={back}>←</button>{/if}
     <b class="yellow cut">{title}</b>{#if s?.host}<span class="dim small">on {s.host}</span>{/if}
     <span class="grow"></span>
     {#if follow.problem}<span class="red small cut" title={follow.problem}>{follow.problem}</span>
     {:else if !atEnd}<button class="cyan small none" onclick={() => el.scrollTo({ top: el.scrollHeight })}>Jump to the end</button>{/if}
-    {#if s && can(s, "attach")}<button class="small none" onclick={() => app.activate(key(s))}>Go to session</button>{/if}
+    {#if !app.alone}<a class="dim small none" href={addressOf(session, subagent)} target="_blank" rel="noopener">Open in a tab ↗</a>{/if}
+    {#if !app.alone && s && can(s, "attach")}<button class="small none" onclick={() => app.activate(key(s))}>Go to session</button>{/if}
   </div>
   {#if follow.subagents.length}<div class="agents"><Subagents agents={follow.subagents} inset={16} types pick={(a) => app.show({ kind: "transcript", session, subagent: a.id })} /></div>{/if}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->

@@ -17,6 +17,17 @@ export interface Turn {
 
 const PAGE = 200;
 
+/** A transcript's own address, for a tab of its own. */
+export function addressOf(session: string, subagent?: string): string {
+  return `#${new URLSearchParams({ transcript: session, ...(subagent ? { agent: subagent } : {}) })}`;
+}
+/** The transcript an address is for. */
+export function fromAddress(hash: string): { session: string; subagent?: string } | undefined {
+  const q = new URLSearchParams(hash.replace(/^#/, ""));
+  const session = q.get("transcript");
+  return session ? { session, subagent: q.get("agent") ?? undefined } : undefined;
+}
+
 export function turnsOf(entries: Iterable<Entry>): Turn[] {
   const all = [...entries].sort((a, b) => a.seq - b.seq);
   const results = new Map(all.filter((e) => e.kind === "result" && e.tool_id).map((e) => [e.tool_id!, e]));

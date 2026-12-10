@@ -24,6 +24,7 @@ import { Remote } from "./remote.svelte";
 import { Reply, type Opens, type PopupLook } from "./reply.svelte";
 import { Speech } from "./speech.svelte";
 import { Stored } from "./stored.svelte";
+import { fromAddress } from "./transcript.svelte";
 import type { TerminalView } from "./terminal";
 import type { Event, Group, Harness, Health, Hello, Mutation, RemoteHost, Session, Setting, Target, Workspace } from "./wire.gen";
 
@@ -129,6 +130,8 @@ export class App {
   private readonly setupAsked = new Stored("setupAsked", false);
   panes: pn.Panes = $state.raw(pn.noPanes());
   view: View = $state.raw({ kind: "panes" });
+  /** This tab is only a transcript, opened at its own address. */
+  readonly alone = !!fromAddress(location.hash);
   /** The section Settings opens at. */
   settingsSection = $state("general");
   popup: Popup | undefined = $state.raw();
@@ -216,6 +219,8 @@ export class App {
     this.speech = new Speech(this);
     this.reply = new Reply(this);
     this.remote = new Remote(this);
+    const t = fromAddress(location.hash);
+    if (t) this.view = { kind: "transcript", ...t };
     if (!connect) return;
     this.client = new Client({
       url: `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`,
@@ -248,7 +253,7 @@ export class App {
     if (first) this.loaded = true;
     this.follow();
     for (const f of this.onState) f(now, was);
-    if (first) void this.offerSetup().then(() => offerNotes(this));
+    if (first && !this.alone) void this.offerSetup().then(() => offerNotes(this));
   }
 
   /** Keeps the page's view to what's still there. */
@@ -447,7 +452,7 @@ export class App {
   setPanes(next: pn.Panes): void {
     this.panes = next;
     this.markSeen();
-    if (!this.restored || !this.client) return;
+    if (!this.restored || !this.client || this.alone) return;
     clearTimeout(this.saving);
     this.saving = setTimeout(() => {
       this.client.call("layout.set", { client_id: this.clientID, json: pn.encode(this.panes) }).catch(() => {});
