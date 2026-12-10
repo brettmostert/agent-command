@@ -27,7 +27,7 @@ func TestAStalledPaneDoesNotHoldUpTheOthers(t *testing.T) {
 	go func() { b, _ := io.ReadAll(healthyFar); got <- b }()
 	st.attach(attachRequest{conn: healthy})
 
-	want := bytes.NewBuffer(st.screen.Replay())
+	want := bytes.NewBuffer(replayWithFocus(st.screen.Replay()))
 	start := time.Now()
 	for i := 0; i < clientQueue*2; i++ {
 		chunk := bytes.Repeat([]byte{byte('a' + i%26)}, 100)
@@ -62,7 +62,7 @@ func TestAStalledPaneDoesNotHoldUpTheOthers(t *testing.T) {
 func TestAttachSendsTheScreenThenNewOutput(t *testing.T) {
 	st := newTestState()
 	st.output([]byte("before "))
-	replay := string(st.screen.Replay())
+	replay := string(st.screen.Replay()) + focusOn // and focus reporting on
 	c, far := net.Pipe()
 	got := make(chan []byte, 1)
 	go func() { b, _ := io.ReadAll(far); got <- b }()
