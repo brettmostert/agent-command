@@ -13,7 +13,7 @@ private func entry(_ entries: [PaletteEntry], _ section: String, _ title: String
 @Test func paletteWithNothingShowingHasTheAppWideCommands() {
     let entries = Palette.entries(PaletteState())
     #expect(titles(entries, in: "New") == [
-        "Claude session", "Antigravity session", "Terminal", "New session…", "Resume a session…", "Group…", "Folder…", "Fan-out…",
+        "Claude session", "Antigravity session", "Terminal", "New session…", "Resume a session…", "Take over from a session…", "Group…", "Folder…", "Fan-out…",
     ])
     #expect(entry(entries, "New", "Folder…")?.action == .newFolder([]))
     #expect(entry(entries, "New", "Fan-out…")?.action == .newFanOut)
@@ -54,9 +54,10 @@ private func entry(_ entries: [PaletteEntry], _ section: String, _ title: String
     let entries = Palette.entries(PaletteState(targets: [claude], sessions: [claude, other], setMembers: [["c1", "t1"]]))
     #expect(titles(entries, in: "Claude session") == [
         "Rename…", "Archive…", "Turn Remote on", "Mute", "Move to a new group…", "Move to a new folder…", "Move out of set", "Open in editor", "Copy folder path", "Copy session ID",
-        "Copy Claude session ID",
+        "Copy Claude session ID", "Take over from…",
     ])
     #expect(entry(entries, "Claude session", "Copy folder path")?.action == .copy("/w/api"))
+    #expect(entry(entries, "Claude session", "Take over from…")?.action == .takeOverInto(claude))
     #expect(entry(entries, "Claude session", "Copy Claude session ID")?.action == .copy("abc-123"))
     #expect(entry(entries, "Claude session", "Move out of set")?.action == .moveOut(sessionID: "c1"))
     #expect(entry(entries, "Claude session", "Archive…")?.action == .archive([claude]))
@@ -83,6 +84,7 @@ private func entry(_ entries: [PaletteEntry], _ section: String, _ title: String
     let entries = Palette.entries(PaletteState(targets: [agent], sessions: [agent]))
     #expect(titles(entries, in: "Antigravity session") == [
         "Rename…", "Archive…", "Turn Remote on", "Mute", "Move to a new group…", "Move to a new folder…", "Open in editor", "Copy folder path", "Copy session ID",
+        "Take over from…",
     ])
     let unnamed = try makeSession(id: "x1", harness: "codex")
     #expect(titles(Palette.entries(PaletteState(targets: [unnamed])), in: "Codex session").first == "Rename…",

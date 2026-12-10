@@ -82,11 +82,14 @@ nonisolated enum NewSessionGroupRow: Equatable, Identifiable {
 
     /// Whether it offers a worktree: a new session does, a split doesn't.
     let offersWorktree: Bool
+    /// Whether it lists agents only, not a terminal: a take-over's.
+    let agentsOnly: Bool
 
     init(hosts: [String], host: String? = nil, client: RemoteHostsClient = RemoteHostsClient(),
-         groups: [SessionGroup] = [], group: SessionGroup? = nil, offersWorktree: Bool = false) {
+         groups: [SessionGroup] = [], group: SessionGroup? = nil, offersWorktree: Bool = false, agentsOnly: Bool = false) {
         self.hosts = hosts
         self.offersWorktree = offersWorktree
+        self.agentsOnly = agentsOnly
         self.client = client
         self.groups = groups
         setHost(host.flatMap { hosts.contains($0) ? $0 : nil })
@@ -219,7 +222,7 @@ nonisolated enum NewSessionGroupRow: Equatable, Identifiable {
         generation += 1
         guard let name else {
             loading = false
-            choice = HarnessChoice()
+            choice = HarnessChoice(Harness.allCases.filter { !agentsOnly || $0.isAgent })
             return
         }
         choice = HarnessChoice([])
@@ -230,7 +233,7 @@ nonisolated enum NewSessionGroupRow: Equatable, Identifiable {
             self.loading = false
             switch result {
             case .success(let found):
-                self.choice = HarnessChoice(found.known)
+                self.choice = HarnessChoice(found.known.filter { !self.agentsOnly || $0.isAgent })
                 if let preferred = found.defaultHarness { self.choice.select(preferred) }
                 if found.known.isEmpty { self.error = "\(name) has nothing this app can start." }
             case .failure(let failure):

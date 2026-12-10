@@ -1206,6 +1206,30 @@ final class SessionStore {
         }
     }
 
+    /// Takes over from a session: into, a session you have, or a new one in
+    /// harness, started in from's folder beside it. Both are on from's host.
+    /// The taker is told to read from's transcript, sum it up, and ask before
+    /// it carries on. It's shown once it's started.
+    func takeOver(from: Session, into: Session? = nil, harness: Harness? = nil) {
+        nonisolated struct TakeOver: Encodable {
+            let host: String?
+            let from: String
+            let into: String?
+            let harness_id: String?
+            let harness_kind: String?
+        }
+        let request = TakeOver(host: from.hostName.nilIfEmpty, from: from.id, into: into?.id,
+                               harness_id: harness?.request.id.nilIfEmpty, harness_kind: harness?.request.kind.nilIfEmpty)
+        run(failure: "Couldn't take over from \(from.displayName)") { conn in
+            let session: Session = try conn.call("session.takeover", request)
+            return session
+        } done: { session in
+            // A host's session comes in its tree; this Mac's is listed now.
+            if !from.isOnHost { self.adopt(session) }
+            self.selectedID = session.id
+        }
+    }
+
     /// Lists a session the daemon just made, before its next snapshot does.
     func adopt(_ session: Session) {
         if !sessions.contains(where: { $0.id == session.id }) { sessions.append(session) }

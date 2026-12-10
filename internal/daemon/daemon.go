@@ -416,7 +416,7 @@ func (d *Daemon) serve(ctx context.Context, c net.Conn) {
 // changesState reports whether a successful request may have changed state.
 func changesState(op string) bool {
 	switch op {
-	case ipc.OpEvent, ipc.OpMutate, ipc.OpNew, ipc.OpFanOutNew, ipc.OpFanOutAdd, ipc.OpResume, ipc.OpInboxAnswer,
+	case ipc.OpEvent, ipc.OpMutate, ipc.OpNew, ipc.OpFanOutNew, ipc.OpFanOutAdd, ipc.OpResume, ipc.OpInboxAnswer, ipc.OpSessionTakeOver,
 		ipc.OpJobSave, ipc.OpJobDelete, ipc.OpJobPause, ipc.OpJobRun,
 		ipc.OpHarnessAdd, ipc.OpHarnessUpdate, ipc.OpHarnessRemove:
 		return true
@@ -523,6 +523,12 @@ func (d *Daemon) run(ctx context.Context, req ipc.Request) (any, error) {
 			return nil, err
 		}
 		return d.newSession(ctx, n)
+	case ipc.OpSessionTakeOver:
+		t, err := decode[ipc.TakeOverRequest](req.Data)
+		if err != nil {
+			return nil, err
+		}
+		return d.takeOver(ctx, t)
 	case ipc.OpFanOutNew:
 		n, err := decode[ipc.FanOutNewRequest](req.Data)
 		if err != nil {

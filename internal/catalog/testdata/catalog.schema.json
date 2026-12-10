@@ -1527,6 +1527,24 @@
       }
     },
     {
+      "name": "session.takeover",
+      "description": "Continues a session's work in another one: a new session in a harness, started in its folder beside it, or one you have. The taker is told to read its transcript and what its harness and acmd kept, sum it up, and ask before it carries on. Both on one host.",
+      "scope": "act",
+      "kind": "change",
+      "grant": "entities",
+      "runs_code": true,
+      "retryable": true,
+      "transport": {
+        "op": "session.takeover"
+      },
+      "input": {
+        "$ref": "#/$defs/ipc.TakeOverRequest"
+      },
+      "output": {
+        "$ref": "#/$defs/ipc.Session"
+      }
+    },
+    {
       "name": "session.transcript",
       "description": "Returns what a session's agent did, from its transcript: your prompts, its replies, and the tools it ran with what they returned. A page from the end, older pages with a cursor, or the entries after one, to follow it. Claude sessions only, for now.",
       "scope": "read",
@@ -4796,6 +4814,29 @@
         }
       },
       "type": "object"
+    },
+    "ipc.TakeOverRequest": {
+      "properties": {
+        "host": {
+          "type": "string"
+        },
+        "from": {
+          "type": "string"
+        },
+        "into": {
+          "type": "string"
+        },
+        "harness_id": {
+          "type": "string"
+        },
+        "harness_kind": {
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "required": [
+        "from"
+      ]
     },
     "ipc.Target": {
       "properties": {

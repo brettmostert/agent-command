@@ -1018,6 +1018,24 @@ type Screen struct {
 	Total int `json:"total"`
 }
 
+// OpSessionTakeOver continues a session's work in another session
+// (TakeOverRequest → Session): one acmd starts, or one you have. It gets a
+// prompt to read the first session's transcript and what its harness and acmd
+// kept, sum it up, and ask before it carries on. For when a harness runs out
+// of usage. Both sessions are on one host.
+const OpSessionTakeOver = "session.takeover"
+
+// TakeOverRequest names the session to take over from, and the one that takes
+// over: Into, a session you have, or with no Into a new one in HarnessID (or
+// HarnessKind's default), started in From's folder, beside it in a set.
+type TakeOverRequest struct {
+	Host        string `json:"host,omitempty"` // both sessions' host; "" for this machine
+	From        string `json:"from"`
+	Into        string `json:"into,omitempty"`
+	HarnessID   string `json:"harness_id,omitempty"`
+	HarnessKind string `json:"harness_kind,omitempty"`
+}
+
 // OpSessionTranscript reads what a session's agent did, from its transcript
 // (TranscriptRequest → Transcript): your prompts, its replies, and the tools
 // it ran with what they returned. Claude sessions only, for now: those with
