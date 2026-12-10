@@ -2,7 +2,7 @@
 // WebSocket. Several can be in flight; each has its reply by id. It
 // reconnects by itself, and asks for the events it missed.
 import { MUTATIONS, PROTO } from "./wire.gen";
-import type { ClientHello, Event, Hello, OpName, Ops } from "./wire.gen";
+import type { ClientHello, Event, Hello, Mutation, OpName, Ops } from "./wire.gen";
 
 /** An op's failure. Decide from code (internal/errcode), never from the message. */
 export class OpError extends Error {
@@ -39,6 +39,9 @@ export interface ClientOptions {
 const FIRST_RETRY = 250;
 const LAST_RETRY = 5000;
 
+/** What an op takes. A change's kind is its op: the client fills it in. */
+type Input<K extends OpName> = [Ops[K]["in"]] extends [Mutation] ? Omit<Ops[K]["in"], "kind"> : Ops[K]["in"];
+
 export class Client {
   private ws?: WebSocket;
   private next = 1;
@@ -62,7 +65,7 @@ export class Client {
   }
 
   /** Runs an op. A mutation's name is its kind, and its input has no kind. */
-  call<K extends OpName>(op: K, ...args: undefined extends Ops[K]["in"] ? [] : [Omit<Ops[K]["in"], "kind">] | []): Promise<Ops[K]["out"]> {
+  call<K extends OpName>(op: K, ...args: undefined extends Ops[K]["in"] ? [] : [Input<K>] | []): Promise<Ops[K]["out"]> {
     const input = args[0];
     if (!this.up) return Promise.reject(new OpError("Not connected to acmd.", LOST));
     if (MUTATIONS.has(op)) return this.send("mutate", { ...input, kind: op }) as Promise<Ops[K]["out"]>;
@@ -70,7 +73,7 @@ export class Client {
   }
 
   /** Runs an op on a Remote host, through this machine's daemon. */
-  async callOn<K extends OpName>(host: string, op: K, input?: Omit<Ops[K]["in"], "kind">): Promise<Ops[K]["out"]> {
+  async callOn<K extends OpName>(host: string, op: K, input?: Input<K>): Promise<Ops[K]["out"]> {
     if (!host) return (this.call as (op: K, input?: unknown) => Promise<Ops[K]["out"]>).call(this, op, input);
     const data = MUTATIONS.has(op) ? { ...input, kind: op } : input;
     return (await this.call("remote.call", { host, op: MUTATIONS.has(op) ? "mutate" : op, data })) as Ops[K]["out"];

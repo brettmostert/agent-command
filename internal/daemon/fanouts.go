@@ -137,6 +137,9 @@ func (d *Daemon) fanOutNew(ctx context.Context, req ipc.FanOutNewRequest) (*ipc.
 		wt = *req.Worktree
 	}
 	folder := strings.TrimSpace(req.WorktreeFolder)
+	if folder == worktree.State {
+		folder = filepath.Join(d.cfg.Paths.StateDir, "worktrees")
+	}
 	if err := checkWorktreeFolder(folder); err != nil {
 		return nil, err
 	}

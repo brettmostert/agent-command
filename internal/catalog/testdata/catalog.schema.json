@@ -1749,6 +1749,38 @@
       }
     },
     {
+      "name": "themes",
+      "description": "Reads this machine's own Ghostty themes and settings, as they're written, for a client that draws terminals itself.",
+      "scope": "read",
+      "kind": "read",
+      "grant": "host",
+      "host_only": true,
+      "transport": {
+        "op": "themes"
+      },
+      "output": {
+        "$ref": "#/$defs/ipc.Themes"
+      }
+    },
+    {
+      "name": "wake.allow",
+      "description": "Lets acmd wake this machine for jobs, or stops it: adds or removes its sudoers rule, asking for the password in a dialog on this machine's screen.",
+      "scope": "admin",
+      "kind": "change",
+      "grant": "host",
+      "host_only": true,
+      "needs_sessions": true,
+      "transport": {
+        "op": "wake.allow"
+      },
+      "input": {
+        "$ref": "#/$defs/ipc.WakeAllow"
+      },
+      "output": {
+        "$ref": "#/$defs/ipc.WakeState"
+      }
+    },
+    {
       "name": "wake.set",
       "description": "Turns waking the host for jobs on or off, checking the sudoers rule again.",
       "scope": "admin",
@@ -1998,6 +2030,9 @@
             "$ref": "#/$defs/api.Folder"
           },
           "type": "array"
+        },
+        "repo": {
+          "type": "string"
         }
       },
       "type": "object",
@@ -4879,6 +4914,38 @@
         "id"
       ]
     },
+    "ipc.ThemeFile": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "required": [
+        "name",
+        "text"
+      ]
+    },
+    "ipc.Themes": {
+      "properties": {
+        "themes": {
+          "items": {
+            "$ref": "#/$defs/ipc.ThemeFile"
+          },
+          "type": "array"
+        },
+        "config": {
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "required": [
+        "themes"
+      ]
+    },
     "ipc.Transcript": {
       "properties": {
         "id": {
@@ -4956,6 +5023,20 @@
       "type": "object",
       "required": [
         "current"
+      ]
+    },
+    "ipc.WakeAllow": {
+      "properties": {
+        "on": {
+          "type": "boolean"
+        },
+        "all": {
+          "type": "boolean"
+        }
+      },
+      "type": "object",
+      "required": [
+        "on"
       ]
     },
     "ipc.WakeRef": {

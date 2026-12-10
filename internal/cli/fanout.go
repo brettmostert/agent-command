@@ -132,7 +132,7 @@ func newFanOutNewCmd() *cobra.Command {
 	f.StringVar(&prompt, "prompt", "", "the prompt (or give it after --)")
 	f.BoolVar(&noWorktree, "no-worktree", false, "start every session in the folder itself, not in worktrees of its own")
 	f.StringVar(&on, "on", "", "make it on this Remote host: its folder, harnesses and groups are the host's")
-	f.StringVar(&wtFolder, "worktree-folder", "", `where the worktrees go: a folder, "beside" the repo or "inside" it (default: the worktrees.folder setting)`)
+	f.StringVar(&wtFolder, "worktree-folder", "", `where the worktrees go: a folder, "beside" the repo, "inside" it, or "state" for acmd's own (default: the worktrees.folder setting)`)
 	f.BoolVar(&worktre, "worktree", false, "give each session its own worktree, and fail if the folder isn't in a git repo (default: when it is)")
 	return cmd
 }

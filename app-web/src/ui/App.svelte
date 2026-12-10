@@ -9,13 +9,16 @@
   import Commands from "./Commands.svelte";
   import Confirm from "./Confirm.svelte";
   import { provide } from "./context";
+  import FanOutForm from "./FanOutForm.svelte";
   import FolderChooser from "./FolderChooser.svelte";
   import HarnessPicker from "./HarnessPicker.svelte";
   import InboxView from "./InboxView.svelte";
   import Menu from "./Menu.svelte";
   import Panes from "./Panes.svelte";
+  import PromptView from "./PromptView.svelte";
   import ReplyPopup from "./ReplyPopup.svelte";
   import Resume from "./Resume.svelte";
+  import Scheduled from "./Scheduled.svelte";
   import Sheet from "./Sheet.svelte";
   import Shortcuts from "./Shortcuts.svelte";
   import Sidebar from "./Sidebar.svelte";
@@ -46,9 +49,19 @@
     (n ? nav.setAppBadge?.(n) : nav.clearAppBadge?.())?.catch(() => {});
   });
 
+  /** With the keyboard nowhere (what had it is gone), a key goes to what's on top. */
+  function rescue(e: KeyboardEvent): void {
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const top = [...document.querySelectorAll<HTMLElement>("[data-keys]")].filter((x) => !x.closest("[inert]")).pop();
+    if (!top) return app.refocus();
+    top.focus();
+    const again = new KeyboardEvent("keydown", e);
+    if (!top.dispatchEvent(again)) e.preventDefault();
+  }
+
   /** The shortcuts that work wherever the keyboard is, ahead of the terminal. */
   function keydown(e: KeyboardEvent): void {
-    if (app.recording || app.confirming || app.menu || e.isComposing) return;
+    if (app.recording || app.picking || app.confirming || app.menu || e.isComposing) return;
     const a = app.actionFor(e, ANYWHERE);
     if (!a) return;
     // A form keeps what's typed in it: only closing it gets past.
@@ -56,6 +69,7 @@
     e.preventDefault();
     e.stopPropagation();
     if (e.repeat && !a.startsWith("panes.focus") && !a.startsWith("go.")) return;
+    if (app.view.kind === "scheduled" && ["panes.close", "app.rename", "app.archive"].includes(a) && !app.popup) return void app.scheduled.act(a);
     const inbox = app.view.kind === "inbox" ? app.inbox : undefined;
     if (a === "app.read-aloud" && (inbox ?? app.reply.inbox)) {
       const box = inbox ?? app.reply.inbox!;
@@ -84,9 +98,9 @@
   });
 </script>
 
-<svelte:window onkeydowncapture={keydown} />
+<svelte:window onkeydowncapture={keydown} onkeydown={(e) => !e.defaultPrevented && rescue(e)} />
 
-<div class="page col">
+<div class="page col" inert={!!(p || app.picking || app.confirming)}>
   <div class="main grow">
     {#if !app.sidebar.value.hidden}<Sidebar />{/if}
     <main class="grow">
@@ -94,6 +108,7 @@
       <div class="layer" class:under={v.kind !== "panes"} inert={v.kind !== "panes"}><Panes /></div>
       {#if v.kind === "inbox"}{#key v.session}<div class="layer over"><InboxView session={v.session} /></div>{/key}
       {:else if v.kind === "transcript"}{#key v.session + (v.subagent ?? "")}<div class="layer over"><TranscriptView session={v.session} subagent={v.subagent} /></div>{/key}
+      {:else if v.kind === "scheduled"}<div class="layer over"><Scheduled /></div>
       {/if}
     </main>
   </div>
@@ -106,19 +121,22 @@
 {#if app.reply.inbox}{#key app.reply.inbox}<ReplyPopup inbox={app.reply.inbox} />{/key}{/if}
 
 {#if p}
-  {#key p}
+  <div inert={!!(app.picking || app.confirming)}>{#key p}
     {#if p.kind === "commands"}<Commands />
     {:else if p.kind === "harness"}<HarnessPicker ask={p} />
     {:else if p.kind === "folder"}<FolderChooser ask={p} />
     {:else if p.kind === "resume"}<Resume />
     {:else if p.kind === "ask"}<Ask ask={p} />
     {:else if p.kind === "workspace"}<WorkspaceForm ask={p} />
+    {:else if p.kind === "fanout"}<FanOutForm ask={p} />
+    {:else if p.kind === "prompt"}<PromptView group={p.group} />
     {:else if p.kind === "text"}<TextView title={p.title} text={p.text} />
     {:else if p.kind === "themes"}<Themes />
     {:else if p.kind === "shortcuts"}<Sheet title="Keyboard shortcuts" width={860} close={() => app.close()}><Shortcuts /></Sheet>
     {/if}
-  {/key}
+  {/key}</div>
 {/if}
+{#if app.picking}<FolderChooser ask={app.picking} />{/if}
 {#if app.menu}{#key app.menu}<Menu x={app.menu.x} y={app.menu.y} items={app.menu.items} close={() => { app.menu = undefined; app.refocus(); }} />{/key}{/if}
 {#if app.confirming}<Confirm ask={app.confirming} />{/if}
 

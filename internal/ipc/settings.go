@@ -126,6 +126,7 @@ const (
 	OpInit          = "init"           // sets acmd up as `acmd init` does → InitResult
 	OpDoctor        = "doctor"         // the checks acmd doctor makes → DoctorReport
 	OpEditorOpen    = "editor.open"    // opens a folder or file in the editor chosen, on this machine (EditorOpen)
+	OpThemes        = "themes"         // this machine's own Ghostty themes and settings → Themes
 	OpReportDetails = "report.details" // ReportRequest.Kind → ReportDetails
 	OpReportPage    = "report.page"    // ReportRequest → ReportPage
 )
@@ -140,6 +141,19 @@ type HealthRef struct {
 // what it dismissed.
 type SnapshotRequest struct {
 	ClientID string `json:"client_id,omitempty"`
+}
+
+// Themes are this machine's own Ghostty themes, and its Ghostty settings
+// (config), as they're written.
+type Themes struct {
+	Themes []ThemeFile `json:"themes"`
+	Config string      `json:"config,omitempty"`
+}
+
+// ThemeFile is a Ghostty theme, as its file has it.
+type ThemeFile struct {
+	Name string `json:"name"`
+	Text string `json:"text"`
 }
 
 // InitResult is what setting up did, as acmd init says it.

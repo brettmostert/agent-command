@@ -1,6 +1,7 @@
 // The page's state: the daemon's, as the event stream builds it, and this
 // page's own view of it. What's done to sessions, groups and workspaces is
 // here too; the components show it and call it.
+import { tick } from "svelte";
 import { Client, errorText } from "./client";
 import { DEFAULT_THEME, type Theme } from "./colors";
 import { apply, emptyState, setMembers, type State } from "./entities";
@@ -8,7 +9,9 @@ import { ACTIONS, actionFor, comboOf, exported, hint, label, readChanges, type A
 import { baseName, can, freeName, groupKey, hostOf, isArchived, key, keyOf, nameOf, parentKey, splitKey, target, workspaceKey, workspaceTitle } from "./model";
 import { groupMute, muteGroup, muteSessions, sessionMute, type Muted, type MuteReason } from "./mute";
 import type { Inbox } from "./inbox.svelte";
+import * as fo from "./fanout";
 import { jobState } from "./jobs";
+import { Scheduled } from "./scheduled.svelte";
 import * as pn from "./panes";
 import * as prompts from "./prompts";
 import * as sb from "./sidebar";
@@ -16,7 +19,7 @@ import { Reply, type Opens, type PopupLook } from "./reply.svelte";
 import { Speech } from "./speech.svelte";
 import { Stored } from "./stored.svelte";
 import type { TerminalView } from "./terminal";
-import type { Event, Group, Harness, Health, Hello, Mutation, Session, Target, Workspace } from "./wire.gen";
+import type { Event, Group, Harness, Health, Hello, Mutation, Session, Setting, Target, Workspace } from "./wire.gen";
 
 export interface Warning {
   id: string;
@@ -36,7 +39,8 @@ export type Popup =
   | { kind: "resume" }
   | { kind: "ask"; title: string; value: string; placeholder?: string; note?: string; button?: string; boxes?: Box[]; empty?: boolean; done: (text: string, checked: Record<string, boolean>) => void }
   | { kind: "workspace"; editing?: Workspace; made?: (w: Workspace) => void }
-  | { kind: "fanout"; again?: Group; marked?: Session[] }
+  | { kind: "fanout"; draft: fo.Draft }
+  | { kind: "prompt"; group: Group }
   | { kind: "text"; title: string; text: string }
   | { kind: "themes" }
   | { kind: "shortcuts" }
@@ -115,8 +119,8 @@ export class App {
   confirming: Confirm | undefined = $state.raw();
   menu: { x: number; y: number; items: MenuItem[] } | undefined = $state.raw();
   problem = $state("");
-  /** The workspace form as it was typed, while its folder is being chosen. */
-  workspaceDraft: { name: string; description: string; path: string; setup: string; links: { name: string; url: string }[] } | undefined;
+  /** A folder or file being chosen for a form, over it. */
+  picking: Extract<Popup, { kind: "folder" }> | undefined = $state.raw();
   sidebarFocused = $state(false);
   cursor: string | undefined = $state();
   marks: ReadonlySet<string> = $state.raw(new Set<string>());
@@ -141,6 +145,8 @@ export class App {
   readonly reply: Reply;
   /** The Inbox while it's open, for the shortcuts that act on it. */
   inbox: Inbox | undefined = $state.raw();
+  /** Scheduled, which keeps a job being edited while you look elsewhere. */
+  readonly scheduled = new Scheduled(this);
   readonly inboxLayout = new Stored<"columns" | "stacked">("inboxLayout", "columns");
   /** The focused pane's terminal, while it shows. */
   terminal: TerminalView | undefined = $state.raw();
@@ -319,13 +325,73 @@ export class App {
     this.popup = p;
   }
   close(): void {
+    if (this.picking) return this.picked?.();
     this.popup = undefined;
     this.refocus();
   }
+  private picked?: (path?: string) => void;
+  /** Asks a form's question, for a folder or file here: it stays under it. Undefined when nothing was chosen. */
+  pickPath(title: string, o: { start?: string; host?: string; file?: string[] } = {}): Promise<string | undefined> {
+    const from = document.activeElement;
+    return new Promise((resolve) => {
+      this.picked = (path) => {
+        this.picking = this.picked = undefined;
+        resolve(path);
+        if (from instanceof HTMLElement) void tick().then(() => from.focus()); // once what's under can be used again
+      };
+      const done = this.picked;
+      this.picking = { kind: "folder", host: o.host ?? "", title, start: o.start || undefined, file: o.file, choose: async (path) => void done(path) };
+    });
+  }
+
+  /** The settings each kind of harness takes, asked for once. */
+  kindSettings: Record<string, Setting[]> = $state.raw({});
+  private readonly asked = new Set<string>();
+  loadSettings(kind: string): void {
+    if (this.asked.has(kind)) return;
+    this.asked.add(kind);
+    this.client.call("harness.settings", { id: "", kind }).then((s) => (this.kindSettings = { ...this.kindSettings, [kind]: s }), () => this.asked.delete(kind));
+  }
+  harness(id: string | undefined): Harness | undefined {
+    return this.harnesses.find((h) => h.id === id);
+  }
+
+  // Fan-outs.
+
+  /** A new fan-out, or the marked sessions'. */
+  newFanOut(marked?: Session[]): void {
+    this.open({ kind: "fanout", draft: marked && marked.length > 1 ? fo.markedDraft(marked) : fo.newDraft({
+      group: this.group(this.selectedGroup) ?? this.group(this.selected && groupKey(this.selected)), groups: this.groups, workspace: this.space, session: this.selected, fallback: this.lastFolder.value || this.home,
+      harnesses: this.harnesses, worktrees: String(this.setting("worktrees.folder") ?? ""),
+    }) });
+  }
+  /** Starts what the form says, and shows its sessions side by side. Says what failed. */
+  async startFanOut(d: fo.Draft, repo: boolean): Promise<string | undefined> {
+    for (const save of fo.savesOf(d)) void this.run("Couldn't save the harness's settings", this.client.call("harness.update", save));
+    if (d.savePlace && d.worktree && repo) void this.setSetting("worktrees.folder", fo.settingOfPlace(d.place, d.placeFolder));
+    try {
+      const r = d.mode === "add" ? await this.client.call("fanout.add", { group_id: d.group!, runs: fo.runsOf(d) }) : await this.client.call("fanout.new", fo.requestOf(d, repo, this.home));
+      for (const s of r.sessions) this.adopt(s);
+      this.marks = new Set();
+      this.popup = undefined;
+      const why = fo.failureText(r);
+      if (why) this.say(why);
+      this.show({ kind: "panes" });
+      const keys = r.sessions.map(key);
+      if (keys.length > 1) this.editPanes((p) => pn.showSideBySide(p, keys, keys[0]!));
+      else if (keys[0]) this.activate(keys[0]);
+      return undefined;
+    } catch (e) {
+      return errorText(e);
+    }
+  }
   /** Gives the keyboard back to what had it: the sidebar, or the terminal. */
   refocus(): void {
-    if (this.sidebarFocused) this.focusSidebarElement();
-    else if (this.view.kind === "panes") this.focusTerminal();
+    void tick().then(() => {
+      if (this.popup || this.confirming || this.menu) return;
+      if (this.sidebarFocused) this.focusSidebarElement();
+      else if (this.view.kind === "panes") this.focusTerminal();
+    });
   }
 
   show(view: View): void {
@@ -945,9 +1011,15 @@ export class App {
     else if (f?.command?.slice(0, 3).join(" ") === "schedule wake on") await this.allowWake(f.command.includes("--all"));
     else if (f?.command) await this.runInTerminal(`acmd ${f.command.join(" ")}`);
   }
-  /** Lets jobs wake this machine: macOS asks for the password, on its own screen. */
-  async allowWake(all: boolean): Promise<void> {
-    await this.runInTerminal(`acmd schedule wake on${all ? " --all" : ""}`);
+  /** Lets jobs wake this machine, or stops it: macOS asks for the password in its own dialog, on this machine's screen. */
+  async allowWake(all: boolean, on = true): Promise<boolean> {
+    try {
+      await this.client.call("wake.allow", { on, all });
+      return true;
+    } catch (e) {
+      if (!/canceled/.test(errorText(e))) this.say(`Couldn't change waking the Mac: ${errorText(e)}`);
+      return false;
+    }
   }
   /** Upgrades acmd where it was installed from, in a terminal here. */
   async upgrade(): Promise<void> {

@@ -289,6 +289,46 @@ func TestWakeOpAndSnapshot(t *testing.T) {
 	}
 }
 
+func TestAllowWakeAsksFirst(t *testing.T) {
+	p := testPaths(t)
+	fw := &fakeWaker{}
+	canceled := false
+	start(t, p, func(c *Config) {
+		c.Waker, c.ScheduleEvery = fw, time.Hour
+		c.AllowWake = func(_ context.Context, on bool) error {
+			if canceled {
+				return errors.New("canceled")
+			}
+			fw.mu.Lock()
+			defer fw.mu.Unlock()
+			fw.allowed = on
+			return nil
+		}
+	})
+	c := dial(t, p)
+	var st ipc.WakeState
+	must(t, c.Call(ipc.OpWakeAllow, ipc.WakeAllow{On: true, All: true}, &st))
+	if !st.Allowed || !st.All {
+		t.Errorf("on: %+v", st)
+	}
+	canceled = true
+	if err := c.Call(ipc.OpWakeAllow, ipc.WakeAllow{}, nil); err == nil || !snapshot(t, c).Wake.Allowed {
+		t.Errorf("canceled: %v, and waking must stay on", err)
+	}
+	canceled = false
+	must(t, c.Call(ipc.OpWakeAllow, ipc.WakeAllow{All: true}, &st))
+	if st.Allowed || st.All {
+		t.Errorf("off: %+v", st)
+	}
+}
+
+func TestAllowWakeWhereItCant(t *testing.T) {
+	d, _, _, _ := jobDaemon(t)
+	if _, err := d.allowWake(context.Background(), ipc.WakeAllow{On: true}); err == nil {
+		t.Error("no waker: it must refuse")
+	}
+}
+
 func TestWakeLooksForTheRuleNowAndThen(t *testing.T) {
 	d, _, clk, _ := jobDaemon(t)
 	fw := &fakeWaker{}

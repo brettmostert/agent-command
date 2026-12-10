@@ -164,6 +164,12 @@ func TestAFanOutsWorktreesGoWhereItSays(t *testing.T) {
 	if filepath.Dir(filepath.Dir(out.Sessions[0].Worktree)) != base {
 		t.Errorf("in a folder: %s", out.Sessions[0].Worktree)
 	}
+	// acmd's own folder, whatever the worktrees.folder setting says.
+	out, err = d.fanOutNew(ctx, ipc.FanOutNewRequest{Prompt: "ours", Dir: repo, WorktreeFolder: "state", Runs: claude})
+	must(t, err)
+	if want := filepath.Join(d.cfg.Paths.StateDir, "worktrees"); filepath.Dir(filepath.Dir(out.Sessions[0].Worktree)) != want {
+		t.Errorf("in acmd's folder: %s, want it in %s", out.Sessions[0].Worktree, want)
+	}
 	// No worktrees: nowhere to keep.
 	out, err = d.fanOutNew(ctx, ipc.FanOutNewRequest{Prompt: "here", Dir: repo, Worktree: new(false), WorktreeFolder: "beside", Runs: claude})
 	must(t, err)

@@ -125,3 +125,7 @@ export function freeName(name: string, taken: string[]): string {
   if (!has.has(name.toLowerCase())) return name;
   for (let n = 2; ; n++) if (!has.has(`${name} ${n}`.toLowerCase())) return `${name} ${n}`;
 }
+/** A path as a field has it: ~ only for the home folder itself. */
+export const short = (path: string, home: string): string => (home && (path === home || path.startsWith(home + "/")) ? "~" + path.slice(home.length) : path);
+/** A path with its ~ written out, as an op wants it. */
+export const untilde = (path: string, home: string): string => (home && /^~(?=$|[/\\])/.test(path.trim()) ? home + path.trim().slice(1) : path.trim());

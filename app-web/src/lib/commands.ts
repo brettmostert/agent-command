@@ -2,6 +2,7 @@
 // The list depends on what's showing.
 import type { App, MenuItem } from "./app.svelte";
 import { colorLabel, FIXED_COLORS, groupColor, THEME_COLORS } from "./colors";
+import { addDraft } from "./fanout";
 import type { Action } from "./keymap";
 import { agentID, agentOf, agentTitle, can, groupKey, hostOf, isFanOut, isFolder, isSchedule, isTerminal, key, nameOf, parentKey, workspaceKey, workspaceTitle } from "./model";
 import * as pn from "./panes";
@@ -189,7 +190,7 @@ export function perform(app: App, action: Action): void {
     case "app.new-session": return app.chooseNew();
     case "app.new-fan-out": {
       const marked = targets.length > 1 ? targets : undefined;
-      return app.open({ kind: "fanout", marked });
+      return app.newFanOut(marked);
     }
     case "app.resume": return app.open({ kind: "resume" });
     case "app.focus-sidebar":
@@ -254,7 +255,7 @@ export function sessionMenu(app: App, s: Session): MenuItem[] {
   const many = app.marks.size > 1 && app.marks.has(key(s));
   return tidy([
     app.panes.side ? { label: "Leave Side by Side", run: () => app.sideBySide() } : many && { label: `Show ${app.marks.size} Marked Side by Side`, run: () => app.sideBySide() },
-    many && { label: `Fan Out ${app.marks.size} Marked Sessions…`, run: () => app.open({ kind: "fanout", marked: list }) },
+    many && { label: `Fan Out ${app.marks.size} Marked Sessions…`, run: () => app.newFanOut(list) },
     rule,
     !!app.setOf(key(s)) && { label: "Move Out of Set", run: () => app.moveOutOfSet(s) },
     { label: "Inbox", run: () => app.show({ kind: "inbox", session: key(s) }) },
@@ -290,8 +291,8 @@ export function groupMenu(app: App, g: Group): MenuItem[] {
     mute === "group" ? { label: "Muted by Group", disabled: true } : { label: mute ? "Unmute" : "Mute", run: () => app.muteGroup(g, !mute) },
     ...(isFanOut(g)
       ? [
-          !g.host && { label: "Fan Out to Another Harness…", run: () => app.open({ kind: "fanout", again: g }) },
-          { label: "Show Prompt…", run: () => app.open({ kind: "text", title: `${g.name}'s prompt`, text: g.fanout?.prompt ?? "" }) },
+          !g.host && { label: "Fan Out to Another Harness…", run: () => app.open({ kind: "fanout", draft: addDraft(g, app.harnesses) }) },
+          { label: "Show Prompt…", run: () => app.open({ kind: "prompt", group: g }) },
           { label: app.panes.side ? "Leave Side by Side" : "Side by Side", run: () => app.sideBySide(g) },
           rule,
         ]

@@ -6,7 +6,7 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="back">
-  <div class="box" role="alertdialog" aria-modal="true" aria-label={ask.title} tabindex="-1" use:trap onkeydown={(e) => {
+  <div class="box" role="alertdialog" aria-modal="true" aria-label={ask.title} tabindex="-1" data-keys use:trap onkeydown={(e) => {
     e.stopPropagation();
     if (e.key === "Escape") ask.done(false);
   }}>

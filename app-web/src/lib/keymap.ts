@@ -214,7 +214,7 @@ export const clashes = (c: Changes, x: Action, combo: string): Action[] => ALL.f
 export const label = (c: Changes, x: Action): string => (combos(c, x)[0] ? show(combos(c, x)[0]!) : "");
 
 /** A hint line's parts, leaving out what has no shortcut. */
-export const hint = (parts: [key: string, text: string][]): string => parts.filter(([k]) => k).map(([k, t]) => `${k} ${t}`).join("   ");
+export const hint = (parts: [key: string, text: string][]): string => parts.filter(([k]) => k).map(([k, t]) => `${k} ${t}`).join("\u00a0\u00a0 ");
 
 /** The shortcuts as acmd keys prints them: the macOS app's shape. */
 export function exported(c: Changes): Record<string, unknown> {

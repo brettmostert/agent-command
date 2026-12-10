@@ -70,6 +70,7 @@ const (
 	OpJobRun        = "job.run"        // runs it now (JobRef.ID) → core.JobRun
 	OpJobRuns       = "job.runs"       // its runs, newest first (JobRunsRequest) → JobRunPage
 	OpWakeSet       = "wake.set"       // wakes the host for every job or not (WakeRef), checking the sudoers rule again → WakeState
+	OpWakeAllow     = "wake.allow"     // adds or removes the sudoers rule that lets acmd wake this machine, asking for the password on its screen (WakeAllow) → WakeState
 	// Remote sessions: Hosting, this machine's listener for other acmds.
 	OpRemoteStatus     = "remote.status"              // → RemoteStatus
 	OpRemoteHosting    = "remote.hosting"             // turns Hosting on or off (RemoteRef.Enabled) → RemoteStatus
@@ -205,6 +206,13 @@ type JobRef struct {
 // WakeRef turns waking the host for every job on or off.
 type WakeRef struct {
 	All bool `json:"all"`
+}
+
+// WakeAllow adds the sudoers rule that lets acmd wake this machine, or removes
+// it. With On, All wakes it for every job, not only those set to.
+type WakeAllow struct {
+	On  bool `json:"on"`
+	All bool `json:"all,omitempty"`
 }
 
 // WakeState is waking the host for jobs: whether acmd may (its sudoers rule is
@@ -522,8 +530,8 @@ type FanOutNewRequest struct {
 	// Worktree gives each session its own git worktree of Dir's repo: nil is
 	// on when Dir is in a git repo.
 	Worktree *bool `json:"worktree,omitempty"`
-	// WorktreeFolder is where its worktrees go: a folder, "beside" the repo
-	// or "inside" it. "" is the worktrees.folder setting.
+	// WorktreeFolder is where its worktrees go: a folder, "beside" the repo,
+	// "inside" it, or "state", acmd's state folder. "" is the worktrees.folder setting.
 	WorktreeFolder string `json:"worktree_folder,omitempty"`
 	// GroupID is the top-level group or folder it goes in: "" the top of
 	// WorkspaceID ("" the default).

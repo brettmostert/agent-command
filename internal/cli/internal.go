@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"os/exec"
@@ -86,6 +87,13 @@ the service, or without one runs the daemon in the foreground.`,
 			// the daemon has no waker, and schedules say that jobs don't wake it.
 			if runtime.GOOS == "darwin" {
 				cfg.Waker = wake.NewMac()
+				cfg.AllowWake = func(ctx context.Context, on bool) error {
+					// No terminal to ask in: macOS asks, in its own dialog.
+					if on {
+						return addWakeRule(ctx, strings.NewReader(""), io.Discard)
+					}
+					return removeWakeRule(ctx, strings.NewReader(""), io.Discard)
+				}
 			}
 			cfg.LockWait = 3 * time.Second
 			if home, err := os.UserHomeDir(); err == nil {

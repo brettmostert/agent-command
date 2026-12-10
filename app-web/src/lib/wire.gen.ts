@@ -12,6 +12,7 @@ export interface FolderList {
   home: string;
   folders: Folder[];
   files?: Folder[];
+  repo?: string;
 }
 
 export interface FolderPath {
@@ -882,6 +883,16 @@ export interface Target {
   id: string;
 }
 
+export interface ThemeFile {
+  name: string;
+  text: string;
+}
+
+export interface Themes {
+  themes: ThemeFile[];
+  config?: string;
+}
+
 export interface Transcript {
   id: string;
   conversation: string;
@@ -904,6 +915,11 @@ export interface Update {
   current: string;
   latest?: string;
   url?: string;
+}
+
+export interface WakeAllow {
+  on: boolean;
+  all?: boolean;
 }
 
 export interface WakeRef {
@@ -1199,6 +1215,10 @@ export interface Ops {
   "status": { in: undefined; out: Status };
   /** Streams the daemon's state: a snapshot, then each entity added, updated (whole) or removed, with a revision. Resumes from a revision, or sends a new snapshot when too far behind. */
   "subscribe": { in: SubscribeRequest; out: Event };
+  /** Reads this machine's own Ghostty themes and settings, as they're written, for a client that draws terminals itself. */
+  "themes": { in: undefined; out: Themes };
+  /** Lets acmd wake this machine for jobs, or stops it: adds or removes its sudoers rule, asking for the password in a dialog on this machine's screen. */
+  "wake.allow": { in: WakeAllow; out: WakeState };
   /** Turns waking the host for jobs on or off, checking the sudoers rule again. */
   "wake.set": { in: WakeRef; out: WakeState };
   /** Waits until something changes, or a timeout passes. A view's heartbeat while it's open. */

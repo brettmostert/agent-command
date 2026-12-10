@@ -24,10 +24,12 @@ import (
 )
 
 // Beside and Inside are places a repo's worktrees go instead of a base
-// folder: next to the repo, or in it.
+// folder: next to the repo, or in it. State is acmd's own folder, which a
+// fan-out can ask for when the worktrees.folder setting says somewhere else.
 const (
 	Beside = "beside"
 	Inside = "inside"
+	State  = "state"
 )
 
 // insideFolder is the folder inside a repo its worktrees go in (Inside).

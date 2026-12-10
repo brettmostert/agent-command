@@ -59,7 +59,7 @@
     ...sb.SORTS.map((s) => ({ label: SORT_TITLES[s], checked: o.sort === s, run: () => app.setOptions({ sort: s }) })),
     { label: "Descending", checked: o.descending, run: () => app.setOptions({ descending: !o.descending }) },
     {}, { label: "New Group…", run: () => app.newGroup() }, { label: "New Folder…", run: () => app.newFolder() },
-    { label: "New Fan-out…", run: () => app.open({ kind: "fanout" }) }, { label: "New Workspace…", run: () => app.open({ kind: "workspace" }) },
+    { label: "New Fan-out…", run: () => app.newFanOut() }, { label: "New Workspace…", run: () => app.open({ kind: "workspace" }) },
   ];
 
   function clickSession(s: Session): void {

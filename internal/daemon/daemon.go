@@ -146,6 +146,13 @@ type Config struct {
 	// machine (the editor.open op): Path is absolute, a session's folder is
 	// already resolved. nil refuses.
 	OpenEditor func(ctx context.Context, r ipc.EditorOpen) error
+	// AllowWake adds the sudoers rule that lets acmd wake this machine, or
+	// removes it, asking for the password in a dialog (the wake.allow op). nil
+	// refuses.
+	AllowWake func(ctx context.Context, on bool) error
+	// GhosttyDirs are the folders with this machine's Ghostty settings and
+	// themes (default: Ghostty's own).
+	GhosttyDirs []string
 	// Init sets acmd up as `acmd init` does (the init op). nil refuses.
 	Init func(ctx context.Context) (ipc.InitResult, error)
 	// NeedsSetup says whether acmd was never set up here, so the daemon runs

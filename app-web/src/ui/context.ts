@@ -24,6 +24,7 @@ export function trap(node: HTMLElement): { destroy: () => void } {
     all[to]?.focus();
   };
   node.addEventListener("keydown", on);
+  queueMicrotask(() => node.contains(document.activeElement) || node.focus());
   return { destroy: () => node.removeEventListener("keydown", on) };
 }
 

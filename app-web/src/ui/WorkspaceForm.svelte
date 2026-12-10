@@ -8,10 +8,7 @@
   let { ask }: { ask: Extract<Popup, { kind: "workspace" }> } = $props();
   const app = useApp();
   const w = untrack(() => ask.editing);
-  // Choosing the folder covers the form: what's typed is kept for after.
-  const kept = untrack(() => app.workspaceDraft);
-  const draft = $state(kept ?? { name: w?.name ?? "", description: w?.description ?? "", path: w?.path ?? "", setup: w?.worktree_setup ?? "", links: (w?.links ?? []).map((l) => ({ name: l.name ?? "", url: l.url })) });
-  app.workspaceDraft = undefined;
+  const draft = $state({ name: w?.name ?? "", description: w?.description ?? "", path: w?.path ?? "", setup: w?.worktree_setup ?? "", links: (w?.links ?? []).map((l) => ({ name: l.name ?? "", url: l.url })) });
   let error = $state("");
 
   const links = $derived(draft.links.map((l) => ({ name: l.name.trim(), url: l.url.trim() })).filter((l) => l.name || l.url));
@@ -31,17 +28,12 @@
     app.close();
     ask.made?.(saved);
   }
-  function choose(): void {
-    app.workspaceDraft = $state.snapshot(draft);
-    const back = (path?: string): void => {
-      if (path) app.workspaceDraft = { ...app.workspaceDraft!, path };
-      app.open(ask);
-    };
-    app.open({ kind: "folder", host: "", title: "Choose the workspace's folder", start: draft.path || undefined, choose: async (p) => void back(p) });
+  async function choose(): Promise<void> {
+    draft.path = (await app.pickPath("Choose the workspace's folder", { start: draft.path })) ?? draft.path;
   }
 </script>
 
-<Sheet title={w ? `Edit ${w.name}` : "New workspace"} width={560} close={() => app.close()} {save}>
+<Sheet title={w ? `Edit ${w.name}` : "New workspace"} width={560} problem={error} close={() => app.close()} {save}>
   <label>Name<input class="field" placeholder="Work" bind:value={draft.name} use:autofocus /></label>
   <label>Description<input class="field" placeholder="What it's for" bind:value={draft.description} /></label>
   <div class="row"><span class="dim small">Folder</span>
@@ -52,7 +44,6 @@
       <div class="line"><input class="field name" placeholder="Name (optional)" aria-label="Link name" bind:value={l.name} /><input class="field grow" placeholder="https://…" aria-label="Link URL" bind:value={l.url} /><button class="btn" aria-label="Remove this link" onclick={() => draft.links.splice(i, 1)}>−</button></div>
     {/each}
     <div><button class="btn" onclick={() => draft.links.push({ name: "", url: "" })}>Add Link</button></div></div>
-  {#if error}<p class="red small" role="alert">{error}</p>{/if}
   {#snippet foot()}<button class="btn" onclick={() => app.close()}>Cancel</button><button class="btn main" onclick={save}>Save</button>{/snippet}
 </Sheet>
 

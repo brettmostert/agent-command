@@ -571,6 +571,12 @@ func (d *Daemon) handleJob(ctx context.Context, req ipc.Request) (any, error) {
 			return nil, err
 		}
 		return d.setWake(ctx, w)
+	case ipc.OpWakeAllow:
+		w, err := decode[ipc.WakeAllow](req.Data)
+		if err != nil {
+			return nil, err
+		}
+		return d.allowWake(ctx, w)
 	}
 	ref, err := decode[ipc.JobRef](req.Data)
 	if err != nil {
@@ -605,7 +611,7 @@ func (d *Daemon) handleJob(ctx context.Context, req ipc.Request) (any, error) {
 // isJobOp says whether op is one of the job ops.
 func isJobOp(op string) bool {
 	switch op {
-	case ipc.OpJobSave, ipc.OpJobCheck, ipc.OpJobDelete, ipc.OpJobPause, ipc.OpJobRun, ipc.OpJobRuns, ipc.OpWakeSet:
+	case ipc.OpJobSave, ipc.OpJobCheck, ipc.OpJobDelete, ipc.OpJobPause, ipc.OpJobRun, ipc.OpJobRuns, ipc.OpWakeSet, ipc.OpWakeAllow:
 		return true
 	}
 	return false

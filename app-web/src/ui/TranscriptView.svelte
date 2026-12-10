@@ -86,7 +86,7 @@
   </div>
   {#if follow.subagents.length}<div class="agents"><Subagents agents={follow.subagents} inset={16} types pick={(a) => app.show({ kind: "transcript", session, subagent: a.id })} /></div>{/if}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-  <div class="scroll entries" role="log" aria-live="off" tabindex="0" bind:this={el} onscroll={scrolled} onkeydown={(e) => {
+  <div class="scroll entries" role="log" aria-live="off" tabindex="0" data-keys bind:this={el} onscroll={scrolled} onkeydown={(e) => {
     if (app.actionFor(e, ["list.back"]) !== "list.back") return;
     e.preventDefault();
     back();

@@ -46,7 +46,7 @@
 <div class="back" onclick={(e) => e.target === e.currentTarget && close()}>
   <div class="box" role="dialog" aria-modal="true" aria-label={title} tabindex="-1" onkeydown={down} use:trap>
     <div class="line top"><h2 class="grow cut">{title}</h2><button class="dim" tabindex="-1" onclick={close}>esc</button></div>
-    <input class="search" aria-label={placeholder} {placeholder} bind:value={search} use:autofocus spellcheck="false" autocomplete="off" />
+    <input class="search" data-keys aria-label={placeholder} {placeholder} bind:value={search} use:autofocus spellcheck="false" autocomplete="off" />
     {@render children?.()}
   </div>
 </div>
