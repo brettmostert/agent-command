@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.125.2](https://github.com/brettmostert/agent-command/compare/v0.125.1...v0.125.2) (2026-12-10)
+
+
+### Bug Fixes
+
+* the window you're using controls a session's terminal, so two windows no longer flicker ([#317](https://github.com/brettmostert/agent-command/issues/317)) ([e67f2fe](https://github.com/brettmostert/agent-command/commit/e67f2fe914625a55dd9089219aff56740e33b138))
+
 ## [0.125.1](https://github.com/brettmostert/agent-command/compare/v0.125.0...v0.125.1) (2026-12-10)
 
 
