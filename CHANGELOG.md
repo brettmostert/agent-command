@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.123.1](https://github.com/brettmostert/agent-command/compare/v0.123.0...v0.123.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* long transcripts no longer fail with "message too large", names leave out paste tags, take-over gives the transcript's file, and pickers show session states ([#307](https://github.com/brettmostert/agent-command/issues/307)) ([fe0f8ad](https://github.com/brettmostert/agent-command/commit/fe0f8ad886ffd6d3ddcec14507f2364c2446fe43))
+
 ## [0.123.0](https://github.com/brettmostert/agent-command/compare/v0.122.0...v0.123.0) (2026-12-10)
 
 
