@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.125.0](https://github.com/brettmostert/agent-command/compare/v0.124.0...v0.125.0) (2026-12-10)
+
+
+### ⚠ BREAKING CHANGES
+
+* the daemon's snapshot and event stream have a new `web` entity, so use the same version of acmd and its apps. Dropping a file on a Remote host's terminal in the web UI needs this version on the host too.
+
+### Features
+
+* the web UI: Agent Command in your browser, on this machine ([#312](https://github.com/brettmostert/agent-command/issues/312)) ([0378653](https://github.com/brettmostert/agent-command/commit/03786535bba4b6c63b1940e033da5dc060190fc7))
+
 ## [0.124.0](https://github.com/brettmostert/agent-command/compare/v0.123.1...v0.124.0) (2026-12-10)
 
 
