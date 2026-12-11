@@ -35,7 +35,7 @@ export const nameOf = (s: Session): string => s.display_name || s.name || baseNa
 /** The status with its detail: "waiting · permission: Write". */
 export const statusLine = (s: Session): string => (s.status_detail ? `${s.status} · ${s.status_detail}` : s.status);
 
-export type Capability = "resume" | "attach" | "archive" | "unarchive" | "purge" | "open_in_editor" | "set_remote" | "transcript";
+export type Capability = "resume" | "attach" | "archive" | "unarchive" | "purge" | "open_in_editor" | "set_remote" | "transcript" | "diff" | "explain";
 /** Whether the daemon says this can be done with a session now. */
 export const can = (s: Session, what: Capability): boolean => s.capabilities?.includes(what) ?? false;
 

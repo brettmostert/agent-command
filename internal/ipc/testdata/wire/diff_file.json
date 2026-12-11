@@ -1,0 +1,48 @@
+{
+  "id": "s1",
+  "compare": "uncommitted",
+  "root": "/w/api",
+  "branch": "fix-auth",
+  "base": "HEAD",
+  "files": [
+    {
+      "path": "auth/token.go",
+      "status": "modified",
+      "added": 2,
+      "removed": 1,
+      "hunks": [
+        {
+          "header": "@@ -4,2 +4,3 @@ func check() {",
+          "lines": [
+            {
+              "kind": "context",
+              "old": 4,
+              "new": 4,
+              "text": "\tt := read()"
+            },
+            {
+              "kind": "delete",
+              "old": 5,
+              "text": "\treturn t != nil"
+            },
+            {
+              "kind": "add",
+              "new": 5,
+              "text": "\tif t == nil {"
+            },
+            {
+              "kind": "add",
+              "new": 6,
+              "text": "\t\treturn false"
+            },
+            {
+              "kind": "note",
+              "text": "No newline at end of file"
+            }
+          ]
+        }
+      ],
+      "truncated": true
+    }
+  ]
+}

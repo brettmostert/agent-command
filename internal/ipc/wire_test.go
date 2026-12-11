@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/brettmostert/agent-command/internal/core"
+	"github.com/brettmostert/agent-command/internal/gitdiff"
 	"github.com/brettmostert/agent-command/internal/schedule"
 	"github.com/brettmostert/agent-command/internal/transcript"
 )
@@ -133,6 +134,23 @@ func fixtures() map[string]any {
 			{Seq: 5, Kind: transcript.KindNote, Time: at, Text: "Interrupted"},
 			{Seq: 6, Kind: transcript.KindReply, Text: "Fixed."},
 		}, Subagents: sampleSubagents},
+		// A session's changed files, and one of them with its hunks.
+		"diff.json": Diff{ID: "s1", Compare: gitdiff.Branch, Diff: gitdiff.Diff{Root: "/w/api", Branch: "fix-auth", Base: "origin/main", Truncated: true, Files: []gitdiff.ChangedFile{
+			{Path: "auth/token.go", Status: gitdiff.Modified, Added: 2, Removed: 1},
+			{Path: "docs/new name.md", OldPath: "docs/old.md", Status: gitdiff.Renamed},
+			{Path: "logo.png", Status: gitdiff.Added, Untracked: true, Binary: true},
+		}}},
+		"diff_file.json": Diff{ID: "s1", Compare: gitdiff.Uncommitted, Diff: gitdiff.Diff{Root: "/w/api", Branch: "fix-auth", Base: "HEAD", Files: []gitdiff.ChangedFile{
+			{Path: "auth/token.go", Status: gitdiff.Modified, Added: 2, Removed: 1, Truncated: true, Hunks: []gitdiff.Hunk{
+				{Header: "@@ -4,2 +4,3 @@ func check() {", Lines: []gitdiff.DiffLine{
+					{Kind: gitdiff.Context, Old: 4, New: 4, Text: "\tt := read()"},
+					{Kind: gitdiff.Delete, Old: 5, Text: "\treturn t != nil"},
+					{Kind: gitdiff.Add, New: 5, Text: "\tif t == nil {"},
+					{Kind: gitdiff.Add, New: 6, Text: "\t\treturn false"},
+					{Kind: gitdiff.Note, Text: "No newline at end of file"},
+				}},
+			}},
+		}}},
 		"fanout.json": FanOutResult{Group: snap.Groups[3], Sessions: []*Session{snap.Sessions[0]},
 			Failed: []FanOutFailure{{Harness: "Antigravity", Error: "Antigravity isn't installed on this host"}}},
 		"error.json": Response{Error: "build runs on studio, which can't send its screen yet", Code: CodeNotSupported},

@@ -39,12 +39,12 @@ func caps(s Session) string { return strings.Join(s.Capabilities(), ",") }
 
 func TestCapabilities(t *testing.T) {
 	running := Session{HarnessKind: HarnessClaude, Status: StatusBusy, Cwd: "/w", ClaudeSessionID: "c1"}
-	if got := caps(running); got != "attach,archive,open_in_editor,set_remote" {
+	if got := caps(running); got != "attach,archive,open_in_editor,set_remote,diff,explain" {
 		t.Errorf("running = %s", got)
 	}
 	stopped := running
 	stopped.Status = StatusPaused
-	if !slices.Contains(stopped.Capabilities(), CanResume) {
+	if !slices.Contains(stopped.Capabilities(), CanResume) || !slices.Contains(stopped.Capabilities(), CanDiff) || slices.Contains(stopped.Capabilities(), CanExplain) {
 		t.Errorf("stopped = %s", caps(stopped))
 	}
 	archived := running

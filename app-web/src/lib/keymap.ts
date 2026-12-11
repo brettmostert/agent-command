@@ -79,6 +79,7 @@ export const ACTIONS = {
   "app.read-aloud": a("Read aloud, or stop reading", "alt+shift+s"),
   "app.rename": a("Rename", "alt+shift+r", "In Scheduled: edits the job."),
   "app.archive": a("Archive", "alt+shift+backspace", "In Scheduled: deletes the job."),
+  "app.changes": a("Show or hide the session's changes", "alt+shift+g"),
   "app.open-editor": a("Open in your editor", "alt+shift+e"),
   "app.themes": a("Change theme", "alt+shift+c"),
   "app.toggle-popup": a("Turn the popup on or off"),

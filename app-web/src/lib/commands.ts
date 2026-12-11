@@ -73,6 +73,7 @@ export function commands(app: App): Command[] {
       if (app.setOf(key(one))) add(section, "Move out of set", () => app.moveOutOfSet(one));
       if (can(one, "open_in_editor")) add(section, "Open in editor", () => app.openInEditor(one), "app.open-editor");
       if (can(one, "transcript")) add(section, "View transcript", () => app.show({ kind: "transcript", session: key(one) }));
+      if (can(one, "diff")) add(section, "View changes", () => app.viewChanges(one), "app.changes");
       add(section, "Copy folder path", () => void app.copy(one.cwd));
       add(section, "Copy session ID", () => void app.copy(one.id));
       const a = agentID(one);
@@ -219,6 +220,7 @@ export function perform(app: App, action: Action): void {
     case "app.rename": return app.rename(targets);
     case "app.archive": return void app.archive(targets);
     case "app.open-editor": return targets[0] && can(targets[0], "open_in_editor") ? app.openInEditor(targets[0]) : undefined;
+    case "app.changes": return app.toggleChanges();
     case "app.themes": return app.open({ kind: "themes" });
     case "app.toggle-popup": {
       const on = !app.popups.value.on;
@@ -276,6 +278,7 @@ export function sessionMenu(app: App, s: Session): MenuItem[] {
     a && { label: `Copy ${a.title}`, run: () => void app.copy(a.id) },
     copyTranscript(app, s),
     { label: "View Transcript", disabled: !can(s, "transcript"), run: () => app.show({ kind: "transcript", session: key(s) }) },
+    { label: "View Changes", disabled: !can(s, "diff"), run: () => app.viewChanges(s) },
     !isTerminal(s) && { label: "Take Over From…", run: () => app.takeOver(s) },
     !s.host && { label: "Open in Editor", disabled: !can(s, "open_in_editor"), run: () => app.openInEditor(s) },
     { label: "Rename…", run: () => app.rename(list) },

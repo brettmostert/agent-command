@@ -4,11 +4,13 @@
   import { cssFont, cssVars } from "../lib/colors";
   import { perform } from "../lib/commands";
   import { ALL, sectionOf } from "../lib/keymap";
-  import { nameOf } from "../lib/model";
+  import { can, key, nameOf } from "../lib/model";
   import Ask from "./Ask.svelte";
+  import ChangesPanel from "./ChangesPanel.svelte";
   import Commands from "./Commands.svelte";
   import Confirm from "./Confirm.svelte";
   import { provide } from "./context";
+  import Divider from "./Divider.svelte";
   import FanOutForm from "./FanOutForm.svelte";
   import FolderChooser from "./FolderChooser.svelte";
   import HarnessPicker from "./HarnessPicker.svelte";
@@ -43,6 +45,11 @@
   const ANYWHERE = ALL.filter((x) => ["app", "panes", "go"].includes(sectionOf(x)));
   const p = $derived(app.popup);
   const v = $derived(app.view);
+  let width = $state(0);
+  let height = $state(0);
+  const side = $derived(app.changes.value);
+  /** The panel's width, leaving room for the terminal. */
+  const wide = $derived(Math.max(240, Math.min(side.width, width - 240)));
 
   $effect(() => {
     const style = document.documentElement.style;
@@ -125,9 +132,18 @@
 <div class="page col" inert={!!(p || app.picking || app.confirming)}>
   <div class="main grow">
     {#if !app.sidebar.value.hidden}<Sidebar />{/if}
-    <main class="grow">
+    <main class="grow" bind:clientWidth={width} bind:clientHeight={height}>
       <!-- The terminals stay while something covers them. -->
-      <div class="layer" class:under={v.kind !== "panes"} inert={v.kind !== "panes"}><Panes /></div>
+      <div class="layer" class:under={v.kind !== "panes"} inert={v.kind !== "panes"}>
+        <div class="grow"><Panes /></div>
+        {#if side.open}
+          <Divider vertical value={wide} inverted set={(width) => (app.changes.value = { ...side, width })} min={240} max={width - 240} />
+          <div class="side" style:width="{wide}px">
+            {#if app.selected && can(app.selected, "diff")}{#key key(app.selected)}<ChangesPanel session={app.selected} active={v.kind === "panes"} {height} />{/key}
+            {:else}<p class="wait dim">{!app.selected ? "No session to show the changes of." : app.selected.host ? `The acmd on ${app.selected.host} is too old to show a session's changes, or isn't connected.` : "This session has no folder to show the changes of."}</p>{/if}
+          </div>
+        {/if}
+      </div>
       {#if v.kind === "inbox"}{#key v.session}<div class="layer over"><InboxView session={v.session} /></div>{/key}
       {:else if v.kind === "transcript"}{#key v.session + (v.subagent ?? "")}<div class="layer over"><TranscriptView session={v.session} subagent={v.subagent} /></div>{/key}
       {:else if v.kind === "scheduled"}<div class="layer over"><Scheduled /></div>
@@ -177,7 +193,9 @@
   .wait { padding: 16px; }
   .main { display: flex; min-height: 0; }
   main { position: relative; overflow: hidden; }
-  .layer { position: absolute; inset: 0; }
+  .layer { position: absolute; inset: 0; display: flex; }
+  .layer.over { display: block; }
+  .side { flex: none; min-width: 0; }
   .under { visibility: hidden; }
   .over { background: var(--bg); }
   .problem { padding: 4px 12px; border-top: 1px solid var(--red); color: var(--red); font-size: var(--small); flex: none; white-space: pre-wrap; }

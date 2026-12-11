@@ -10,6 +10,8 @@ struct SidebarView: View {
     let rename: (Session) -> Void
     let openInbox: (Session) -> Void
     let openInEditor: (Session) -> Void
+    /// Shows the session with its changes beside it.
+    let openChanges: (Session) -> Void
     /// Opens the session's transcript in its own window.
     let openTranscript: (Session) -> Void
     /// Opens a sub-agent's transcript in its own window.
@@ -519,6 +521,8 @@ struct SidebarView: View {
                                 }
                                 Button("View Transcript") { openTranscript(session) }
                                     .disabled(!session.can(.transcript))
+                                Button("View Changes") { openChanges(session) }
+                                    .disabled(!session.can(.diff))
                                 if session.harnessKind != "terminal" {
                                     Button("Take Over From…") { takeOverInto(session) }
                                 }

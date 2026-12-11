@@ -42,6 +42,20 @@ func (d *Daemon) forwardToHost(ctx context.Context, req ipc.Request) (any, bool,
 		}
 		host, r.Host = r.Host, ""
 		req.Data, _ = json.Marshal(r)
+	case ipc.OpSessionDiff:
+		r, err := decode[ipc.DiffRequest](req.Data)
+		if err != nil {
+			return nil, false, nil // the usual path says what's wrong
+		}
+		host, r.Host = r.Host, ""
+		req.Data, _ = json.Marshal(r)
+	case ipc.OpSessionExplain:
+		r, err := decode[ipc.ExplainRequest](req.Data)
+		if err != nil {
+			return nil, false, nil // the usual path says what's wrong
+		}
+		host, r.Host = r.Host, ""
+		req.Data, _ = json.Marshal(r)
 	case ipc.OpSessionTakeOver:
 		r, err := decode[ipc.TakeOverRequest](req.Data)
 		if err != nil {

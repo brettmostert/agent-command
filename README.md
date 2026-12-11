@@ -37,6 +37,7 @@ Run Claude Code and Antigravity sessions, and terminals, side by side, in a nati
 
 - **Inbox** (⇧⌘I): finished turns, questions, permissions and errors from every agent. Read, reply, answer or go to the session. A session's messages read as a thread, with your prompts and your answers.
 - **Transcripts:** right-click a Claude or Antigravity session and choose View Transcript to read what its agent did, in its own window: your prompts, its replies, and each tool it ran with what it returned. It follows the session as it runs, and lists the sub-agents Claude started, each with a transcript of its own; the sidebar shows them under their session. `acmd transcript <id>` prints it in a terminal.
+- **Changes:** press ⇧⌘G to see what changed in a session's folder beside its terminal: the files, and each one's diff, uncommitted or since its branch left the default one. Right-click a file, a block or selected lines to ask the session's agent to explain it. In the terminal UI it's `d`.
 - **Reply popup:** messages open over other apps without taking your typing. Answer or reply from there.
 - **Notifications** when a session needs you, fails or finishes a long turn, including background work Claude started.
 - **Mute** a session or a group, so it opens no popup and posts no notification in this app.
@@ -140,6 +141,7 @@ acmd list --filter on=studio --filter resumable=true --filter harness=Work   # t
 
 - arrows or `j`/`k` move, and Enter attaches (Ctrl+] comes back to the list);
 - `a` answers the selected session's prompt;
+- `d` shows what changed in the selected session's folder, and `e` there asks its agent to explain it;
 - `n` starts a session, here or on the selected session's host;
 - `T` shows Tailscale: the link to sign in at, and your other acmds on the tailnet, to add as hosts with Enter;
 - `/` filters, and `q` quits.

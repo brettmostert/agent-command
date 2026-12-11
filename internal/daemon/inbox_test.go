@@ -44,14 +44,18 @@ func inboxSetup(t *testing.T) (*ipc.Conn, *sent, *ipc.Session, *ipc.Session, fun
 	c := dial(t, p)
 	a := newSess(t, c, ipc.NewRequest{Cwd: "/w/a"})
 	b := newSess(t, c, ipc.NewRequest{Cwd: "/w/b"})
+	return c, typed, a, b, eventSender(t, c)
+}
+
+// eventSender sends a session's hook events, each a second after the last.
+func eventSender(t *testing.T, c *ipc.Conn) func(*ipc.Session, string, string) {
 	at := time.Now().Add(time.Hour)
-	send := func(s *ipc.Session, name, payload string) {
+	return func(s *ipc.Session, name, payload string) {
 		t.Helper()
 		at = at.Add(time.Second)
 		payload = `{"session_id":"` + s.ClaudeSessionID + `",` + payload + `}`
 		must(t, c.Call(ipc.OpEvent, hookEvent(name, payload, at, ipc.HookContext{HostSession: s.ID}), nil))
 	}
-	return c, typed, a, b, send
 }
 
 const (

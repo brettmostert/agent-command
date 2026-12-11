@@ -23,6 +23,7 @@ var minimums = map[string]float64{
 	"AgentRemoteControl.swift":  60,
 	"AppNotifier.swift":         30,
 	"AppLog.swift":              60, // the rest points the app's own output at the log
+	"Changes.swift":             90,
 	"Daemon.swift":              85,
 	"Harness.swift":             95,
 	"Health.swift":              90,

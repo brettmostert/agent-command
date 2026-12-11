@@ -95,6 +95,7 @@ nonisolated enum PaletteAction: Equatable {
     case shortcuts
     case releaseNotes
     case openInEditor(Session)
+    case changes(Session)
     case settings
     case quit
 }
@@ -226,6 +227,9 @@ enum Palette {
             if session.can(.openInEditor) {
                 list.append(PaletteEntry(
                     section: section, title: "Open in editor", shortcut: keys.label(.openInEditor), action: .openInEditor(session)))
+            }
+            if session.can(.diff) {
+                list.append(PaletteEntry(section: section, title: "View changes", shortcut: keys.label(.changes), action: .changes(session)))
             }
             list.append(PaletteEntry(section: section, title: "Copy folder path", action: .copy(session.cwd)))
             list.append(PaletteEntry(section: section, title: "Copy session ID", action: .copy(session.id)))

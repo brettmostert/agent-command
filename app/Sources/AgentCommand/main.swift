@@ -48,6 +48,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var settingsWindow: NSWindow?
     /// The open Transcript windows, by session (its host and id).
     private var transcripts: [String: (window: NSWindow, model: TranscriptModel, closed: NSObjectProtocol)] = [:]
+    /// The panel of the focused session's changes, beside the panes.
+    private let changes = ChangesPanelState()
+    private var changesItem: NSSplitViewItem?
     private var settingsModel: SettingsModel?
     private var statusItem: NSStatusItem?
     private var settingsClosed: NSObjectProtocol?
@@ -86,6 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 },
                 openInbox: { [weak self] session in self?.showInbox(.session(session.id)) },
                 openInEditor: { [weak self] session in self?.openInEditor(session) },
+                openChanges: { [weak self] session in self?.showChanges(of: session) },
                 openTranscript: { [weak self] session in self?.showTranscript(session) },
                 openSubagent: { [weak self] session, agent in self?.showTranscript(session, subagent: agent) },
                 moveOut: { [weak self] session in self?.moveOutOfSet(session.id) },
@@ -140,6 +144,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         sidebarItem.canCollapse = true
         split.addSplitViewItem(sidebarItem)
         split.addSplitViewItem(NSSplitViewItem(viewController: paneController))
+        let changesPanel = NSHostingController(rootView: ChangesPanel(
+            store: store, state: changes,
+            actions: ChangesActions(
+                explain: { [weak self] session, request in self?.explain(session, request) },
+                close: { [weak self] in self?.setChangesOpen(false) },
+                leave: { [weak self] in self?.pane?.focusTerminal() },
+                isVisible: { [weak self] in self?.window?.occlusionState.contains(.visible) == true })))
+        changesPanel.sizingOptions = [] // the window's size isn't the panel's to set
+        let changesItem = NSSplitViewItem(viewController: changesPanel)
+        changesItem.minimumThickness = 260
+        changesItem.canCollapse = true
+        changesItem.isCollapsed = true
+        // The terminal takes what's left as the window resizes, not the panel.
+        changesItem.holdingPriority = .init(NSLayoutConstraint.Priority.defaultLow.rawValue + 5)
+        split.addSplitViewItem(changesItem)
         // Popups go beside the split view, not in it: a split view lays out every
         // subview as a pane when the window resizes.
         let root = NSViewController()
@@ -159,9 +178,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         root.view.addSubview(statusBar)
         window.contentViewController = root
         self.split = split
+        self.changesItem = changesItem
         window.setContentSize(NSSize(width: 1180, height: 720))
 
         self.window = window
+        if changes.isOpen { setChangesOpen(true) }
+        NotificationCenter.default.addObserver(
+            forName: NSSplitView.didResizeSubviewsNotification, object: split.splitView, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.keepChangesWidth() } // queue: .main
+        }
         applyTheme()
         ThemeStore.instance.onChange = { [weak self] in self?.applyTheme() }
 
@@ -239,6 +265,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             // Opens a session's transcript, to check how it reads.
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
                 if let session = self.store.session(id: args[flag + 1]) { self.showTranscript(session) }
+            }
+        }
+        if let flag = args.firstIndex(of: "--open-changes"), flag + 1 < args.count {
+            // Shows a session with its changes beside it, to check how they read.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                if let session = self.store.session(id: args[flag + 1]) { self.showChanges(of: session) }
             }
         }
         if args.contains("--open-fan-out") {
@@ -1368,6 +1400,60 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         browser = model
     }
 
+    // MARK: Changes
+
+    @objc private func toggleChanges() {
+        setChangesOpen(!changes.isOpen)
+        if !changes.isOpen { pane?.focusTerminal() }
+    }
+
+    /// Shows a session with its changes beside it.
+    private func showChanges(of session: Session) {
+        if store.selectedID != session.id { store.show(session.id) }
+        setChangesOpen(true)
+    }
+
+    private func setChangesOpen(_ open: Bool) {
+        guard let changesItem, let split = split?.splitView else { return }
+        let width = changes.width, sidebar = split.arrangedSubviews[0].frame.width
+        changes.isOpen = open
+        // The terminal keeps some room beside the panel; without it, the window
+        // can be as narrow as ever.
+        self.split?.splitViewItems[1].minimumThickness = open ? 240 : NSSplitViewItem.unspecifiedDimension
+        changesItem.isCollapsed = !open
+        split.layoutSubtreeIfNeeded()
+        if open {
+            // Room stays for the terminal in a narrow window.
+            let left = split.arrangedSubviews[1].frame.minX
+            split.setPosition(max(split.bounds.width - width, left + 240), ofDividerAt: 1)
+        }
+        // The room comes from the terminal and goes back to it, not the sidebar.
+        if self.split?.splitViewItems.first?.isCollapsed == false { split.setPosition(sidebar, ofDividerAt: 0) }
+    }
+
+    /// Keeps the panel's width as you drag its edge.
+    private func keepChangesWidth() {
+        guard changes.isOpen, changesItem?.isCollapsed == false, NSEvent.pressedMouseButtons & 1 == 1,
+              let width = changesItem?.viewController.view.frame.width, width >= 260 else { return }
+        changes.width = width
+    }
+
+    /// Asks a session's agent about a change. Its answer is in its terminal,
+    /// which gets the keyboard.
+    private func explain(_ session: Session, _ request: ExplainRequest) {
+        pane?.focusTerminal()
+        Task {
+            do {
+                _ = try await DaemonClient.shared.raw("session.explain", try JSONEncoder().encode(request))
+            } catch {
+                let alert = NSAlert()
+                alert.messageText = "Couldn't ask \(session.displayName) to explain it"
+                alert.informativeText = error.localizedDescription
+                alert.runModal()
+            }
+        }
+    }
+
     // MARK: Your editor
 
     @objc private func openSelectionInEditor() {
@@ -1781,6 +1867,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case .shortcuts: showShortcuts()
         case .releaseNotes: openReleaseNotes()
         case .openInEditor(let session): openInEditor(session)
+        case .changes(let session): showChanges(of: session)
         case .settings: showSettings()
         case .quit: NSApp.terminate(nil)
         }
@@ -1887,6 +1974,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             ("Read Aloud", #selector(toggleReading), .readAloud),
             ("Rename…", #selector(renameSelection), .rename),
             ("Open in Editor", #selector(openSelectionInEditor), .openInEditor),
+            ("Show or Hide Changes", #selector(toggleChanges), .changes),
             ("Turn Popup On or Off", #selector(togglePopupEnabled), .togglePopup),
         ] {
             file.submenu?.addItem(menuItem(title, action, key))

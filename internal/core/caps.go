@@ -28,6 +28,8 @@ const (
 	CanOpenInEditor = "open_in_editor" // its folder is on this machine
 	CanSetRemote    = "set_remote"     // turn Remote on or off for it
 	CanTranscript   = "transcript"     // read what its agent did (session.transcript)
+	CanDiff         = "diff"           // read what changed in its folder (session.diff)
+	CanExplain      = "explain"        // ask its agent about a change (session.explain)
 )
 
 // Agent is what runs in s now: its harness's agent, or in a terminal, the
@@ -88,6 +90,10 @@ func (s *Session) Capabilities() []string {
 	// Claude's hooks say where its transcript is. A host sends its own
 	// sessions' capabilities: a host too old to serve transcripts sends none.
 	add(local && s.TranscriptPath != "", CanTranscript)
+	add(local && s.Cwd != "" && !archived, CanDiff)
+	// Its agent has to be running to be asked. In a terminal, what's typed
+	// could reach the shell instead.
+	add(local && s.Cwd != "" && !archived && !stopped && s.HarnessKind != HarnessTerminal, CanExplain)
 	if out == nil {
 		out = []string{}
 	}

@@ -532,6 +532,18 @@ func (d *Daemon) run(ctx context.Context, req ipc.Request) (any, error) {
 			return nil, err
 		}
 		return d.transcript(ctx, r)
+	case ipc.OpSessionDiff:
+		r, err := decode[ipc.DiffRequest](req.Data)
+		if err != nil {
+			return nil, err
+		}
+		return d.diff(ctx, r)
+	case ipc.OpSessionExplain:
+		r, err := decode[ipc.ExplainRequest](req.Data)
+		if err != nil {
+			return nil, err
+		}
+		return nil, d.explain(ctx, r)
 	case ipc.OpSnapshot:
 		var sr ipc.SnapshotRequest
 		if len(req.Data) > 0 {

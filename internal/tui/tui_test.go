@@ -28,6 +28,7 @@ type fakeDaemon struct {
 	calls []string
 	fail  error
 	peers []ipc.TailscalePeer // remote.tailscale.peers' answer
+	diffs map[string]ipc.Diff // session.diff's answers, by what's compared
 }
 
 func (f *fakeDaemon) Call(op string, in, out any) error {
@@ -42,6 +43,19 @@ func (f *fakeDaemon) Call(op string, in, out any) error {
 	}
 	if op == ipc.OpTailscalePeers {
 		b, _ := json.Marshal(f.peers)
+		return json.Unmarshal(b, out)
+	}
+	if r, ok := in.(ipc.DiffRequest); ok {
+		d := f.diffs[r.Compare]
+		d.Files = slices.Clone(d.Files)
+		if r.Path != "" {
+			d.Files = slices.DeleteFunc(d.Files, func(x ipc.DiffFile) bool { return x.Path != r.Path })
+		} else {
+			for i := range d.Files {
+				d.Files[i].Hunks = nil
+			}
+		}
+		b, _ := json.Marshal(d)
 		return json.Unmarshal(b, out)
 	}
 	b, _ := json.Marshal(in)
@@ -85,6 +99,7 @@ type harness struct {
 	execs []tea.ExecCommand
 	raws  []string
 	quit  bool
+	ticks []tea.Msg // what's to come later
 }
 
 func newHarness(t *testing.T, snap ipc.Snapshot) *harness {
@@ -104,7 +119,11 @@ func newHarnessWith(t *testing.T, snap ipc.Snapshot, viewFile string) *harness {
 		h.execs = append(h.execs, c)
 		return nil
 	}
-	h.send(tea.WindowSizeMsg{Width: 180, Height: 30})
+	h.m.tick = func(_ time.Duration, f func(time.Time) tea.Msg) tea.Cmd {
+		h.ticks = append(h.ticks, f(at))
+		return nil
+	}
+	h.send(tea.WindowSizeMsg{Width: 200, Height: 30})
 	h.send(h.m.load()())
 	return h
 }
@@ -176,6 +195,12 @@ func keyMsg(k string) tea.KeyPressMsg {
 		return tea.KeyPressMsg{Code: tea.KeyDown}
 	case "backspace":
 		return tea.KeyPressMsg{Code: tea.KeyBackspace}
+	case "left":
+		return tea.KeyPressMsg{Code: tea.KeyLeft}
+	case "right":
+		return tea.KeyPressMsg{Code: tea.KeyRight}
+	case "pgdown":
+		return tea.KeyPressMsg{Code: tea.KeyPgDown}
 	case "ctrl+c":
 		return tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl}
 	}

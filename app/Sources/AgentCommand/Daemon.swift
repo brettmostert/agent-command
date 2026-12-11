@@ -750,6 +750,9 @@ nonisolated enum SessionCapability: String {
     case openInEditor = "open_in_editor", setRemote = "set_remote"
     /// Its agent's transcript can be read (session.transcript).
     case transcript
+    /// What changed in its folder can be read (session.diff), and its agent
+    /// asked about it (session.explain).
+    case diff, explain
 }
 
 nonisolated struct DaemonError: LocalizedError {
