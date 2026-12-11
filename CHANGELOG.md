@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.126.0](https://github.com/brettmostert/agent-command/compare/v0.125.2...v0.126.0) (2026-12-11)
+
+
+### Features
+
+* collapse the sidebar (⌘B) to a strip that counts your agents by status, and your terminals ([#321](https://github.com/brettmostert/agent-command/issues/321)) ([25226f5](https://github.com/brettmostert/agent-command/commit/25226f51fdf2f936b41a68827957e72f714479fb))
+
+
+### Bug Fixes
+
+* security updates to Go and its network library ([#320](https://github.com/brettmostert/agent-command/issues/320)) ([e0a5fc1](https://github.com/brettmostert/agent-command/commit/e0a5fc1637c2738e710c7779687532212ff6936b))
+
 ## [0.125.2](https://github.com/brettmostert/agent-command/compare/v0.125.1...v0.125.2) (2026-12-10)
 
 
