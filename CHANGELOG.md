@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.127.0](https://github.com/brettmostert/agent-command/compare/v0.126.0...v0.127.0) (2026-12-11)
+
+
+### ⚠ BREAKING CHANGES
+
+* To see the changes of a session on a Remote host, or ask its agent about them, the host needs this version too. Until you upgrade it, View Changes is greyed out for its sessions. Everything else works as before.
+
+### Features
+
+* see what changed in a session's folder beside its terminal, and ask its agent to explain it ([#322](https://github.com/brettmostert/agent-command/issues/322)) ([ed1a7d3](https://github.com/brettmostert/agent-command/commit/ed1a7d3290ec6e5cd809b5b5f6e3caad9097a776))
+
 ## [0.126.0](https://github.com/brettmostert/agent-command/compare/v0.125.2...v0.126.0) (2026-12-11)
 
 
