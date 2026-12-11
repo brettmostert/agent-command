@@ -114,6 +114,10 @@ final class SessionStore {
     var options = SidebarOptions.load() {
         didSet { if options != oldValue { options.save(defaults) } }
     }
+    /// Whether the sidebar is collapsed to its strip, and its width; kept for next time.
+    var sidebarSize = SidebarSize.load() {
+        didSet { if sidebarSize != oldValue { sidebarSize.save(defaults) } }
+    }
     /// What this app has muted (MuteList); kept for next time.
     var muted = MuteList.load() {
         didSet { if muted != oldValue { muted.save(defaults) } }
@@ -166,7 +170,18 @@ final class SessionStore {
 
     /// The sidebar's rows: group headers and the sessions the filter lists,
     /// in the one workspace shown, or under each workspace's header.
-    var sidebarRows: [SidebarRow] {
+    var sidebarRows: [SidebarRow] { rows(options) }
+
+    /// What the collapsed sidebar counts, in sidebar order: every session in the
+    /// workspace and filter shown, those in collapsed groups too.
+    var stripSessions: [Session] {
+        var open = options
+        open.collapsed = []
+        open.collapsedSpaces = []
+        return rows(open).compactMap(\.session)
+    }
+
+    private func rows(_ options: SidebarOptions) -> [SidebarRow] {
         let filter = shownFilter
         let listed = sessions.filter(filter.includes)
         if let shown = shownWorkspace {
@@ -454,6 +469,15 @@ final class SessionStore {
         if let session = sessions.first(where: { $0.id == id }), !shownFilter.includes(session) { filter = .all }
         if sidebarFocused { cursorID = id }
         selectedID = id
+    }
+
+    /// The next session an icon of the collapsed sidebar counts. Where you are
+    /// is that session's group and workspace again, not a header's.
+    func nextInStrip(_ kind: SidebarStrip.Kind) -> String? {
+        guard let id = SidebarStrip.next(kind, in: stripSessions, after: selectedID) else { return nil }
+        selectedGroupKey = nil
+        selectedWorkspaceKey = nil
+        return id
     }
 
     func moveCursor(by step: Int) {

@@ -52,6 +52,7 @@ var minimums = map[string]float64{
 	"ScheduleBuilder.swift":  95,
 	"SessionStore.swift":     70,
 	"SidebarLayout.swift":    95,
+	"SidebarStrip.swift":     95,
 	"SettingsModel.swift":    95,
 	"SpeechController.swift": 90,
 	"StatusSummary.swift":    95,

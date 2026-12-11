@@ -575,7 +575,8 @@ final class ScheduledModel {
             .closePane, .rename, .archive, .duplicateJob, .up, .down, .open, .back, .go, .remove,
             .newJob, .editJob, .runJob, .pauseJob,
         ]
-        switch keys.action(for: combo, among: actions + covered) {
+        // Not while you write: ⌘B is bold in the prompt.
+        switch keys.action(for: combo, among: actions + covered + [.toggleSidebar]) {
         case .closePane, .back: close()
         case .down: move(by: 1)
         case .up: move(by: -1)

@@ -72,7 +72,7 @@ export const ACTIONS = {
   "app.resume": a("Resume a session", "alt+shift+o"),
   "app.take-over": a("Take over from a session, in another harness", "alt+shift+h"),
   "app.focus-sidebar": a("Focus the sidebar", "alt+shift+b", "In the Inbox: switches between sessions and messages."),
-  "app.toggle-sidebar": a("Show or hide the sidebar", "alt+shift+\\"),
+  "app.toggle-sidebar": a("Collapse or expand the sidebar", "alt+shift+\\", "Collapsed, it counts your agents by status."),
   "app.inbox": a("Inbox", "alt+shift+i"),
   "app.popup": a("Open the popup, or the Inbox", "alt+shift+u"),
   "app.scheduled": a("Scheduled jobs", "alt+shift+j"),

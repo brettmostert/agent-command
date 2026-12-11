@@ -166,6 +166,7 @@
     <button class="cyan bold cut" aria-haspopup="menu" title="Show one workspace, or all of them" onclick={(e) => below(e, pickerMenu())}>{app.shownSpace ? workspaceTitle(app.shownSpace) : "All workspaces"} ▾</button>
     <span class="grow"></span>
     {#if app.shownSpace?.path}<span class="dim small cut-start" title={app.shownSpace.path}>{tilde(app.shownSpace.path, app.home)}</span>{/if}
+    <button class="dim none toggle" aria-label="Collapse the sidebar" title="Collapse the sidebar ({app.key("app.toggle-sidebar")})" onclick={() => app.toggleSidebar()}><Icon name="sidebar" size={14} /></button>
   </div>
   <div class="line heading">
     <h2 class="magenta">Sessions</h2>
@@ -260,6 +261,7 @@
 <style>
   .side { position: relative; flex: none; border-right: 1px solid var(--line); height: 100%; max-width: 80vw; }
   .picker { padding: 6px 12px 4px; }
+  .toggle { padding: 4px; margin-right: -4px; }
   .heading { padding: 2px 12px 2px; gap: 8px; }
   .heading button { min-height: 24px; }
   h2 { font-size: inherit; }

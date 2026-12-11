@@ -175,7 +175,7 @@ export function commands(app: App): Command[] {
   add("App", "Settings…", () => app.show({ kind: "settings" }), "app.settings");
   add("App", "Keyboard shortcuts…", () => app.open({ kind: "shortcuts" }), "app.shortcuts");
   add("App", "Focus sidebar", () => perform(app, "app.focus-sidebar"), "app.focus-sidebar");
-  add("App", "Toggle sidebar", () => perform(app, "app.toggle-sidebar"), "app.toggle-sidebar");
+  add("App", "Collapse or expand sidebar", () => perform(app, "app.toggle-sidebar"), "app.toggle-sidebar");
   add("App", "Release notes", () => app.open({ kind: "notes" }));
   add("App", "Report a bug…", () => app.open({ kind: "report", what: "bug" }));
   add("App", "Request a feature…", () => app.open({ kind: "report", what: "feature" }));
@@ -206,11 +206,9 @@ export function perform(app: App, action: Action): void {
     case "app.take-over": return app.takeOver();
     case "app.focus-sidebar":
       if (app.sidebarFocused) return app.focusTerminal();
-      if (app.sidebar.value.hidden) app.sidebar.value = { ...app.sidebar.value, hidden: false };
+      if (app.sidebar.value.collapsed) app.sidebar.value = { ...app.sidebar.value, collapsed: false };
       return void setTimeout(() => app.focusSidebarElement());
-    case "app.toggle-sidebar":
-      app.sidebar.value = { ...app.sidebar.value, hidden: !app.sidebar.value.hidden };
-      return app.refocus();
+    case "app.toggle-sidebar": return app.toggleSidebar();
     case "app.inbox": return app.toggle({ kind: "inbox" });
     case "app.scheduled": return app.toggle({ kind: "scheduled" });
     case "app.settings": return app.toggle({ kind: "settings" });

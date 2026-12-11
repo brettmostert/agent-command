@@ -104,13 +104,18 @@ struct SessionMark: View {
         onBar ? theme.bg : (dimmed ? theme.dim : color)
     }
 
-    private var color: Color {
-        switch session.status {
-        case "busy", "starting": theme.yellow
-        case "waiting": theme.blue
-        case "done", "running": theme.green
-        case "error": theme.red
-        default: theme.dim
+    private var color: Color { theme.status(session.status) }
+}
+
+extension AppTheme {
+    /// A session's status, as its color.
+    func status(_ status: String) -> Color {
+        switch status {
+        case "busy", "starting": yellow
+        case "waiting": blue
+        case "done", "running": green
+        case "error": red
+        default: dim
         }
     }
 }

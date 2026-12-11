@@ -66,7 +66,7 @@ import SwiftUI
             return true
         }
         // Nothing behind the list to split, move to or focus.
-        return keys.action(for: combo, among: KeyAction.paneActions + [.focusSidebar]) != nil
+        return keys.action(for: combo, among: KeyAction.paneActions + [.focusSidebar, .toggleSidebar]) != nil
     }
 }
 
