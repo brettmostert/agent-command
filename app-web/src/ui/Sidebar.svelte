@@ -5,7 +5,7 @@
   import { groupKey, hostOf, isFanOut, isFolder, isSchedule, key, nameOf, tilde, workspaceTitle } from "../lib/model";
   import * as sb from "../lib/sidebar";
   import type { MenuItem } from "../lib/app.svelte";
-  import type { Attention, Group, Session } from "../lib/wire.gen";
+  import type { Attention, Group } from "../lib/wire.gen";
   import { reveal, useApp } from "./context";
   import Icon from "./Icon.svelte";
   import SessionRow from "./SessionRow.svelte";
@@ -63,12 +63,12 @@
     { label: "New Fan-out…", run: () => app.newFanOut() }, { label: "New Workspace…", run: () => app.open({ kind: "workspace" }) },
   ];
 
-  function clickSession(s: Session): void {
-    // One click shows it, and leaves the keyboard here to go on from it.
+  function clickSession(e: MouseEvent, k: string): void {
+    if (!e.metaKey && !e.ctrlKey) return app.goTo(k);
+    // Marking keeps the keyboard here, to go on from it.
     el.focus({ preventScroll: true });
     app.setSidebarFocused(true);
-    app.setCursor(key(s));
-    app.select(key(s));
+    app.toggleMark(k);
   }
   function clickGroup(g: Group): void {
     el.focus({ preventScroll: true });
@@ -226,7 +226,7 @@
             session={s} selected={app.selectedKey === r.id && !app.selectedGroup} visible={app.visible.has(r.id)} cursor={app.sidebarFocused && app.cursor === r.id} marked={app.marks.has(r.id)}
             link={r.link} depth={r.depth} tree number={app.sidebarFocused && here ? numbers.get(r.id) : undefined} unread={app.unread.get(r.id) ?? 0} folder
             children={r.children ? { count: r.children, hidden: r.childrenHidden, toggle: () => app.toggleCollapsed(sb.childrenKey(s)) } : undefined}
-            click={(e) => (e.metaKey || e.ctrlKey ? (app.setSidebarFocused(true), app.toggleMark(r.id)) : clickSession(s))} open={() => app.activate(r.id)} menu={(e) => menu(e, sessionMenu(app, s))} drag={drag(r.id)} />
+            click={(e) => clickSession(e, r.id)} open={() => app.activate(r.id)} menu={(e) => menu(e, sessionMenu(app, s))} drag={drag(r.id)} />
           {#if s.subagents?.length}<Subagents agents={s.subagents} inset={31 + r.depth * 16} level={r.depth + 2} pick={(a) => app.show({ kind: "transcript", session: r.id, subagent: a.id })} />{/if}
         </div>
       {/if}

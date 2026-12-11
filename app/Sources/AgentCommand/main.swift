@@ -80,7 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 keys: sidebarKeys,
                 showCommands: { [weak self] in self?.toggleCommands() },
                 toggle: { [weak self] in self?.toggleSidebar() },
-                showNext: { [weak self] kind in self?.showNextInStrip(kind) },
+                showNext: { [weak self] kind in self?.store.showNextInStrip(kind) },
                 archive: { [weak self] session in
                     guard let self else { return }
                     self.archive(self.store.actionTargets(forRow: session))
@@ -196,6 +196,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         sidebarKeys.onFocus = { [weak store] focused in store?.setSidebarFocused(focused) }
         sidebarKeys.onKey = { [weak self] key in self?.sidebarKey(key) }
         store.onSelect = { [weak self] session in self?.activate(session) }
+        store.onLook = { [weak pane] id in pane?.select(sessionID: id) }
         pane.session = { [weak store] id in store?.sessions.first { $0.id == id } }
         pane.onActivate = { [weak self] session in self?.activate(session) }
         pane.isDisconnected = { [weak store] session in store?.isDisconnected(session) == true }
@@ -552,12 +553,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         store.sidebarSize.width = width
     }
 
-    /// Shows the next session one of the strip's icons counts. One that's stopped
-    /// shows that it has, and doesn't resume: you may only be looking.
-    private func showNextInStrip(_ kind: SidebarStrip.Kind) {
-        if let id = store.nextInStrip(kind) { pane?.select(sessionID: id) }
-    }
-
     private func sidebarKey(_ key: SidebarKey) {
         switch key {
         case .up: store.moveCursor(by: -1)
@@ -700,15 +695,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     private func clickSidebarRow(_ session: Session) {
-        window?.makeFirstResponder(sidebarKeys)
-        store.setCursor(session.id)
+        store.look(at: session.id)
     }
 
     private func openSidebarRow(_ id: String) {
-        if store.selectedID == id {
-            pane?.focusTerminal()
-        } else {
+        if store.selectedID != id {
             store.selectedID = id
+        } else if let session = store.selected, session.can(.resume) {
+            activate(session)
+        } else {
+            pane?.focusTerminal()
         }
     }
 

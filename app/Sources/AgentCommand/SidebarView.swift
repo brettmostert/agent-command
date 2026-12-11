@@ -22,9 +22,9 @@ struct SidebarView: View {
     let openSubagent: (Session, Subagent) -> Void
     let moveOut: (Session) -> Void
     let openSet: (Session) -> Void
-    /// A click gives the sidebar the keyboard, with its cursor on that row.
+    /// A click switches to the session, without resuming one that has stopped.
     let clickRow: (Session) -> Void
-    /// A double click, like return, shows the session.
+    /// A double click, like return, shows the session, and resumes one that has stopped.
     let openRow: (Session) -> Void
     /// Turns Remote on or off for a session on this Mac.
     var setRemote: (Session, Bool) -> Void = { _, _ in }
@@ -513,7 +513,8 @@ struct SidebarView: View {
                             toggleChildren: { store.toggleCollapsed(SidebarLayout.childrenKey(session)) })
                             .id(session.id)
                             .contentShape(Rectangle())
-                            .simultaneousGesture(TapGesture().onEnded { clickRow(session) })
+                            // Not simultaneous: a click on the children's arrow is only the arrow's.
+                            .onTapGesture { clickRow(session) }
                             .simultaneousGesture(TapGesture(count: 2).onEnded { openRow(session) })
                             .contextMenu {
                                 if store.showsSideBySide {

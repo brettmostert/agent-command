@@ -43,6 +43,21 @@ extension UsesSharedSpeech {
             #expect(s.cursorID == "a", "lost, it starts again from the top")
         }
 
+        @Test func movingTheCursorShowsNothingAndAClickShowsWithoutResuming() throws {
+            let s = try grouped()
+            var opened: [String?] = [], looked: [String] = []
+            s.onSelect = { opened.append($0?.id) }
+            s.onLook = { looked.append($0) }
+            s.reflect(selected: "b", visible: ["b"], closed: [])
+            s.setSidebarFocused(true)
+            for step in [1, 1, -1, -1, -1] { s.moveCursor(by: step) }
+            #expect(s.selectedID == "b" && opened.isEmpty && looked.isEmpty, "only Return switches")
+            s.selectGroup("ops")
+            s.look(at: "c")
+            #expect(looked == ["c"] && opened.isEmpty, "opening is what resumes")
+            #expect(s.selectedGroupKey == nil, "the session's group is the context again")
+        }
+
         @Test func withNothingSelectedTheCursorStartsAtTheTop() throws {
             let s = try store()
             s.setSidebarFocused(true)

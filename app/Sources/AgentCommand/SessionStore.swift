@@ -133,6 +133,8 @@ final class SessionStore {
 
     /// Called when the selection changes.
     @ObservationIgnored var onSelect: ((Session?) -> Void)?
+    /// Called to show a session without resuming it.
+    @ObservationIgnored var onLook: ((String) -> Void)?
     /// Called with the ids of the listed sessions when they change.
     @ObservationIgnored var onListChanged: ((Set<String>) -> Void)?
     /// Called when a Remote host's state changes.
@@ -471,13 +473,18 @@ final class SessionStore {
         selectedID = id
     }
 
-    /// The next session an icon of the collapsed sidebar counts. Where you are
-    /// is that session's group and workspace again, not a header's.
-    func nextInStrip(_ kind: SidebarStrip.Kind) -> String? {
-        guard let id = SidebarStrip.next(kind, in: stripSessions, after: selectedID) else { return nil }
+    /// Shows the next session an icon of the collapsed sidebar counts.
+    func showNextInStrip(_ kind: SidebarStrip.Kind) {
+        if let id = SidebarStrip.next(kind, in: stripSessions, after: selectedID) { look(at: id) }
+    }
+
+    /// Shows a session in the panes without resuming it, as a click on its row
+    /// does: you may only be looking. Where you are is that session's group and
+    /// workspace again, not a header's.
+    func look(at id: String) {
         selectedGroupKey = nil
         selectedWorkspaceKey = nil
-        return id
+        onLook?(id)
     }
 
     func moveCursor(by step: Int) {
