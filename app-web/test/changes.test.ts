@@ -2,7 +2,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 import wireList from "../../internal/ipc/testdata/wire/diff.json";
 import wireFile from "../../internal/ipc/testdata/wire/diff_file.json";
-import { Changes, linesBetween, markOf, statusOf, whyEmpty } from "../src/lib/changes.svelte";
+import { Changes, folderRows, linesBetween, markOf, sinceOf, statusOf, whyEmpty } from "../src/lib/changes.svelte";
 import { OpError } from "../src/lib/client";
 import { commands, perform, sessionMenu } from "../src/lib/commands";
 import { key } from "../src/lib/model";
@@ -22,7 +22,7 @@ function repo(files: ChangedFile[]) {
     r.asked.push(q);
     if (r.error) throw r.error;
     const list = q.path ? r.files.filter((f) => f.path === q.path) : r.files.map(({ hunks: _, ...f }) => f);
-    return { id: q.id, compare: q.compare!, root: "/w", branch: "x", base: "HEAD", files: structuredClone(list) };
+    return { id: q.id, root: "/w", branch: "x", base: "HEAD", files: structuredClone(list) };
   };
   return Object.assign(r, { fetch });
 }
@@ -58,19 +58,61 @@ test("it steps through the files, stopping at the ends", async () => {
 });
 
 test("an answer that comes after you've moved on is left", async () => {
-  const r = repo([file("a")]);
+  const r = repo([file("a"), file("b")]);
   let release = (): void => {};
   const slow = new Promise<void>((done) => (release = done));
+  let held = false;
   const c = new Changes(async (q) => {
-    if (q.compare === "uncommitted") await slow;
-    return { ...(await r.fetch(q)), base: q.compare! };
+    if (held && q.path === "a") await slow;
+    return r.fetch(q);
   }, { id: "s" });
-  const first = c.read();
-  c.setCompare("branch");
+  await c.read();
+  held = true;
+  const late = c.read();
+  await settled();
+  c.choose("b");
   await settled();
   release();
-  await first;
-  expect([c.diff?.base, c.compare]).toEqual(["branch", "branch"]);
+  await late;
+  expect([c.path, c.file?.path]).toEqual(["b", "b"]);
+});
+
+test("by folder: the arrows close, open and go through them, and the diff stays", async () => {
+  const paths = ["app/Sources/Main/a.ts", "app/Sources/Main/b.ts", "app/z.ts", "docs/deep/er/x.md", "top.ts"];
+  const r = repo(paths.map((p, i) => file(p, { uncommitted: i === 1 })));
+  const c = new Changes(r.fetch, { id: "s" });
+  await c.read();
+  expect(c.rows.map((x) => x.name)).toEqual(paths);
+  c.setFolders(true);
+  const rows = (): string[] => c.rows.map((x) => `${c.isAt(x) ? ">" : " "}${x.uncommitted ? "*" : " "}${"  ".repeat(x.depth)}${x.name}${x.file ? "" : x.closed ? "/ +" : "/"}`);
+  expect(rows()).toEqual([" *app/", " *  Sources/Main/", ">     a.ts", " *    b.ts", "   z.ts".replace("   ", "    "), "  docs/deep/er/", "    x.md", "  top.ts"]);
+  c.left();
+  c.left();
+  expect(rows().slice(0, 3)).toEqual([" *app/", ">*  Sources/Main/ +", "    z.ts"]);
+  expect(c.path).toBe("app/Sources/Main/a.ts");
+  c.left();
+  c.left();
+  expect(rows()).toEqual([">*app/ +", "  docs/deep/er/", "    x.md", "  top.ts"]);
+  c.step(1);
+  c.step(1);
+  expect([c.folder, c.path]).toEqual(["", "docs/deep/er/x.md"]);
+  c.step(-5);
+  c.right(); // opens it
+  c.right(); // goes into it
+  expect([c.folder, c.path]).toEqual(["app/Sources/Main/", "docs/deep/er/x.md"]);
+  c.right();
+  c.right();
+  expect(c.path).toBe("app/Sources/Main/a.ts");
+  c.right(); // nothing for a file
+  // A closed folder shows where its chosen file is; one that's gone leaves the cursor on the file.
+  c.fold("app/", true);
+  c.choose("app/z.ts");
+  expect(rows()[0]).toBe(">*app/ +");
+  c.fold("docs/deep/er/", true);
+  r.files = [file("top.ts")];
+  await c.read();
+  expect([c.folder, c.path]).toEqual(["", "top.ts"]);
+  expect(folderRows([], new Set())).toEqual([]);
 });
 
 test("a failure is said: a lost connection keeps the diff, a folder with no repo doesn't", async () => {
@@ -91,10 +133,10 @@ test("a failure is said: a lost connection keeps the diff, a folder with no repo
 test("it's read again and again, only while it shows", async () => {
   vi.useFakeTimers();
   const r = repo([]);
-  const c = new Changes(r.fetch, { id: "s" }, "branch", 100);
+  const c = new Changes(r.fetch, { id: "s" }, false, 100);
   c.start();
   await vi.advanceTimersByTimeAsync(250);
-  expect(r.asked.map((q) => q.compare)).toEqual(["branch", "branch", "branch"]);
+  expect(r.asked).toHaveLength(3);
   c.active = false;
   await vi.advanceTimersByTimeAsync(500);
   expect(r.asked).toHaveLength(3);
@@ -108,9 +150,11 @@ test("it's read again and again, only while it shows", async () => {
 
 test("files as the daemon sends them", () => {
   const files = (wireList as Diff).files;
-  expect(files.map(markOf)).toEqual(["M", "R", "?"]);
-  expect(files.map(statusOf)).toEqual(["modified", "renamed from docs/old.md", "new, not in git yet"]);
-  expect(files.slice(1).map(whyEmpty)).toEqual(["Renamed from docs/old.md, with no other changes.", "A binary file: its changes can't be shown."]);
+  expect(files.map(markOf)).toEqual(["M", "R", "?", "="]);
+  expect(files.map(statusOf)).toEqual(["modified", "renamed from docs/old.md", "new, not in git yet", "reverted"]);
+  expect(files.slice(1).map(whyEmpty)).toEqual(["Renamed from docs/old.md, with no other changes.", "A binary file: its changes can't be shown.", "As it was again: what isn't committed undoes what the commits did."]);
+  expect(files.map((f) => !!f.uncommitted)).toEqual([true, false, true, true]);
+  expect(["origin/main", "HEAD", ""].map((base) => sinceOf({ ...(wireList as Diff), base }))).toEqual([" since origin/main", " since the last commit", ", no commits yet"]);
   expect([whyEmpty(file("a")), whyEmpty(file("a", { status: "added" })), whyEmpty(file("a", { truncated: true }))]).toEqual(["Only the file's mode changed.", "An empty file.", "Too large to show."]);
   const f = (wireFile as Diff).files[0]!;
   expect(whyEmpty(f)).toBe("");
@@ -139,10 +183,10 @@ test("the panel opens from a session's menu, the commands and its shortcut", asy
 test("explain asks the session's agent on its host, and says why it can't", async () => {
   const { app, daemon } = await open({ sessions: [a, far] });
   const lines = [{ kind: "add", new: 2, text: "x" }];
-  await app.explain(far, "branch", "a.go", lines);
-  expect(daemon.got("session.explain")).toEqual([{ host: "studio", id: "f", compare: "branch", path: "a.go", lines }]);
+  await app.explain(far, "a.go", lines);
+  expect(daemon.got("session.explain")).toEqual([{ host: "studio", id: "f", path: "a.go", lines }]);
   expect(app.problem).toBe("");
   daemon.on("session.explain", fail("a is waiting for your answer: answer it first"));
-  await app.explain(a, "uncommitted", "a.go");
+  await app.explain(a, "a.go");
   expect(app.problem).toBe("Couldn't ask a to explain it: A is waiting for your answer: answer it first");
 });

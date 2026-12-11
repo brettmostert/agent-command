@@ -1,5 +1,6 @@
-// Package gitdiff reads what changed in a git repository: the changed files,
-// and each one's diff.
+// Package gitdiff reads what changed in a git repository since its branch left
+// the default one: the changed files, and each one's diff, with what isn't
+// committed yet marked.
 //
 // It only reads. Git takes no optional locks, runs no external diff or text
 // conversion, and nothing in the repo or its index changes.
@@ -24,15 +25,6 @@ import (
 	"github.com/brettmostert/agent-command/internal/worktree"
 )
 
-// What to compare the folder's files with.
-const (
-	// Uncommitted compares with the last commit: staged, unstaged and new files.
-	Uncommitted = "uncommitted"
-	// Branch compares with where the branch left the repo's default branch:
-	// its commits, and what isn't committed.
-	Branch = "branch"
-)
-
 // File statuses.
 const (
 	Added      = "added"
@@ -40,6 +32,9 @@ const (
 	Deleted    = "deleted"
 	Renamed    = "renamed"
 	Conflicted = "conflicted"
+	// Reverted is a file that's as it was again: what isn't committed undoes
+	// what the branch's commits did to it.
+	Reverted = "reverted"
 )
 
 // Line kinds.
@@ -71,17 +66,15 @@ const gitTimeout = 20 * time.Second
 // ErrNotRepo is why a folder has no diff.
 var ErrNotRepo = errors.New("isn't in a git repository")
 
-// ErrNoBase is why a branch has nothing to compare with.
-var ErrNoBase = errors.New("there's no main or master branch, here or on origin, to compare this one with")
-
 // Diff is what changed in a repo.
 type Diff struct {
 	// Root is the repo's folder: the files' paths are from it.
 	Root string `json:"root"`
 	// Branch is the branch checked out; "" for none.
 	Branch string `json:"branch"`
-	// Base names what it's compared with: "HEAD", or the default branch. ""
-	// when the repo has no commit yet.
+	// Base names what it's compared with: the default branch, where this one
+	// left it. "HEAD", the last commit, when there's no other branch to compare
+	// with, and "" when the repo has no commit yet.
 	Base string `json:"base"`
 	// Files are the changed files, by path.
 	Files []ChangedFile `json:"files"`
@@ -89,6 +82,7 @@ type Diff struct {
 	Truncated bool `json:"truncated,omitempty"`
 
 	commit string // Base's commit, or the empty tree
+	head   string // the last commit; "" for none
 }
 
 // ChangedFile is a changed file.
@@ -99,9 +93,11 @@ type ChangedFile struct {
 	Status  string `json:"status"`
 	// Untracked: git doesn't have the file yet.
 	Untracked bool `json:"untracked,omitempty"`
-	Added     int  `json:"added"`
-	Removed   int  `json:"removed"`
-	Binary    bool `json:"binary,omitempty"`
+	// Uncommitted: some or all of its changes aren't committed.
+	Uncommitted bool `json:"uncommitted,omitempty"`
+	Added       int  `json:"added"`
+	Removed     int  `json:"removed"`
+	Binary      bool `json:"binary,omitempty"`
 	// Hunks are its changes, when the file was asked for.
 	Hunks []Hunk `json:"hunks,omitempty"`
 	// Truncated: the file is too large, so its hunks or its counts stop short.
@@ -123,13 +119,15 @@ type DiffLine struct {
 	Old  int    `json:"old,omitempty"`
 	New  int    `json:"new,omitempty"`
 	Text string `json:"text"`
+	// Uncommitted: the line is added or removed, and that isn't committed.
+	Uncommitted bool `json:"uncommitted,omitempty"`
 }
 
 // Files lists what changed in the repo dir is in.
-func Files(ctx context.Context, dir, compare string) (*Diff, error) {
+func Files(ctx context.Context, dir string) (*Diff, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	d, err := list(ctx, dir, compare)
+	d, err := list(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
@@ -139,10 +137,10 @@ func Files(ctx context.Context, dir, compare string) (*Diff, error) {
 
 // One is the diff with only the file at path, its hunks included. It has no
 // files when that one hasn't changed.
-func One(ctx context.Context, dir, compare, path string) (*Diff, error) {
+func One(ctx context.Context, dir, path string) (*Diff, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	d, err := list(ctx, dir, compare)
+	d, err := list(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
@@ -153,9 +151,15 @@ func One(ctx context.Context, dir, compare, path string) (*Diff, error) {
 		return d, nil
 	}
 	f := d.Files[i]
-	if f.Untracked {
+	switch {
+	case f.Untracked:
 		d.readNew(&f)
-	} else if err := d.readHunks(ctx, &f); err != nil {
+	case f.Status != Reverted:
+		if err := d.readHunks(ctx, &f); err != nil {
+			return nil, err
+		}
+	}
+	if err := d.markLines(ctx, &f); err != nil {
 		return nil, err
 	}
 	d.Files = []ChangedFile{f}
@@ -169,7 +173,7 @@ func (d *Diff) Clean() {
 	}
 }
 
-func list(ctx context.Context, dir, compare string) (*Diff, error) {
+func list(ctx context.Context, dir string) (*Diff, error) {
 	if _, err := os.Stat(dir); err != nil {
 		return nil, fmt.Errorf("%s isn't there any more", dir)
 	}
@@ -187,7 +191,7 @@ func list(ctx context.Context, dir, compare string) (*Diff, error) {
 	if b, err := git(ctx, root, "symbolic-ref", "--quiet", "--short", "HEAD"); err == nil {
 		d.Branch = b
 	}
-	if err := d.findBase(ctx, compare); err != nil {
+	if err := d.findBase(ctx); err != nil {
 		return nil, err
 	}
 	out, err := git(ctx, root, slices.Concat(diffArgs, []string{"--raw", "--numstat", "-z", d.commit, "--"})...)
@@ -205,9 +209,9 @@ func list(ctx context.Context, dir, compare string) (*Diff, error) {
 		_, path, _ := strings.Cut(e, "\t")
 		conflicts[path] = true
 	}
-	tracked := map[string]bool{}
+	at := map[string]int{}
 	for i, f := range d.Files {
-		tracked[f.Path] = true
+		at[f.Path] = i
 		if conflicts[f.Path] {
 			d.Files[i].Status = Conflicted
 		}
@@ -217,26 +221,125 @@ func list(ctx context.Context, dir, compare string) (*Diff, error) {
 		return nil, err
 	}
 	for p := range strings.SplitSeq(out, "\x00") {
-		// A folder is another repo inside this one.
-		if p != "" && !strings.HasSuffix(p, "/") && !tracked[p] {
-			d.Files = append(d.Files, ChangedFile{Path: p, Status: Added, Untracked: true})
+		if p == "" || strings.HasSuffix(p, "/") { // a folder is another repo inside this one
+			continue
 		}
+		f := ChangedFile{Path: p, Status: Added, Untracked: true, Uncommitted: true}
+		if i, ok := at[p]; ok {
+			d.Files[i] = f // deleted in git, and there again
+		} else {
+			d.Files = append(d.Files, f)
+		}
+	}
+	if err := d.markFiles(ctx); err != nil {
+		return nil, err
 	}
 	slices.SortFunc(d.Files, func(a, b ChangedFile) int { return strings.Compare(a.Path, b.Path) })
 	return d, nil
 }
 
+// markFiles marks the files with changes that aren't committed, and adds the
+// ones those changes put back as they were.
+func (d *Diff) markFiles(ctx context.Context) error {
+	if d.commit == d.head || d.head == "" {
+		for i := range d.Files {
+			d.Files[i].Uncommitted = true
+		}
+		return nil
+	}
+	// Without renames, so both of a renamed file's paths are here.
+	out, err := git(ctx, d.Root, "diff", "--no-ext-diff", "--no-relative", "--no-renames", "--name-only", "-z", d.head, "--")
+	if err != nil {
+		return err
+	}
+	changed := map[string]bool{}
+	for p := range strings.SplitSeq(out, "\x00") {
+		if p != "" {
+			changed[p] = true
+		}
+	}
+	listed := map[string]bool{}
+	for i := range d.Files {
+		f := &d.Files[i]
+		listed[f.Path], listed[f.OldPath] = true, true
+		f.Uncommitted = f.Untracked || changed[f.Path] || changed[f.OldPath]
+	}
+	for p := range changed {
+		if !listed[p] {
+			d.Files = append(d.Files, ChangedFile{Path: p, Status: Reverted, Uncommitted: true})
+		}
+	}
+	return nil
+}
+
+// markLines marks f's added and removed lines that aren't committed.
+func (d *Diff) markLines(ctx context.Context, f *ChangedFile) error {
+	if !f.Uncommitted || len(f.Hunks) == 0 {
+		return nil
+	}
+	mark := func(DiffLine) bool { return true }
+	if !f.Untracked && d.commit != d.head && d.head != "" {
+		// An added line isn't committed when it's added since the last commit; a
+		// removed one, unless a commit has removed it.
+		_, added, err := d.changedLines(ctx, f, d.head)
+		if err != nil {
+			return err
+		}
+		removed, _, err := d.changedLines(ctx, f, d.commit, d.head)
+		if err != nil {
+			return err
+		}
+		mark = func(l DiffLine) bool {
+			return l.Kind == Add && added.has(l.New) || l.Kind == Delete && !removed.has(l.Old)
+		}
+	}
+	for _, h := range f.Hunks {
+		for i := range h.Lines {
+			if k := h.Lines[i].Kind; k == Add || k == Delete {
+				h.Lines[i].Uncommitted = mark(h.Lines[i])
+			}
+		}
+	}
+	return nil
+}
+
+// spans are ranges of line numbers, each its first and the one after its last.
+type spans [][2]int
+
+func (s spans) has(n int) bool {
+	return slices.ContainsFunc(s, func(x [2]int) bool { return n >= x[0] && n < x[1] })
+}
+
+// changedLines are the numbers of the lines f lost and got between two
+// commits, or since one: as they were, and as they are.
+func (d *Diff) changedLines(ctx context.Context, f *ChangedFile, commits ...string) (removed, added spans, err error) {
+	args := slices.Concat(diffArgs, []string{"--patch", "--unified=0"}, commits, []string{"--", f.Path})
+	if f.OldPath != "" {
+		args = append(args, f.OldPath)
+	}
+	err = stream(ctx, d.Root, args, func(r *bufio.Reader) bool {
+		for {
+			text, err := readLine(r)
+			if err != nil {
+				return true
+			}
+			// With no lines around them, only a header starts with "@@".
+			if o, ol, n, nl, ok := parseHeader(text); ok {
+				removed, added = append(removed, [2]int{o, o + ol}), append(added, [2]int{n, n + nl})
+			}
+		}
+	})
+	return removed, added, err
+}
+
 // findBase finds what to compare with.
-func (d *Diff) findBase(ctx context.Context, compare string) error {
+func (d *Diff) findBase(ctx context.Context) error {
 	head, err := git(ctx, d.Root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
 	if err != nil { // no commit yet: every file is new
 		d.commit, err = git(ctx, d.Root, "hash-object", "-t", "tree", "--stdin")
 		return err
 	}
-	if compare != Branch {
-		d.Base, d.commit = "HEAD", head
-		return nil
-	}
+	d.Base, d.commit, d.head = "HEAD", head, head
 	// The default branch, on origin and here. Origin's may be behind this
 	// clone's, so the one the branch left last is taken.
 	var names []string
@@ -266,7 +369,7 @@ func (d *Diff) findBase(ctx context.Context, compare string) error {
 			return nil
 		}
 	}
-	return ErrNoBase
+	return nil
 }
 
 // diffArgs run git diff the same whatever the person's own git settings say.
@@ -334,13 +437,22 @@ func parseFiles(out string) []ChangedFile {
 
 // readHunks reads a tracked file's hunks.
 func (d *Diff) readHunks(ctx context.Context, f *ChangedFile) error {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
 	args := slices.Concat(diffArgs, []string{"--patch", "--unified=3", d.commit, "--", f.Path})
 	if f.OldPath != "" {
 		args = append(args, f.OldPath)
 	}
-	c := command(ctx, d.Root, args...)
+	return stream(ctx, d.Root, args, func(r *bufio.Reader) bool {
+		f.Hunks, f.Truncated = parseHunks(r)
+		return !f.Truncated
+	})
+}
+
+// stream runs git and reads its output as it comes, so a large one isn't all
+// in memory. read says whether it read to the end: git is stopped if not.
+func stream(ctx context.Context, dir string, args []string, read func(*bufio.Reader) bool) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	c := command(ctx, dir, args...)
 	var stderr bytes.Buffer
 	c.Stderr = &stderr
 	out, err := c.StdoutPipe()
@@ -350,22 +462,20 @@ func (d *Diff) readHunks(ctx context.Context, f *ChangedFile) error {
 	if err := c.Start(); err != nil {
 		return err
 	}
-	f.Hunks, f.Truncated = parseHunks(out)
-	if f.Truncated {
+	if !read(bufio.NewReaderSize(out, 64<<10)) {
 		cancel() // the rest isn't wanted
 		_ = c.Wait()
 		return nil
 	}
 	if err := c.Wait(); err != nil {
-		return fmt.Errorf("git diff: %s", firstOf(strings.TrimSpace(stderr.String()), err.Error()))
+		return fmt.Errorf("git %s: %s", args[0], firstOf(strings.TrimSpace(stderr.String()), err.Error()))
 	}
 	return nil
 }
 
 // parseHunks reads a patch of one file, and says whether it stopped short.
-func parseHunks(r io.Reader) ([]Hunk, bool) {
+func parseHunks(br *bufio.Reader) ([]Hunk, bool) {
 	var b builder
-	br := bufio.NewReaderSize(r, 64<<10)
 	var oldLeft, newLeft int
 	for {
 		text, err := readLine(br)

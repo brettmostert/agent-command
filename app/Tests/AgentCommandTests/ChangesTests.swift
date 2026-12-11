@@ -32,7 +32,7 @@ private nonisolated final class FakeRepo: @unchecked Sendable {
                 f.hunks = []
                 return f
             }
-            return SessionDiff(compare: r.compare, root: "/w", branch: "fix", base: r.compare == "branch" ? "main" : "HEAD", files: files)
+            return SessionDiff(root: "/w", branch: "fix", base: "main", files: files)
         }
     }
 }
@@ -55,8 +55,8 @@ struct ChangesModelTests {
         let m = model(repo, host: "studio")
         await m.read()
         #expect(m.path == "a" && m.file?.hunks.first?.lines.first?.text == "1" && m.diff?.files.count == 2)
-        #expect(repo.asked == [DiffRequest(host: "studio", id: "s1", compare: "uncommitted"),
-                               DiffRequest(host: "studio", id: "s1", compare: "uncommitted", path: "a")])
+        #expect(repo.asked == [DiffRequest(host: "studio", id: "s1"),
+                               DiffRequest(host: "studio", id: "s1", path: "a")])
         await m.choose("b")
         repo.files = [file("a0", "0"), file("b", "3")]
         await m.read()
@@ -82,14 +82,48 @@ struct ChangesModelTests {
         #expect(seen == ["b", "c", "c", "b", "a"])
     }
 
-    @Test func itComparesWithTheBranchAndAsksAboutThat() async {
+    @Test func itSaysWhatItComparesWithAndAsksAboutAChange() async {
         let m = model(FakeRepo([file("a", "1")]))
-        await m.setCompare(.branch)
-        #expect(m.compare == .branch && m.diff?.summary == "fix since main")
-        let line = DiffLine(kind: "add", new: 1, text: "1")
-        #expect(m.explaining("a", [line]) == ExplainRequest(host: nil, id: "s1", compare: "branch", path: "a", lines: [line]))
-        await m.setCompare(.uncommitted)
-        #expect(m.diff?.summary == "fix")
+        await m.read()
+        #expect(m.diff?.summary == "fix since main")
+        #expect(SessionDiff(branch: "fix", base: "HEAD").summary == "fix since the last commit")
+        #expect(SessionDiff().summary == "detached, no commits yet")
+        let line = DiffLine(kind: "add", new: 1, text: "1", uncommitted: true)
+        #expect(m.explaining("a", [line]) == ExplainRequest(host: nil, id: "s1", path: "a", lines: [line]))
+    }
+
+    @Test func byFolderTheArrowsCloseOpenAndGoThroughThem() async {
+        let paths = ["app/Sources/Main/a.swift", "app/Sources/Main/b.swift", "app/z.swift", "docs/deep/er/x.md", "top.swift"]
+        let repo = FakeRepo(paths.map { ChangedFile(path: $0, uncommitted: $0.hasSuffix("b.swift")) })
+        let m = model(repo)
+        await m.read()
+        #expect(m.rows.map(\.name) == paths && m.rows.map(\.uncommitted) == [false, true, false, false, false])
+        m.setFolders(true)
+        func rows() -> [String] {
+            m.rows.map { "\(m.isAt($0) ? ">" : " ")\($0.uncommitted ? "*" : " ")\(String(repeating: "  ", count: $0.depth))\($0.name)\($0.file != nil ? "" : $0.closed ? "/ +" : "/")" }
+        }
+        #expect(rows() == [" *app/", " *  Sources/Main/", ">     a.swift", " *    b.swift", "    z.swift", "  docs/deep/er/", "    x.md", "  top.swift"])
+        await m.left()
+        await m.left()
+        #expect(rows().prefix(3) == [" *app/", ">*  Sources/Main/ +", "    z.swift"])
+        #expect(m.path == "app/Sources/Main/a.swift", "its diff still shows")
+        await m.left()
+        await m.left()
+        #expect(rows() == [">*app/ +", "  docs/deep/er/", "    x.md", "  top.swift"])
+        await m.step(2)
+        #expect(m.folder.isEmpty && m.path == "docs/deep/er/x.md")
+        await m.step(-5)
+        await m.right() // opens it
+        await m.right() // goes into it
+        #expect(m.folder == "app/Sources/Main/" && m.path == "docs/deep/er/x.md")
+        await m.right()
+        await m.right()
+        #expect(m.path == "app/Sources/Main/a.swift")
+        // A folder that's gone leaves the cursor on the file.
+        m.fold("docs/deep/er/", closed: true)
+        repo.files = [ChangedFile(path: "top.swift")]
+        await m.read()
+        #expect(m.folder.isEmpty && m.path == "top.swift" && rows() == ["> top.swift"])
     }
 
     @Test func aFailureIsSaidAndOnlyClearsWhatIsntTrueNow() async {
@@ -130,14 +164,14 @@ struct ChangesModelTests {
         let defaults = try #require(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
         let first = ChangesPanelState(defaults: defaults)
-        #expect(!first.isOpen && first.compare == .uncommitted)
+        #expect(!first.isOpen && !first.folders)
         first.isOpen = true
         first.width = 600
         first.filesHeight = 90
-        first.compare = .branch
+        first.folders = true
         let next = ChangesPanelState(defaults: defaults)
         #expect(next.isOpen && next.width == 600 && next.filesHeight == 90)
-        #expect(next.compare == .uncommitted, "it opens on uncommitted")
+        #expect(next.folders)
     }
 }
 
@@ -213,6 +247,7 @@ struct DiffTextTests {
     #expect(f.whyEmpty == "Renamed from docs/old.md, with no other changes.")
     let new = ChangedFile(path: "a", status: "added", untracked: true)
     #expect(new.mark == "?" && new.folder.isEmpty && new.statusText == "new, not in git yet" && new.whyEmpty == "An empty file.")
+    #expect(ChangedFile(path: "a", status: "reverted").whyEmpty?.contains("undoes") == true && ChangedFile(path: "a", status: "reverted").mark == "=")
     #expect(ChangedFile(path: "a").whyEmpty == "Only the file's mode changed.")
     #expect(ChangedFile(path: "a", binary: true).whyEmpty == "A binary file: its changes can't be shown.")
     #expect(ChangedFile(path: "a", truncated: true).whyEmpty == "Too large to show.")

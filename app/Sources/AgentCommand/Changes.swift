@@ -1,18 +1,6 @@
 import Foundation
 import Observation
 
-/// What a session's files are compared with (gitdiff.Uncommitted and Branch).
-nonisolated enum ChangesCompare: String, CaseIterable, Sendable {
-    case uncommitted, branch
-
-    var title: String { self == .branch ? "Branch" : "Uncommitted" }
-    var help: String {
-        self == .branch
-            ? "Everything since the branch left the default branch, with what isn't committed yet"
-            : "Staged, unstaged and new files, compared with the last commit"
-    }
-}
-
 /// One line of a diff (gitdiff.DiffLine). It's sent back as it came, to ask
 /// about it.
 nonisolated struct DiffLine: Codable, Equatable, Sendable {
@@ -22,6 +10,8 @@ nonisolated struct DiffLine: Codable, Equatable, Sendable {
     var old: Int?
     var new: Int?
     let text: String
+    /// It's added or removed, and that isn't committed.
+    var uncommitted: Bool?
 }
 
 /// A block of changes, with the lines around them.
@@ -36,6 +26,8 @@ nonisolated struct ChangedFile: Decodable, Equatable, Identifiable, Sendable {
     var oldPath = ""
     var status = ""
     var untracked = false
+    /// Some or all of its changes aren't committed.
+    var uncommitted = false
     var added = 0
     var removed = 0
     var binary = false
@@ -45,16 +37,17 @@ nonisolated struct ChangedFile: Decodable, Equatable, Identifiable, Sendable {
     var id: String { path }
 
     enum CodingKeys: String, CodingKey {
-        case path, status, untracked, added, removed, binary, hunks, truncated
+        case path, status, untracked, uncommitted, added, removed, binary, hunks, truncated
         case oldPath = "old_path"
     }
 
-    init(path: String, oldPath: String = "", status: String = "modified", untracked: Bool = false, added: Int = 0,
-         removed: Int = 0, binary: Bool = false, hunks: [DiffHunk] = [], truncated: Bool = false) {
+    init(path: String, oldPath: String = "", status: String = "modified", untracked: Bool = false, uncommitted: Bool = false,
+         added: Int = 0, removed: Int = 0, binary: Bool = false, hunks: [DiffHunk] = [], truncated: Bool = false) {
         self.path = path
         self.oldPath = oldPath
         self.status = status
         self.untracked = untracked
+        self.uncommitted = uncommitted
         self.added = added
         self.removed = removed
         self.binary = binary
@@ -69,6 +62,7 @@ nonisolated struct ChangedFile: Decodable, Equatable, Identifiable, Sendable {
         oldPath = try c.decodeIfPresent(String.self, forKey: .oldPath) ?? ""
         status = try c.decodeIfPresent(String.self, forKey: .status) ?? ""
         untracked = try c.decodeIfPresent(Bool.self, forKey: .untracked) ?? false
+        uncommitted = try c.decodeIfPresent(Bool.self, forKey: .uncommitted) ?? false
         added = try c.decodeIfPresent(Int.self, forKey: .added) ?? 0
         removed = try c.decodeIfPresent(Int.self, forKey: .removed) ?? 0
         binary = try c.decodeIfPresent(Bool.self, forKey: .binary) ?? false
@@ -83,7 +77,7 @@ nonisolated struct ChangedFile: Decodable, Equatable, Identifiable, Sendable {
     /// Its status in one letter.
     var mark: String {
         if untracked { return "?" }
-        return ["added": "A", "modified": "M", "deleted": "D", "renamed": "R", "conflicted": "!"][status] ?? "•"
+        return ["added": "A", "modified": "M", "deleted": "D", "renamed": "R", "conflicted": "!", "reverted": "="][status] ?? "•"
     }
 
     var statusText: String {
@@ -93,6 +87,7 @@ nonisolated struct ChangedFile: Decodable, Equatable, Identifiable, Sendable {
     /// Why it shows no lines; nil when it has some.
     var whyEmpty: String? {
         if !hunks.isEmpty { return nil }
+        if status == "reverted" { return "As it was again: what isn't committed undoes what the commits did." }
         if binary { return "A binary file: its changes can't be shown." }
         if truncated { return "Too large to show." }
         if !oldPath.isEmpty { return "Renamed from \(oldPath), with no other changes." }
@@ -102,20 +97,19 @@ nonisolated struct ChangedFile: Decodable, Equatable, Identifiable, Sendable {
 
 /// A session's changed files (ipc.Diff).
 nonisolated struct SessionDiff: Decodable, Equatable, Sendable {
-    var compare = ""
     var root = ""
     /// The branch checked out; "" for none.
     var branch = ""
-    /// What it's compared with: HEAD, or the default branch.
+    /// What it's compared with: the default branch, HEAD when there's no
+    /// other branch, or "" with no commit yet.
     var base = ""
     var files: [ChangedFile] = []
     /// There are more files than these.
     var truncated = false
 
-    enum CodingKeys: String, CodingKey { case compare, root, branch, base, files, truncated }
+    enum CodingKeys: String, CodingKey { case root, branch, base, files, truncated }
 
-    init(compare: String = "", root: String = "", branch: String = "", base: String = "", files: [ChangedFile] = [], truncated: Bool = false) {
-        self.compare = compare
+    init(root: String = "", branch: String = "", base: String = "", files: [ChangedFile] = [], truncated: Bool = false) {
         self.root = root
         self.branch = branch
         self.base = base
@@ -125,7 +119,6 @@ nonisolated struct SessionDiff: Decodable, Equatable, Sendable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        compare = try c.decodeIfPresent(String.self, forKey: .compare) ?? ""
         root = try c.decodeIfPresent(String.self, forKey: .root) ?? ""
         branch = try c.decodeIfPresent(String.self, forKey: .branch) ?? ""
         base = try c.decodeIfPresent(String.self, forKey: .base) ?? ""
@@ -133,10 +126,12 @@ nonisolated struct SessionDiff: Decodable, Equatable, Sendable {
         truncated = try c.decodeIfPresent(Bool.self, forKey: .truncated) ?? false
     }
 
-    /// "fix-login since origin/main", or the branch.
-    var summary: String {
-        let name = branch.isEmpty ? "detached" : branch
-        return compare == ChangesCompare.branch.rawValue && !base.isEmpty ? "\(name) since \(base)" : name
+    /// "fix-login since origin/main".
+    var summary: String { (branch.isEmpty ? "detached" : branch) + since }
+
+    var since: String {
+        if base.isEmpty { return ", no commits yet" }
+        return " since " + (base == "HEAD" ? "the last commit" : base)
     }
 }
 
@@ -145,7 +140,6 @@ nonisolated struct SessionDiff: Decodable, Equatable, Sendable {
 nonisolated struct DiffRequest: Encodable, Equatable, Sendable {
     var host: String?
     var id: String
-    var compare: String
     var path: String?
 }
 
@@ -154,27 +148,69 @@ nonisolated struct DiffRequest: Encodable, Equatable, Sendable {
 nonisolated struct ExplainRequest: Encodable, Equatable, Sendable {
     var host: String?
     var id: String
-    var compare: String
     var path: String
     var lines: [DiffLine]?
 }
 
 /// What the changes panel keeps while the app runs, and between runs: whether
-/// it's open, its sizes, and what it compares with (until the app quits).
+/// it's open, its sizes, and whether its files show by folder.
 @Observable @MainActor
 final class ChangesPanelState {
     var isOpen: Bool { didSet { defaults.set(isOpen, forKey: "changes.open") } }
     /// The panel's width, and its file list's height.
     @ObservationIgnored var width: Double { didSet { defaults.set(width, forKey: "changes.width") } }
     var filesHeight: Double { didSet { defaults.set(filesHeight, forKey: "changes.filesHeight") } }
-    var compare = ChangesCompare.uncommitted
+    var folders: Bool { didSet { defaults.set(folders, forKey: "changes.folders") } }
     @ObservationIgnored private let defaults: UserDefaults
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         isOpen = defaults.bool(forKey: "changes.open")
         width = defaults.object(forKey: "changes.width") as? Double ?? 480
+        folders = defaults.bool(forKey: "changes.folders")
         filesHeight = defaults.object(forKey: "changes.filesHeight") as? Double ?? 180
+    }
+}
+
+/// A row of the panel's files: a file, or in the folders view a folder.
+nonisolated struct ChangesRow: Equatable, Identifiable {
+    var file: ChangedFile?
+    /// A folder's path, with the slash at its end; "" for a file.
+    var folder = ""
+    let name: String
+    var depth = 0
+    var closed = false
+    /// Something in it isn't committed.
+    var uncommitted = false
+
+    var id: String { file?.path ?? folder }
+
+    /// The files by folder: each folder's own folders, then its own files.
+    /// Folders with nothing else in them but one folder share a row. The files
+    /// are in the order of their paths, as the daemon sends them.
+    static func byFolder(_ files: ArraySlice<ChangedFile>, closed: Set<String>, at: String = "", depth: Int = 0) -> [ChangesRow] {
+        var out: [ChangesRow] = [], own: [ChangesRow] = []
+        var i = files.startIndex
+        while i < files.endIndex {
+            let path = files[i].path
+            let rest = path.dropFirst(at.count)
+            guard let slash = rest.firstIndex(of: "/") else {
+                own.append(ChangesRow(file: files[i], name: String(rest), depth: depth, uncommitted: files[i].uncommitted))
+                i += 1
+                continue
+            }
+            var folder = String(path[...slash])
+            let within = files[i...].prefix { $0.path.hasPrefix(folder) }
+            // What the first and the last path share, they all do.
+            let shared = zip(path, within.last?.path ?? path).prefix { $0 == $1 }.map(\.0)
+            if let end = shared.lastIndex(of: "/") { folder = String(shared[...end]) }
+            let isClosed = closed.contains(folder)
+            out.append(ChangesRow(folder: folder, name: String(folder.dropFirst(at.count).dropLast()), depth: depth, closed: isClosed,
+                                  uncommitted: within.contains(where: \.uncommitted)))
+            if !isClosed { out += byFolder(within, closed: closed, at: folder, depth: depth + 1) }
+            i = within.endIndex
+        }
+        return out + own
     }
 }
 
@@ -189,7 +225,11 @@ final class ChangesModel {
     /// The chosen file, with its hunks.
     private(set) var file: ChangedFile?
     private(set) var path = ""
-    private(set) var compare: ChangesCompare
+    /// The files show by folder.
+    private(set) var folders: Bool
+    /// The folder the files' cursor is on; "" when it's on the chosen file.
+    private(set) var folder = ""
+    private var closed: Set<String> = []
     /// Why the last read failed, until one works.
     private(set) var problem: String?
 
@@ -200,11 +240,11 @@ final class ChangesModel {
     private var asked = 0
     private var following: Task<Void, Never>?
 
-    init(session: Target, compare: ChangesCompare = .uncommitted, every: Duration = .seconds(2),
+    init(session: Target, folders: Bool = false, every: Duration = .seconds(2),
          isVisible: @escaping () -> Bool = { true },
          fetch: @escaping @Sendable (DiffRequest) async throws -> SessionDiff) {
         self.session = session
-        self.compare = compare
+        self.folders = folders
         self.every = every
         self.isVisible = isVisible
         self.fetch = fetch
@@ -226,26 +266,69 @@ final class ChangesModel {
         asked += 1 // an answer on its way is left
     }
 
-    func setCompare(_ next: ChangesCompare) async {
-        guard next != compare else { return }
-        compare = next
-        diff = nil
-        file = nil
-        await read()
+    /// The files as they show: flat, or by folder.
+    var rows: [ChangesRow] {
+        let files = diff?.files ?? []
+        if folders { return ChangesRow.byFolder(files[...], closed: closed) }
+        return files.map { ChangesRow(file: $0, name: $0.path, uncommitted: $0.uncommitted) }
+    }
+
+    /// Whether the cursor is on a row: the folder, the chosen file, or the
+    /// closed folder that's in.
+    func isAt(_ row: ChangesRow) -> Bool {
+        if !folder.isEmpty { return row.folder == folder }
+        if let file = row.file { return file.path == path }
+        return row.closed && path.hasPrefix(row.folder)
+    }
+
+    func setFolders(_ on: Bool) {
+        folders = on
+        folder = ""
     }
 
     func choose(_ next: String) async {
+        folder = ""
         guard next != path else { return }
         path = next
         file = nil
         await read()
     }
 
-    /// Chooses the file by that many places down the list.
+    /// Closes or opens a folder, and puts the cursor on it. The diff that shows
+    /// stays.
+    func fold(_ name: String, closed isClosed: Bool) {
+        folder = name
+        if isClosed { closed.insert(name) } else { closed.remove(name) }
+    }
+
+    /// Moves the cursor by that many rows, and shows the file it comes to.
     func step(_ by: Int) async {
-        guard let files = diff?.files, !files.isEmpty else { return }
-        let at = files.firstIndex { $0.path == path } ?? 0
-        await choose(files[min(max(at + by, 0), files.count - 1)].path)
+        let rows = rows
+        guard !rows.isEmpty else { return }
+        let at = rows.firstIndex(where: isAt) ?? 0
+        await go(to: rows[min(max(at + by, 0), rows.count - 1)])
+    }
+
+    private func go(to row: ChangesRow) async {
+        if let file = row.file { await choose(file.path) } else { folder = row.folder }
+    }
+
+    /// Left: closes the folder the cursor is on, or goes to the one it's in.
+    func left() async {
+        let rows = rows
+        guard let at = rows.firstIndex(where: isAt) else { return }
+        let row = rows[at]
+        if row.file == nil, !row.closed {
+            fold(row.folder, closed: true)
+        } else if let parent = rows[..<at].last(where: { $0.depth < row.depth }) {
+            await go(to: parent)
+        }
+    }
+
+    /// Right: opens the folder the cursor is on, or goes into it.
+    func right() async {
+        guard let row = rows.first(where: isAt), row.file == nil else { return }
+        if row.closed { fold(row.folder, closed: false) } else { await step(1) }
     }
 
     /// Reads the files, then the chosen one: the first when it's gone. What
@@ -253,7 +336,7 @@ final class ChangesModel {
     func read() async {
         asked += 1
         let mine = asked
-        var request = DiffRequest(host: session.host, id: session.id, compare: compare.rawValue)
+        var request = DiffRequest(host: session.host, id: session.id)
         do {
             let next = try await fetch(request)
             guard mine == asked else { return }
@@ -262,6 +345,7 @@ final class ChangesModel {
                 path = next.files.first?.path ?? ""
                 file = nil
             }
+            if !folder.isEmpty, !rows.contains(where: { $0.folder == folder }) { folder = "" }
             if !path.isEmpty {
                 request.path = path
                 let one = try await fetch(request).files.first
@@ -282,7 +366,7 @@ final class ChangesModel {
 
     /// The request to explain the chosen file, another one, or lines of the chosen one.
     func explaining(_ path: String, _ lines: [DiffLine]? = nil) -> ExplainRequest {
-        ExplainRequest(host: session.host, id: session.id, compare: compare.rawValue, path: path, lines: lines)
+        ExplainRequest(host: session.host, id: session.id, path: path, lines: lines)
     }
 }
 

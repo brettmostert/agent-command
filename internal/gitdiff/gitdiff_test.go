@@ -58,18 +58,18 @@ func repo(t *testing.T, files ...string) string {
 	return dir
 }
 
-func list1(t *testing.T, dir, compare string) *Diff {
+func list1(t *testing.T, dir string) *Diff {
 	t.Helper()
-	d, err := Files(context.Background(), dir, compare)
+	d, err := Files(context.Background(), dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return d
 }
 
-func one(t *testing.T, dir, compare, path string) ChangedFile {
+func one(t *testing.T, dir, path string) ChangedFile {
 	t.Helper()
-	d, err := One(context.Background(), dir, compare, path)
+	d, err := One(context.Background(), dir, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,8 @@ func one(t *testing.T, dir, compare, path string) ChangedFile {
 	return d.Files[0]
 }
 
-// summary is the files as "status path +added -removed".
+// summary is the files as "status path +added -removed", with a * on the ones
+// that have changes not committed.
 func summary(d *Diff) string {
 	var out []string
 	for _, f := range d.Files {
@@ -93,17 +94,25 @@ func summary(d *Diff) string {
 		if f.Untracked {
 			s += " new"
 		}
+		if f.Uncommitted {
+			s += " *"
+		}
 		out = append(out, s)
 	}
 	return strings.Join(out, "\n")
 }
 
-// body is the hunks' lines as "kind old new text".
+// body is the hunks' lines as "kind old new text", with a * on the ones not
+// committed.
 func body(f ChangedFile) string {
 	var out []string
 	for _, h := range f.Hunks {
 		for _, l := range h.Lines {
-			out = append(out, fmt.Sprintf("%s %d %d %s", l.Kind, l.Old, l.New, l.Text))
+			text := fmt.Sprintf("%s %d %d %s", l.Kind, l.Old, l.New, l.Text)
+			if l.Uncommitted {
+				text += " *"
+			}
+			out = append(out, text)
 		}
 	}
 	return strings.Join(out, "\n")
@@ -131,23 +140,23 @@ func TestUncommittedIsStagedUnstagedAndNewFiles(t *testing.T) {
 	write(t, dir, "secret.env", "password")
 
 	// From a folder inside the repo, the whole repo's changes show.
-	d := list1(t, filepath.Join(dir, "sub"), Uncommitted)
-	same(t, "files", summary(d), `deleted gone.txt +0 -1
-added new.bin +0 -0 binary new
-renamed néw name.txt +0 -0 from old name.txt
-modified pic.bin +0 -0 binary
-modified staged.txt +1 -0
-added sub/new.txt +3 -0 new
-modified unstaged.txt +1 -1`)
+	d := list1(t, filepath.Join(dir, "sub"))
+	same(t, "files", summary(d), `deleted gone.txt +0 -1 *
+added new.bin +0 -0 binary new *
+renamed néw name.txt +0 -0 from old name.txt *
+modified pic.bin +0 -0 binary *
+modified staged.txt +1 -0 *
+added sub/new.txt +3 -0 new *
+modified unstaged.txt +1 -1 *`)
 	if d.Root != dir || d.Branch != "main" || d.Base != "HEAD" {
 		t.Errorf("root %q, branch %q, base %q", d.Root, d.Branch, d.Base)
 	}
-	same(t, "a new file", body(one(t, dir, Uncommitted, "sub/new.txt")), "add 0 1 1\nadd 0 2 2\nadd 0 3 3")
-	same(t, "a change", body(one(t, dir, Uncommitted, "unstaged.txt")), "context 1 1 a\ndelete 2 0 b\nadd 0 2 c")
+	same(t, "a new file", body(one(t, dir, "sub/new.txt")), "add 0 1 1 *\nadd 0 2 2 *\nadd 0 3 3 *")
+	same(t, "a change", body(one(t, dir, "unstaged.txt")), "context 1 1 a\ndelete 2 0 b *\nadd 0 2 c *")
 
 	// A file git ignores, one that's unchanged and one outside aren't read.
 	for _, p := range []string{"secret.env", "same.txt", "../x", "/etc/hosts"} {
-		d, err := One(context.Background(), dir, Uncommitted, p)
+		d, err := One(context.Background(), dir, p)
 		if err != nil || len(d.Files) != 0 {
 			t.Errorf("%s: %v, %v", p, d, err)
 		}
@@ -170,8 +179,8 @@ func TestReadingChangesNothingAndRunsNothingOfTheRepos(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	same(t, "files", summary(list1(t, dir, Uncommitted)), "modified a.txt +1 -1")
-	same(t, "diff", body(one(t, dir, Uncommitted, "a.txt")), "delete 1 0 a\nadd 0 1 b")
+	same(t, "files", summary(list1(t, dir)), "modified a.txt +1 -1 *")
+	same(t, "diff", body(one(t, dir, "a.txt")), "delete 1 0 a *\nadd 0 1 b *")
 	after, err := os.ReadFile(filepath.Join(dir, ".git", "index"))
 	if err != nil || string(before) != string(after) {
 		t.Error("the index changed")
@@ -195,12 +204,11 @@ func TestBranchIsEverythingSinceItLeftTheDefaultBranch(t *testing.T) {
 	run(t, dir, "switch", "-q", "feature")
 	run(t, dir, "stash", "pop", "-q")
 
-	d := list1(t, dir, Branch)
-	same(t, "the branch", summary(d), "added committed.txt +1 -0\nadded new.txt +1 -0 new")
+	d := list1(t, dir)
+	same(t, "the branch", summary(d), "added committed.txt +1 -0\nadded new.txt +1 -0 new *")
 	if d.Base != "main" || d.Branch != "feature" {
 		t.Errorf("base %q, branch %q", d.Base, d.Branch)
 	}
-	same(t, "uncommitted", summary(list1(t, dir, Uncommitted)), "added new.txt +1 -0 new")
 }
 
 func TestBranchComparesWithTheDefaultBranchItLeftLast(t *testing.T) {
@@ -211,7 +219,7 @@ func TestBranchComparesWithTheDefaultBranchItLeftLast(t *testing.T) {
 	commit(t, dir)
 
 	// On main itself: what origin doesn't have.
-	d := list1(t, dir, Branch)
+	d := list1(t, dir)
 	same(t, "main", summary(d), "added unpushed.txt +1 -0")
 	if d.Base != "origin/main" {
 		t.Errorf("base %q", d.Base)
@@ -220,7 +228,7 @@ func TestBranchComparesWithTheDefaultBranchItLeftLast(t *testing.T) {
 	run(t, dir, "switch", "-q", "-c", "feature")
 	write(t, dir, "mine.txt", "m\n")
 	commit(t, dir)
-	d = list1(t, dir, Branch)
+	d = list1(t, dir)
 	same(t, "feature", summary(d), "added mine.txt +1 -0")
 	if d.Base != "main" {
 		t.Errorf("base %q", d.Base)
@@ -228,14 +236,11 @@ func TestBranchComparesWithTheDefaultBranchItLeftLast(t *testing.T) {
 }
 
 func TestWhyThereIsNoDiff(t *testing.T) {
-	if _, err := Files(context.Background(), t.TempDir(), Uncommitted); !errors.Is(err, ErrNotRepo) {
+	if _, err := Files(context.Background(), t.TempDir()); !errors.Is(err, ErrNotRepo) {
 		t.Errorf("no repo: %v", err)
 	}
-	if _, err := Files(context.Background(), filepath.Join(t.TempDir(), "gone"), Uncommitted); err == nil || !strings.Contains(err.Error(), "isn't there") {
+	if _, err := Files(context.Background(), filepath.Join(t.TempDir(), "gone")); err == nil || !strings.Contains(err.Error(), "isn't there") {
 		t.Errorf("no folder: %v", err)
-	}
-	if _, err := Files(context.Background(), repo(t, "a", "a"), Branch); !errors.Is(err, ErrNoBase) {
-		t.Errorf("only main: %v", err)
 	}
 }
 
@@ -244,12 +249,12 @@ func TestARepoWithNoCommitYet(t *testing.T) {
 	write(t, dir, "staged.txt", "a\n")
 	run(t, dir, "add", ".")
 	write(t, dir, "new.txt", "b\n")
-	d := list1(t, dir, Uncommitted)
-	same(t, "files", summary(d), "added new.txt +1 -0 new\nadded staged.txt +1 -0")
+	d := list1(t, dir)
+	same(t, "files", summary(d), "added new.txt +1 -0 new *\nadded staged.txt +1 -0 *")
 	if d.Base != "" {
 		t.Errorf("base %q", d.Base)
 	}
-	same(t, "staged", body(one(t, dir, Uncommitted, "staged.txt")), "add 0 1 a")
+	same(t, "staged", body(one(t, dir, "staged.txt")), "add 0 1 a *")
 }
 
 func TestAMergeConflictIsOneFile(t *testing.T) {
@@ -263,11 +268,11 @@ func TestAMergeConflictIsOneFile(t *testing.T) {
 	c := exec.Command("git", "-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "merge", "other")
 	c.Env = worktree.WithoutGitVars(os.Environ())
 	_ = c.Run() // it conflicts
-	d := list1(t, dir, Uncommitted)
+	d := list1(t, dir)
 	if len(d.Files) != 1 || d.Files[0].Status != Conflicted {
 		t.Fatalf("files:\n%s", summary(d))
 	}
-	if got := body(one(t, dir, Uncommitted, "a.txt")); !strings.Contains(got, "<<<<<<<") {
+	if got := body(one(t, dir, "a.txt")); !strings.Contains(got, "<<<<<<<") {
 		t.Errorf("diff:\n%s", got)
 	}
 }
@@ -275,12 +280,12 @@ func TestAMergeConflictIsOneFile(t *testing.T) {
 func TestLinesThatLookLikeGitsOwn(t *testing.T) {
 	dir := repo(t, "a.sql", "-- old\n\nkeep\n@@ -1 +1 @@\n")
 	write(t, dir, "a.sql", "++ new\n\nkeep\n@@ -1 +1 @@")
-	same(t, "diff", body(one(t, dir, Uncommitted, "a.sql")), `delete 1 0 -- old
-add 0 1 ++ new
+	same(t, "diff", body(one(t, dir, "a.sql")), `delete 1 0 -- old *
+add 0 1 ++ new *
 context 2 2 
 context 3 3 keep
-delete 4 0 @@ -1 +1 @@
-add 0 4 @@ -1 +1 @@
+delete 4 0 @@ -1 +1 @@ *
+add 0 4 @@ -1 +1 @@ *
 note 0 0 No newline at end of file`)
 }
 
@@ -292,11 +297,11 @@ func TestHunksKeepTheirPlaces(t *testing.T) {
 	dir := repo(t, "a.txt", strings.Join(lines, "\n")+"\n")
 	lines[1], lines[30] = "two", "thirty-one"
 	write(t, dir, "a.txt", strings.Join(lines, "\n")+"\n")
-	f := one(t, dir, Uncommitted, "a.txt")
+	f := one(t, dir, "a.txt")
 	if len(f.Hunks) != 2 || !strings.HasPrefix(f.Hunks[1].Header, "@@ -28,7 +28,7 @@") {
 		t.Fatalf("hunks: %+v", f.Hunks)
 	}
-	if got := f.Hunks[1].Lines[4]; got != (DiffLine{Kind: Add, New: 31, Text: "thirty-one"}) {
+	if got := f.Hunks[1].Lines[4]; got != (DiffLine{Kind: Add, New: 31, Text: "thirty-one", Uncommitted: true}) {
 		t.Errorf("the changed line: %+v", got)
 	}
 }
@@ -308,12 +313,12 @@ func TestLargeDiffsAreCutShort(t *testing.T) {
 	write(t, dir, "new.txt", many)
 	write(t, dir, "long.txt", strings.Repeat("é", 200_000)+"\nnext\n")
 	for _, p := range []string{"tracked.txt", "new.txt"} {
-		f := one(t, dir, Uncommitted, p)
+		f := one(t, dir, p)
 		if n := len(f.Hunks[0].Lines); !f.Truncated || n != MaxLines {
 			t.Errorf("%s: cut %v at %d lines", p, f.Truncated, n)
 		}
 	}
-	f := one(t, dir, Uncommitted, "long.txt")
+	f := one(t, dir, "long.txt")
 	l := f.Hunks[0].Lines
 	if len(l) != 3 || !strings.HasSuffix(l[1].Text, "…") || len(l[1].Text) > maxLineBytes+10 || l[2].Text != "next" {
 		t.Errorf("a long line: %d lines", len(l))
@@ -327,5 +332,50 @@ func TestALinkShowsWhereItPointsNotWhatIsThere(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(dir, "link")); err != nil {
 		t.Skip(err)
 	}
-	same(t, "link", body(one(t, dir, Uncommitted, "link")), "add 0 1 "+outside)
+	same(t, "link", body(one(t, dir, "link")), "add 0 1 "+outside+" *")
+}
+
+// Committed and not, in one file: each line says which it is.
+func TestWhatIsNotCommittedIsMarked(t *testing.T) {
+	dir := repo(t, "a.txt", "1\n2\n3\n4\n5\n6\n", "undone.txt", "u\n", "back.txt", "b\n", "old.txt", strings.Repeat("stays\n", 20))
+	run(t, dir, "switch", "-q", "-c", "feature")
+	write(t, dir, "a.txt", "1\nTWO\n3\n4\n5\n6\nseven\n")
+	write(t, dir, "undone.txt", "changed\n")
+	write(t, dir, "mine.txt", "m\n")
+	write(t, dir, "done.txt", "d\n")
+	run(t, dir, "rm", "-q", "back.txt")
+	run(t, dir, "mv", "old.txt", "moved.txt")
+	commit(t, dir)
+	// Two is changed again, 4 removed and 8 added; the committed seven moves.
+	write(t, dir, "a.txt", "1\n2!\n3\n5\n6\nseven\neight\n")
+	write(t, dir, "undone.txt", "u\n")
+	write(t, dir, "back.txt", "b\n")
+	write(t, dir, "moved.txt", strings.Repeat("stays\n", 20)+"and more\n")
+	if err := os.Remove(filepath.Join(dir, "mine.txt")); err != nil {
+		t.Fatal(err)
+	}
+
+	same(t, "files", summary(list1(t, dir)), `modified a.txt +3 -2 *
+added back.txt +1 -0 new *
+added done.txt +1 -0
+reverted mine.txt +0 -0 *
+renamed moved.txt +1 -0 from old.txt *
+reverted undone.txt +0 -0 *`)
+	// 2 went in a commit, though what replaces it isn't committed.
+	same(t, "lines", body(one(t, dir, "a.txt")), `context 1 1 1
+delete 2 0 2
+add 0 2 2! *
+context 3 3 3
+delete 4 0 4 *
+context 5 4 5
+context 6 5 6
+add 0 6 seven
+add 0 7 eight *`)
+	same(t, "committed", body(one(t, dir, "done.txt")), "add 0 1 d")
+	if got := body(one(t, dir, "moved.txt")); !strings.HasSuffix(got, "add 0 21 and more *") {
+		t.Errorf("renamed, then changed:\n%s", got)
+	}
+	if f := one(t, dir, "undone.txt"); f.Status != Reverted || len(f.Hunks) != 0 {
+		t.Errorf("undone: %+v", f)
+	}
 }

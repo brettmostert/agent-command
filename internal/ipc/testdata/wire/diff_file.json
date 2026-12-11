@@ -1,13 +1,13 @@
 {
   "id": "s1",
-  "compare": "uncommitted",
   "root": "/w/api",
   "branch": "fix-auth",
-  "base": "HEAD",
+  "base": "origin/main",
   "files": [
     {
       "path": "auth/token.go",
       "status": "modified",
+      "uncommitted": true,
       "added": 2,
       "removed": 1,
       "hunks": [
@@ -33,7 +33,8 @@
             {
               "kind": "add",
               "new": 6,
-              "text": "\t\treturn false"
+              "text": "\t\treturn false",
+              "uncommitted": true
             },
             {
               "kind": "note",
