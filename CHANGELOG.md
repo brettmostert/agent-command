@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.129.0](https://github.com/brettmostert/agent-command/compare/v0.128.0...v0.129.0) (2026-12-11)
+
+
+### ⚠ BREAKING CHANGES
+
+* Update acmd on your hosts too. A host on 0.128.0 or older, or a client that old with a newer host, doesn't show all the changes or which of them aren't committed. The Uncommitted and Branch switch is gone, and so is `b` in the terminal UI. Scripts that pass `compare` to `session.diff` or `session.explain` must leave it out.
+
+### Features
+
+* changes are one view, with what isn't committed marked in yellow, and a list by folder ([#327](https://github.com/brettmostert/agent-command/issues/327)) ([6b57955](https://github.com/brettmostert/agent-command/commit/6b57955506e38f84d2125b86b26a78fb18c2f709))
+
 ## [0.128.0](https://github.com/brettmostert/agent-command/compare/v0.127.0...v0.128.0) (2026-12-11)
 
 
