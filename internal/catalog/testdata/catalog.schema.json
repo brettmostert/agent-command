@@ -1475,6 +1475,36 @@
       }
     },
     {
+      "name": "session.diff",
+      "description": "Returns what changed in the git repo a session's folder is in: the changed files with their counts, or with a path that one file's hunks. Compares with the last commit (uncommitted), or with where the branch left the default branch (branch). Only reads.",
+      "scope": "read",
+      "kind": "read",
+      "grant": "entities",
+      "transport": {
+        "op": "session.diff"
+      },
+      "input": {
+        "$ref": "#/$defs/ipc.DiffRequest"
+      },
+      "output": {
+        "$ref": "#/$defs/ipc.Diff"
+      }
+    },
+    {
+      "name": "session.explain",
+      "description": "Asks a session's agent to explain a change in its folder, by typing a prompt into it: a file, or some lines of its diff. A busy agent queues it. Refused while the agent waits for an answer, or isn't running.",
+      "scope": "act",
+      "kind": "change",
+      "grant": "entities",
+      "runs_code": true,
+      "transport": {
+        "op": "session.explain"
+      },
+      "input": {
+        "$ref": "#/$defs/ipc.ExplainRequest"
+      }
+    },
+    {
       "name": "session.file",
       "description": "Saves a file on a session's machine, for its agent to read, and returns its path there: what the web UI does with one dropped on a terminal. Data is at most 512 KiB a request; send the path back with the next part. The file is deleted with the session.",
       "scope": "act",
@@ -2564,6 +2594,86 @@
         "started_at"
       ]
     },
+    "gitdiff.ChangedFile": {
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "old_path": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "untracked": {
+          "type": "boolean"
+        },
+        "added": {
+          "type": "integer"
+        },
+        "removed": {
+          "type": "integer"
+        },
+        "binary": {
+          "type": "boolean"
+        },
+        "hunks": {
+          "items": {
+            "$ref": "#/$defs/gitdiff.Hunk"
+          },
+          "type": "array"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "type": "object",
+      "required": [
+        "path",
+        "status",
+        "added",
+        "removed"
+      ]
+    },
+    "gitdiff.DiffLine": {
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "old": {
+          "type": "integer"
+        },
+        "new": {
+          "type": "integer"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "required": [
+        "kind",
+        "text"
+      ]
+    },
+    "gitdiff.Hunk": {
+      "properties": {
+        "header": {
+          "type": "string"
+        },
+        "lines": {
+          "items": {
+            "$ref": "#/$defs/gitdiff.DiffLine"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object",
+      "required": [
+        "header",
+        "lines"
+      ]
+    },
     "harness.Setting": {
       "properties": {
         "key": {
@@ -2788,6 +2898,63 @@
         "editor"
       ]
     },
+    "ipc.Diff": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "compare": {
+          "type": "string"
+        },
+        "root": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "base": {
+          "type": "string"
+        },
+        "files": {
+          "items": {
+            "$ref": "#/$defs/gitdiff.ChangedFile"
+          },
+          "type": "array"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "type": "object",
+      "required": [
+        "id",
+        "compare",
+        "root",
+        "branch",
+        "base",
+        "files"
+      ]
+    },
+    "ipc.DiffRequest": {
+      "properties": {
+        "host": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "compare": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "required": [
+        "id"
+      ]
+    },
     "ipc.DoctorCheck": {
       "properties": {
         "section": {
@@ -2870,6 +3037,33 @@
       "required": [
         "rev",
         "type"
+      ]
+    },
+    "ipc.ExplainRequest": {
+      "properties": {
+        "host": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "compare": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "lines": {
+          "items": {
+            "$ref": "#/$defs/gitdiff.DiffLine"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object",
+      "required": [
+        "id",
+        "path"
       ]
     },
     "ipc.FanOutAddRequest": {

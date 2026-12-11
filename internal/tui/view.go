@@ -20,12 +20,15 @@ const (
 )
 
 // keysHelp is the bottom line in the list.
-const keysHelp = "↑↓/jk move · enter attach (ctrl+] comes back) or fold · ←→ fold · a answer · n new · / filter · w workspace · v view · s sort · S reverse · A archived · T tailscale · q quit"
+const keysHelp = "↑↓/jk move · enter attach (ctrl+] comes back) or fold · ←→ fold · a answer · d changes · n new · / filter · w workspace · v view · s sort · S reverse · A archived · T tailscale · q quit"
 
 // View draws the list in the whole terminal.
 func (m Model) View() tea.View {
 	v := tea.NewView(m.render())
 	v.AltScreen = true
+	if m.mode == modeChanges {
+		v.MouseMode = tea.MouseModeCellMotion
+	}
 	return v
 }
 
@@ -40,6 +43,9 @@ func (m Model) render() string {
 	lines, sel := m.lines(width), m.sel
 	if m.mode == modeTailnet {
 		lines, sel = m.tailnetLines(width)
+	}
+	if m.mode == modeChanges {
+		lines, sel = m.changesLines(width), 0
 	}
 	// Room for the title, the status line and the keys.
 	room := len(lines)
@@ -64,6 +70,9 @@ func (m Model) title() string {
 	}
 	if m.mode == modeTailnet {
 		return "acmd · Tailscale"
+	}
+	if m.mode == modeChanges {
+		return m.changesTitle()
 	}
 	t := fmt.Sprintf("acmd · %d sessions", m.total)
 	if m.needYou > 0 {
@@ -168,6 +177,11 @@ func (m Model) prompt() string {
 		return "reply to " + m.name(m.item) + ": " + m.input + "▏ (enter sends, esc cancels)"
 	case modeTailnet:
 		return tailnetHelp
+	case modeChanges:
+		if m.ch.inDiff {
+			return diffHelp
+		}
+		return changesHelp
 	case modeNew:
 		where := "here"
 		if m.newOn != "" {

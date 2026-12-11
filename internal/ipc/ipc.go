@@ -12,10 +12,12 @@ import (
 	"fmt"
 	"net"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/brettmostert/agent-command/internal/core"
 	"github.com/brettmostert/agent-command/internal/errcode"
+	"github.com/brettmostert/agent-command/internal/gitdiff"
 	"github.com/brettmostert/agent-command/internal/schedule"
 	"github.com/brettmostert/agent-command/internal/transcript"
 )
@@ -817,6 +819,7 @@ func (e *ErrVersionMismatch) Error() string {
 type Conn struct {
 	c      net.Conn
 	r      *bufio.Reader
+	calls  sync.Mutex // a call has the connection until its reply
 	Daemon Hello
 }
 
@@ -861,6 +864,7 @@ func HelloFrom(version string) Hello {
 func (c *Conn) Has(op string) bool { return slices.Contains(c.Daemon.Ops, op) }
 
 // Call sends one request and decodes the response data into out (if non-nil).
+// Calls made at the same time take turns.
 func (c *Conn) Call(op string, in, out any) error { return c.CallOnce(op, "", in, out) }
 
 // CallOnce is Call with a request id, for a creating op that's safe to retry
@@ -874,6 +878,8 @@ func (c *Conn) CallOnce(op, requestID string, in, out any) error {
 		}
 		req.Data = b
 	}
+	c.calls.Lock()
+	defer c.calls.Unlock()
 	if err := WriteJSON(c.c, req); err != nil {
 		return err
 	}
@@ -1061,6 +1067,74 @@ type SessionFile struct {
 // SessionFileSaved is where the file is, on the session's machine.
 type SessionFileSaved struct {
 	Path string `json:"path"`
+}
+
+// OpSessionDiff reads what changed in the git repo a session's folder is in
+// (DiffRequest → Diff). It only reads: nothing in the repo changes. Sessions
+// with core.CanDiff.
+const OpSessionDiff = "session.diff"
+
+// DiffRequest names the session, what to compare its files with, and with a
+// Path, the one file to send the hunks of.
+type DiffRequest struct {
+	Host string `json:"host,omitempty"` // the session's host; "" for this machine
+	ID   string `json:"id"`
+	// Compare is "uncommitted" (the default): with the last commit; or
+	// "branch": with where the branch left the repo's default branch.
+	Compare string `json:"compare,omitempty"`
+	// Path is a file of the last answer's, from the repo's root.
+	Path string `json:"path,omitempty"`
+}
+
+// The parts of a Diff, for clients: what they mean is gitdiff's to say.
+type (
+	DiffFile = gitdiff.ChangedFile
+	DiffHunk = gitdiff.Hunk
+	DiffLine = gitdiff.DiffLine
+)
+
+// What a Diff compares with, its files' statuses, and its lines' kinds.
+const (
+	DiffUncommitted = gitdiff.Uncommitted
+	DiffBranch      = gitdiff.Branch
+
+	FileAdded      = gitdiff.Added
+	FileModified   = gitdiff.Modified
+	FileDeleted    = gitdiff.Deleted
+	FileRenamed    = gitdiff.Renamed
+	FileConflicted = gitdiff.Conflicted
+
+	LineContext = gitdiff.Context
+	LineAdd     = gitdiff.Add
+	LineDelete  = gitdiff.Delete
+	LineNote    = gitdiff.Note
+)
+
+// Diff is a session's changed files; with a path asked for, only that one,
+// with its hunks, or none when it hasn't changed.
+type Diff struct {
+	ID      string `json:"id"`
+	Compare string `json:"compare"`
+	gitdiff.Diff
+}
+
+// OpSessionExplain asks a session's agent to explain a change in its folder
+// (ExplainRequest): it's typed in as a prompt, at once. An agent that's busy
+// queues it. It's refused while the agent waits for an answer, or isn't
+// running. Sessions with core.CanExplain.
+const OpSessionExplain = "session.explain"
+
+// ExplainMax is the most text of selected lines a request may have.
+const ExplainMax = 32 << 10
+
+// ExplainRequest names the change: a file of a Diff, and the lines of its
+// hunks to ask about; none for the whole file.
+type ExplainRequest struct {
+	Host    string             `json:"host,omitempty"` // the session's host; "" for this machine
+	ID      string             `json:"id"`
+	Compare string             `json:"compare,omitempty"` // as in DiffRequest
+	Path    string             `json:"path"`
+	Lines   []gitdiff.DiffLine `json:"lines,omitempty"`
 }
 
 // OpSessionTakeOver continues a session's work in another session

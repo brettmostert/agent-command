@@ -20,5 +20,7 @@
   .divider { flex: none; background: var(--line); position: relative; z-index: 2; touch-action: none; }
   .v { width: 1px; cursor: col-resize; }
   .h { height: 1px; cursor: row-resize; }
-  .divider::after { content: ""; position: absolute; inset: -4px; }
+  /* Wider to grab, but no longer: past its ends it would make the page scroll. */
+  .v::after, .h::after { content: ""; position: absolute; inset: 0 -4px; }
+  .h::after { inset: -4px 0; }
 </style>

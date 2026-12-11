@@ -83,7 +83,9 @@
         "attach",
         "archive",
         "open_in_editor",
-        "set_remote"
+        "set_remote",
+        "diff",
+        "explain"
       ]
     }
   ],

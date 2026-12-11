@@ -138,3 +138,17 @@ private func fixture(_ name: String) throws -> Data {
     #expect(placed["d"] == .some(nil), "a loop ends")
     #expect(placed["e"] == "g1", "a group it names stands")
 }
+
+@Test func aSessionsChangesDecodeAsTheDaemonWritesThem() throws {
+    let list = try JSONDecoder().decode(SessionDiff.self, from: fixture("diff.json"))
+    #expect(list.summary == "fix-auth since origin/main" && list.root == "/w/api" && list.truncated)
+    #expect(list.files == [
+        ChangedFile(path: "auth/token.go", added: 2, removed: 1),
+        ChangedFile(path: "docs/new name.md", oldPath: "docs/old.md", status: "renamed"),
+        ChangedFile(path: "logo.png", status: "added", untracked: true, binary: true),
+    ])
+    let one = try #require(try JSONDecoder().decode(SessionDiff.self, from: fixture("diff_file.json")).files.first)
+    #expect(one.truncated && one.hunks.first?.header == "@@ -4,2 +4,3 @@ func check() {")
+    #expect(one.hunks.first?.lines[1] == DiffLine(kind: "delete", old: 5, text: "\treturn t != nil"))
+    #expect(one.hunks.first?.lines.last == DiffLine(kind: "note", text: "No newline at end of file"))
+}

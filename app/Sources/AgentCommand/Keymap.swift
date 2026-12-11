@@ -253,6 +253,7 @@ enum KeyAction: String, CaseIterable, Identifiable {
     case shortcuts = "app.shortcuts"
     case settings = "app.settings"
     case openInEditor = "app.open-editor"
+    case changes = "app.changes"
     case quit = "app.quit"
 
     case splitRight = "panes.split-right"
@@ -344,6 +345,7 @@ enum KeyAction: String, CaseIterable, Identifiable {
         case .shortcuts: "Keyboard shortcuts"
         case .settings: "Settings"
         case .openInEditor: "Open in your editor"
+        case .changes: "Show or hide the session's changes"
         case .quit: "Quit"
         case .splitRight: "Split right"
         case .splitDown: "Split down"
@@ -431,6 +433,7 @@ enum KeyAction: String, CaseIterable, Identifiable {
         case .shortcuts: ["cmd+/"]
         case .settings: ["cmd+,"]
         case .openInEditor: ["shift+cmd+e"]
+        case .changes: ["shift+cmd+g"]
         case .quit: ["cmd+q"]
         case .splitRight: ["cmd+return"]
         case .splitDown: ["shift+cmd+return"]

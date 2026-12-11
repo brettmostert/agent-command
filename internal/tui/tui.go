@@ -66,6 +66,7 @@ const (
 	modeReply        // typing a reply to its finished turn
 	modeNew          // typing the folder to start a session in
 	modeTailnet      // the Tailscale screen (tailscale.go)
+	modeChanges      // a session's changes (changes.go)
 )
 
 // refreshEvery is the most often the snapshot is read again as events come.
@@ -95,6 +96,8 @@ type Model struct {
 	peerSel  int
 	peersErr string
 
+	ch changes // the changes screen
+
 	// status is the line above the keys: the last notice, or what went wrong.
 	status string
 
@@ -102,6 +105,8 @@ type Model struct {
 
 	// exec hands the terminal over to an attach (tea.Exec).
 	exec func(tea.ExecCommand, tea.ExecCallback) tea.Cmd
+	// tick sends a message later (tea.Tick).
+	tick func(time.Duration, func(time.Time) tea.Msg) tea.Cmd
 }
 
 // row is one line of the list: a section (this machine or a host), a group,
@@ -141,7 +146,7 @@ func New(o Options) Model {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	return Model{o: o, exec: tea.Exec, view: LoadView(o.ViewFile)}
+	return Model{o: o, exec: tea.Exec, tick: tea.Tick, view: LoadView(o.ViewFile)}
 }
 
 // Messages.
@@ -265,6 +270,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.status = "✗ " + msg.err.Error()
 		}
 		return m.refresh()
+	case changesMsg:
+		return m.gotChanges(msg), nil
+	case changesTickMsg:
+		if m.mode != modeChanges || msg.ticks != m.ch.ticks {
+			return m, nil
+		}
+		return m, tea.Batch(m.readChanges(), m.changesTick())
+	case tea.MouseMsg:
+		if m.mode == modeChanges {
+			return m.changesMouse(msg)
+		}
 	case tea.KeyPressMsg:
 		return m.key(msg)
 	}
@@ -557,6 +573,8 @@ func (m Model) key(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}, nil)
 	case modeTailnet:
 		return m.tailnetKey(key)
+	case modeChanges:
+		return m.changesKey(key)
 	case modeAnswer:
 		if key == "esc" {
 			m.mode, m.status = modeList, ""
@@ -616,6 +634,8 @@ func (m Model) key(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.changeView(func(v *View) { v.Workspace = next })
 	case "a":
 		return m.answer()
+	case "d":
+		return m.openChanges()
 	case "T":
 		return m.openTailnet()
 	case "n":

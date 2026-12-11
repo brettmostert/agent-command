@@ -139,6 +139,30 @@ export interface Subagent {
   tool_id?: string;
 }
 
+export interface ChangedFile {
+  path: string;
+  old_path?: string;
+  status: string;
+  untracked?: boolean;
+  added: number;
+  removed: number;
+  binary?: boolean;
+  hunks?: Hunk[];
+  truncated?: boolean;
+}
+
+export interface DiffLine {
+  kind: string;
+  old?: number;
+  new?: number;
+  text: string;
+}
+
+export interface Hunk {
+  header: string;
+  lines: DiffLine[];
+}
+
 export interface Setting {
   key: string;
   label: string;
@@ -204,6 +228,23 @@ export interface DeviceFeatures {
   editor: boolean;
 }
 
+export interface Diff {
+  id: string;
+  compare: string;
+  root: string;
+  branch: string;
+  base: string;
+  files: ChangedFile[];
+  truncated?: boolean;
+}
+
+export interface DiffRequest {
+  host?: string;
+  id: string;
+  compare?: string;
+  path?: string;
+}
+
 export interface DoctorCheck {
   section: string;
   status: string;
@@ -231,6 +272,14 @@ export interface Event {
   id?: string;
   data?: unknown;
   snapshot?: Snapshot;
+}
+
+export interface ExplainRequest {
+  host?: string;
+  id: string;
+  compare?: string;
+  path: string;
+  lines?: DiffLine[];
 }
 
 export interface FanOutAddRequest {
@@ -1218,6 +1267,10 @@ export interface Ops {
   "session.attach": { in: undefined; out: unknown };
   /** Sets a session's description. */
   "session.describe": { in: Mutation; out: unknown };
+  /** Returns what changed in the git repo a session's folder is in: the changed files with their counts, or with a path that one file's hunks. Compares with the last commit (uncommitted), or with where the branch left the default branch (branch). Only reads. */
+  "session.diff": { in: DiffRequest; out: Diff };
+  /** Asks a session's agent to explain a change in its folder, by typing a prompt into it: a file, or some lines of its diff. A busy agent queues it. Refused while the agent waits for an answer, or isn't running. */
+  "session.explain": { in: ExplainRequest; out: unknown };
   /** Saves a file on a session's machine, for its agent to read, and returns its path there: what the web UI does with one dropped on a terminal. Data is at most 512 KiB a request; send the path back with the next part. The file is deleted with the session. */
   "session.file": { in: SessionFile; out: SessionFileSaved };
   /** Stops a session's agent and marks it finished. */

@@ -1,0 +1,631 @@
+// Package gitdiff reads what changed in a git repository: the changed files,
+// and each one's diff.
+//
+// It only reads. Git takes no optional locks, runs no external diff or text
+// conversion, and nothing in the repo or its index changes.
+package gitdiff
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/brettmostert/agent-command/internal/worktree"
+)
+
+// What to compare the folder's files with.
+const (
+	// Uncommitted compares with the last commit: staged, unstaged and new files.
+	Uncommitted = "uncommitted"
+	// Branch compares with where the branch left the repo's default branch:
+	// its commits, and what isn't committed.
+	Branch = "branch"
+)
+
+// File statuses.
+const (
+	Added      = "added"
+	Modified   = "modified"
+	Deleted    = "deleted"
+	Renamed    = "renamed"
+	Conflicted = "conflicted"
+)
+
+// Line kinds.
+const (
+	Context = "context"
+	Add     = "add"
+	Delete  = "delete"
+	// Note is git's own remark, such as a missing newline at the file's end.
+	Note = "note"
+)
+
+// Limits, so a diff fits in one message and a client can draw it.
+const (
+	MaxFiles     = 1000
+	MaxLines     = 5000
+	maxLineBytes = 2000
+	// maxBytes is the most a file's hunks come to as JSON, with room for the
+	// rest of the message (ipc.MaxLine).
+	maxBytes = 1 << 20
+	// maxCount is how much of the new files is read to count their lines.
+	maxCount = 16 << 20
+	// sniff is how much of a new file is checked for a zero byte, which makes
+	// it binary, as git does.
+	sniff = 8000
+)
+
+const gitTimeout = 20 * time.Second
+
+// ErrNotRepo is why a folder has no diff.
+var ErrNotRepo = errors.New("isn't in a git repository")
+
+// ErrNoBase is why a branch has nothing to compare with.
+var ErrNoBase = errors.New("there's no main or master branch, here or on origin, to compare this one with")
+
+// Diff is what changed in a repo.
+type Diff struct {
+	// Root is the repo's folder: the files' paths are from it.
+	Root string `json:"root"`
+	// Branch is the branch checked out; "" for none.
+	Branch string `json:"branch"`
+	// Base names what it's compared with: "HEAD", or the default branch. ""
+	// when the repo has no commit yet.
+	Base string `json:"base"`
+	// Files are the changed files, by path.
+	Files []ChangedFile `json:"files"`
+	// Truncated: there are more files than these.
+	Truncated bool `json:"truncated,omitempty"`
+
+	commit string // Base's commit, or the empty tree
+}
+
+// ChangedFile is a changed file.
+type ChangedFile struct {
+	Path string `json:"path"`
+	// OldPath is where a renamed file was.
+	OldPath string `json:"old_path,omitempty"`
+	Status  string `json:"status"`
+	// Untracked: git doesn't have the file yet.
+	Untracked bool `json:"untracked,omitempty"`
+	Added     int  `json:"added"`
+	Removed   int  `json:"removed"`
+	Binary    bool `json:"binary,omitempty"`
+	// Hunks are its changes, when the file was asked for.
+	Hunks []Hunk `json:"hunks,omitempty"`
+	// Truncated: the file is too large, so its hunks or its counts stop short.
+	Truncated bool `json:"truncated,omitempty"`
+}
+
+// Hunk is a block of changes, with the lines around them.
+type Hunk struct {
+	// Header is git's line for it: "@@ -1,4 +1,6 @@ func main() {".
+	Header string     `json:"header"`
+	Lines  []DiffLine `json:"lines"`
+}
+
+// DiffLine is one line of a hunk.
+type DiffLine struct {
+	Kind string `json:"kind"`
+	// Old and New are its numbers in the file before and after; 0 for a line
+	// that isn't there.
+	Old  int    `json:"old,omitempty"`
+	New  int    `json:"new,omitempty"`
+	Text string `json:"text"`
+}
+
+// Files lists what changed in the repo dir is in.
+func Files(ctx context.Context, dir, compare string) (*Diff, error) {
+	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
+	defer cancel()
+	d, err := list(ctx, dir, compare)
+	if err != nil {
+		return nil, err
+	}
+	d.countNew()
+	return d, nil
+}
+
+// One is the diff with only the file at path, its hunks included. It has no
+// files when that one hasn't changed.
+func One(ctx context.Context, dir, compare, path string) (*Diff, error) {
+	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
+	defer cancel()
+	d, err := list(ctx, dir, compare)
+	if err != nil {
+		return nil, err
+	}
+	i := slices.IndexFunc(d.Files, func(f ChangedFile) bool { return valid(f.Path) == path })
+	d.Truncated = false
+	if i < 0 {
+		d.Files = []ChangedFile{}
+		return d, nil
+	}
+	f := d.Files[i]
+	if f.Untracked {
+		d.readNew(&f)
+	} else if err := d.readHunks(ctx, &f); err != nil {
+		return nil, err
+	}
+	d.Files = []ChangedFile{f}
+	return d, nil
+}
+
+// Clean makes the paths safe to send as JSON, where text is UTF-8.
+func (d *Diff) Clean() {
+	for i := range d.Files {
+		d.Files[i].Path, d.Files[i].OldPath = valid(d.Files[i].Path), valid(d.Files[i].OldPath)
+	}
+}
+
+func list(ctx context.Context, dir, compare string) (*Diff, error) {
+	if _, err := os.Stat(dir); err != nil {
+		return nil, fmt.Errorf("%s isn't there any more", dir)
+	}
+	if _, err := exec.LookPath("git"); err != nil {
+		return nil, errors.New("git isn't installed")
+	}
+	root, err := git(ctx, dir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, fmt.Errorf("%s %w", dir, ErrNotRepo)
+	}
+	d := &Diff{Root: filepath.FromSlash(root), Files: []ChangedFile{}}
+	if b, err := git(ctx, root, "symbolic-ref", "--quiet", "--short", "HEAD"); err == nil {
+		d.Branch = b
+	}
+	if err := d.findBase(ctx, compare); err != nil {
+		return nil, err
+	}
+	out, err := git(ctx, root, slices.Concat(diffArgs, []string{"--raw", "--numstat", "-z", d.commit, "--"})...)
+	if err != nil {
+		return nil, err
+	}
+	d.Files = parseFiles(out)
+	// Compared with a commit, a file in a merge conflict is only modified.
+	out, err = git(ctx, root, "ls-files", "--unmerged", "-z") // 100644 abc 2, tab, path
+	if err != nil {
+		return nil, err
+	}
+	conflicts := map[string]bool{}
+	for e := range strings.SplitSeq(out, "\x00") {
+		_, path, _ := strings.Cut(e, "\t")
+		conflicts[path] = true
+	}
+	tracked := map[string]bool{}
+	for i, f := range d.Files {
+		tracked[f.Path] = true
+		if conflicts[f.Path] {
+			d.Files[i].Status = Conflicted
+		}
+	}
+	out, err = git(ctx, root, "ls-files", "--others", "--exclude-standard", "-z")
+	if err != nil {
+		return nil, err
+	}
+	for p := range strings.SplitSeq(out, "\x00") {
+		// A folder is another repo inside this one.
+		if p != "" && !strings.HasSuffix(p, "/") && !tracked[p] {
+			d.Files = append(d.Files, ChangedFile{Path: p, Status: Added, Untracked: true})
+		}
+	}
+	slices.SortFunc(d.Files, func(a, b ChangedFile) int { return strings.Compare(a.Path, b.Path) })
+	return d, nil
+}
+
+// findBase finds what to compare with.
+func (d *Diff) findBase(ctx context.Context, compare string) error {
+	head, err := git(ctx, d.Root, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+	if err != nil { // no commit yet: every file is new
+		d.commit, err = git(ctx, d.Root, "hash-object", "-t", "tree", "--stdin")
+		return err
+	}
+	if compare != Branch {
+		d.Base, d.commit = "HEAD", head
+		return nil
+	}
+	// The default branch, on origin and here. Origin's may be behind this
+	// clone's, so the one the branch left last is taken.
+	var names []string
+	if b, err := git(ctx, d.Root, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"); err == nil {
+		names = append(names, strings.TrimPrefix(b, "origin/"))
+	}
+	best := -1
+	for _, name := range append(names, "main", "master") {
+		for _, ref := range []string{"refs/remotes/origin/" + name, "refs/heads/" + name} {
+			if ref == "refs/heads/"+d.Branch {
+				continue // the branch itself
+			}
+			from, err := git(ctx, d.Root, "merge-base", ref, head)
+			if err != nil {
+				continue
+			}
+			count, err := git(ctx, d.Root, "rev-list", "--count", from+".."+head)
+			if err != nil {
+				return err
+			}
+			if n, err := strconv.Atoi(count); err == nil && (best < 0 || n < best) {
+				best, d.commit = n, from
+				d.Base = strings.TrimPrefix(strings.TrimPrefix(ref, "refs/remotes/"), "refs/heads/")
+			}
+		}
+		if best >= 0 {
+			return nil
+		}
+	}
+	return ErrNoBase
+}
+
+// diffArgs run git diff the same whatever the person's own git settings say.
+var diffArgs = []string{"diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-relative", "--find-renames"}
+
+// parseFiles reads `git diff --raw --numstat -z`: every file's status, then
+// every file's counts.
+func parseFiles(out string) []ChangedFile {
+	files := []ChangedFile{}
+	at := map[string]int{}
+	t := strings.Split(out, "\x00")
+	for i := 0; i < len(t); i++ {
+		if strings.HasPrefix(t[i], ":") { // :100644 100644 abc def M, path (, new path)
+			f := ChangedFile{Status: Modified}
+			kind := t[i][strings.LastIndexByte(t[i], ' ')+1:]
+			switch kind[:min(1, len(kind))] {
+			case "A":
+				f.Status = Added
+			case "D":
+				f.Status = Deleted
+			case "R", "C":
+				f.Status = Renamed
+				i++
+				if i < len(t) {
+					f.OldPath = t[i]
+				}
+			}
+			if i++; i >= len(t) {
+				break
+			}
+			f.Path = t[i]
+			if _, ok := at[f.Path]; ok {
+				continue // a merge conflict can list it twice
+			}
+			at[f.Path] = len(files)
+			files = append(files, f)
+			continue
+		}
+		n := strings.SplitN(t[i], "\t", 3) // added, removed, path ("" for a rename: old path, new path)
+		if len(n) < 3 {
+			continue
+		}
+		path := n[2]
+		if path == "" {
+			if i += 2; i >= len(t) {
+				break
+			}
+			path = t[i]
+		}
+		j, ok := at[path]
+		if !ok {
+			continue
+		}
+		f := &files[j]
+		f.Binary = n[0] == "-"
+		if a, err := strconv.Atoi(n[0]); err == nil {
+			f.Added = max(f.Added, a)
+		}
+		if r, err := strconv.Atoi(n[1]); err == nil {
+			f.Removed = max(f.Removed, r)
+		}
+	}
+	return files
+}
+
+// readHunks reads a tracked file's hunks.
+func (d *Diff) readHunks(ctx context.Context, f *ChangedFile) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	args := slices.Concat(diffArgs, []string{"--patch", "--unified=3", d.commit, "--", f.Path})
+	if f.OldPath != "" {
+		args = append(args, f.OldPath)
+	}
+	c := command(ctx, d.Root, args...)
+	var stderr bytes.Buffer
+	c.Stderr = &stderr
+	out, err := c.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := c.Start(); err != nil {
+		return err
+	}
+	f.Hunks, f.Truncated = parseHunks(out)
+	if f.Truncated {
+		cancel() // the rest isn't wanted
+		_ = c.Wait()
+		return nil
+	}
+	if err := c.Wait(); err != nil {
+		return fmt.Errorf("git diff: %s", firstOf(strings.TrimSpace(stderr.String()), err.Error()))
+	}
+	return nil
+}
+
+// parseHunks reads a patch of one file, and says whether it stopped short.
+func parseHunks(r io.Reader) ([]Hunk, bool) {
+	var b builder
+	br := bufio.NewReaderSize(r, 64<<10)
+	var oldLeft, newLeft int
+	for {
+		text, err := readLine(br)
+		if err != nil {
+			return b.hunks, false
+		}
+		// Inside a hunk its header's counts say what's left, so a removed line
+		// "-- x" isn't taken for a header.
+		if oldLeft <= 0 && newLeft <= 0 {
+			if strings.HasPrefix(text, `\`) && len(b.hunks) > 0 {
+				b.add(Note, strings.TrimPrefix(text, `\ `))
+			} else if o, ol, n, nl, ok := parseHeader(text); ok {
+				oldLeft, newLeft = ol, nl
+				b.start(text, o, n)
+			}
+			continue
+		}
+		kind := Context
+		if text != "" {
+			switch text[0] {
+			case '+':
+				kind = Add
+			case '-':
+				kind = Delete
+			case '\\':
+				b.add(Note, strings.TrimPrefix(text, `\ `))
+				continue
+			}
+			text = text[1:]
+		}
+		if !b.add(kind, text) {
+			return b.hunks, true
+		}
+		if kind != Add {
+			oldLeft--
+		}
+		if kind != Delete {
+			newLeft--
+		}
+	}
+}
+
+// parseHeader reads "@@ -1,4 +1,6 @@": where the hunk starts in the old and
+// the new file, and how many lines of each it has.
+func parseHeader(s string) (o, ol, n, nl int, ok bool) {
+	p := strings.SplitN(s, " ", 4)
+	if len(p) < 4 || p[0] != "@@" || !strings.HasPrefix(p[1], "-") || !strings.HasPrefix(p[2], "+") {
+		return 0, 0, 0, 0, false
+	}
+	o, ol, ok1 := parseRange(p[1][1:])
+	n, nl, ok2 := parseRange(p[2][1:])
+	return o, ol, n, nl, ok1 && ok2
+}
+
+func parseRange(s string) (start, count int, ok bool) {
+	a, b, many := strings.Cut(s, ",")
+	start, err := strconv.Atoi(a)
+	if err != nil {
+		return 0, 0, false
+	}
+	if !many {
+		return start, 1, true
+	}
+	count, err = strconv.Atoi(b)
+	return start, count, err == nil
+}
+
+// builder gathers hunks up to the limits.
+type builder struct {
+	hunks       []Hunk
+	old, new    int
+	lines, size int
+}
+
+func (b *builder) start(header string, oldAt, newAt int) {
+	b.hunks = append(b.hunks, Hunk{Header: valid(header), Lines: []DiffLine{}})
+	b.old, b.new = oldAt, newAt
+}
+
+// add adds a line to the last hunk, and says whether there was room.
+func (b *builder) add(kind, text string) bool {
+	l := DiffLine{Kind: kind, Text: valid(text)}
+	if kind == Context || kind == Delete {
+		l.Old = b.old
+		b.old++
+	}
+	if kind == Context || kind == Add {
+		l.New = b.new
+		b.new++
+	}
+	j, err := json.Marshal(l)
+	if err != nil || b.lines >= MaxLines || b.size+len(j) > maxBytes {
+		return false
+	}
+	b.lines++
+	b.size += len(j) + 1
+	h := &b.hunks[len(b.hunks)-1]
+	h.Lines = append(h.Lines, l)
+	return true
+}
+
+// readLine reads a line without its newline, cutting a very long one short.
+// It's io.EOF after the last one.
+func readLine(r *bufio.Reader) (string, error) {
+	var line []byte
+	cut := false
+	for {
+		part, err := r.ReadSlice('\n')
+		if err != nil && len(part) == 0 && len(line) == 0 {
+			return "", err
+		}
+		part = bytes.TrimSuffix(part, []byte{'\n'})
+		if room := maxLineBytes - len(line); len(part) > room {
+			part, cut = part[:room], true
+		}
+		line = append(line, part...)
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		if cut {
+			return string(line) + "…", nil
+		}
+		return string(line), nil
+	}
+}
+
+// countNew counts the new files' lines, and cuts the list at MaxFiles.
+func (d *Diff) countNew() {
+	if len(d.Files) > MaxFiles {
+		d.Files, d.Truncated = d.Files[:MaxFiles], true
+	}
+	left := int64(maxCount)
+	for i := range d.Files {
+		f := &d.Files[i]
+		if !f.Untracked {
+			continue
+		}
+		r, size, err := d.open(f.Path)
+		if err != nil {
+			continue // gone since, or not one to read
+		}
+		if size > left {
+			f.Truncated = true
+		} else {
+			left -= size
+			f.Added, f.Binary = count(r)
+		}
+		_ = r.Close()
+	}
+}
+
+// count counts r's lines, and says whether it's binary.
+func count(r io.Reader) (lines int, binary bool) {
+	buf := make([]byte, 64<<10)
+	whole := true // the last line read has its newline
+	for first := true; ; {
+		n, err := r.Read(buf)
+		if n > 0 {
+			if first && bytes.IndexByte(buf[:min(n, sniff)], 0) >= 0 {
+				return 0, true
+			}
+			first = false
+			lines += bytes.Count(buf[:n], []byte{'\n'})
+			whole = bytes.HasSuffix(buf[:n], []byte{'\n'})
+		}
+		if err != nil {
+			break
+		}
+	}
+	if !whole {
+		lines++
+	}
+	return lines, false
+}
+
+// readNew reads a file git doesn't have yet as one hunk of added lines.
+func (d *Diff) readNew(f *ChangedFile) {
+	r, _, err := d.open(f.Path)
+	if err != nil {
+		return
+	}
+	defer func() { _ = r.Close() }()
+	br := bufio.NewReaderSize(r, 64<<10)
+	head, _ := br.Peek(sniff)
+	if bytes.IndexByte(head, 0) >= 0 {
+		f.Binary = true
+		return
+	}
+	var b builder
+	b.start("", 0, 1)
+	for {
+		text, err := readLine(br)
+		if err != nil {
+			break
+		}
+		if !b.add(Add, text) {
+			f.Truncated = true
+			break
+		}
+	}
+	f.Added = b.lines
+	if b.lines > 0 {
+		b.hunks[0].Header = fmt.Sprintf("@@ -0,0 +1,%d @@", b.lines)
+		f.Hunks = b.hunks
+	}
+}
+
+// open opens a new file to read. A link is its target's path, as git keeps
+// it: what it points at isn't in the repo's changes.
+func (d *Diff) open(path string) (io.ReadCloser, int64, error) {
+	root, err := os.OpenRoot(d.Root)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() { _ = root.Close() }()
+	name := filepath.FromSlash(path)
+	info, err := root.Lstat(name)
+	if err != nil {
+		return nil, 0, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		to, err := root.Readlink(name)
+		return io.NopCloser(strings.NewReader(to)), int64(len(to)), err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, 0, errors.New("not a file")
+	}
+	f, err := root.Open(name)
+	return f, info.Size(), err
+}
+
+// command is git in dir, only reading: no locks, no monitor to start, and
+// paths as they are.
+func command(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	c := exec.CommandContext(ctx, "git", append([]string{"-C", dir, "--no-optional-locks", "--literal-pathspecs", // #nosec G204 -- fixed git subcommands, no shell
+		"-c", "core.fsmonitor=false", "-c", "core.quotePath=false", "-c", "diff.suppressBlankEmpty=false"}, args...)...)
+	c.Env = append(worktree.WithoutGitVars(os.Environ()), "LC_ALL=C")
+	return c
+}
+
+// git runs git and returns its output, without the newline at its end.
+func git(ctx context.Context, dir string, args ...string) (string, error) {
+	c := command(ctx, dir, args...)
+	var stderr bytes.Buffer
+	c.Stderr = &stderr
+	out, err := c.Output()
+	if err != nil {
+		if ctx.Err() != nil {
+			return "", fmt.Errorf("git %s took too long", args[0])
+		}
+		return "", fmt.Errorf("git %s: %s", args[0], firstOf(strings.TrimSpace(stderr.String()), err.Error()))
+	}
+	return strings.TrimSuffix(string(out), "\n"), nil
+}
+
+func firstOf(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+
+func valid(s string) string { return strings.ToValidUTF8(s, "�") }
