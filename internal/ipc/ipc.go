@@ -1074,14 +1074,11 @@ type SessionFileSaved struct {
 // with core.CanDiff.
 const OpSessionDiff = "session.diff"
 
-// DiffRequest names the session, what to compare its files with, and with a
-// Path, the one file to send the hunks of.
+// DiffRequest names the session, and with a Path, the one file to send the
+// hunks of.
 type DiffRequest struct {
 	Host string `json:"host,omitempty"` // the session's host; "" for this machine
 	ID   string `json:"id"`
-	// Compare is "uncommitted" (the default): with the last commit; or
-	// "branch": with where the branch left the repo's default branch.
-	Compare string `json:"compare,omitempty"`
 	// Path is a file of the last answer's, from the repo's root.
 	Path string `json:"path,omitempty"`
 }
@@ -1093,16 +1090,14 @@ type (
 	DiffLine = gitdiff.DiffLine
 )
 
-// What a Diff compares with, its files' statuses, and its lines' kinds.
+// A Diff's files' statuses, and its lines' kinds.
 const (
-	DiffUncommitted = gitdiff.Uncommitted
-	DiffBranch      = gitdiff.Branch
-
 	FileAdded      = gitdiff.Added
 	FileModified   = gitdiff.Modified
 	FileDeleted    = gitdiff.Deleted
 	FileRenamed    = gitdiff.Renamed
 	FileConflicted = gitdiff.Conflicted
+	FileReverted   = gitdiff.Reverted
 
 	LineContext = gitdiff.Context
 	LineAdd     = gitdiff.Add
@@ -1110,11 +1105,11 @@ const (
 	LineNote    = gitdiff.Note
 )
 
-// Diff is a session's changed files; with a path asked for, only that one,
-// with its hunks, or none when it hasn't changed.
+// Diff is what changed since a session's branch left the default one, with
+// what isn't committed marked; with a path asked for, only that file, with its
+// hunks, or none when it hasn't changed.
 type Diff struct {
-	ID      string `json:"id"`
-	Compare string `json:"compare"`
+	ID string `json:"id"`
 	gitdiff.Diff
 }
 
@@ -1130,11 +1125,10 @@ const ExplainMax = 32 << 10
 // ExplainRequest names the change: a file of a Diff, and the lines of its
 // hunks to ask about; none for the whole file.
 type ExplainRequest struct {
-	Host    string             `json:"host,omitempty"` // the session's host; "" for this machine
-	ID      string             `json:"id"`
-	Compare string             `json:"compare,omitempty"` // as in DiffRequest
-	Path    string             `json:"path"`
-	Lines   []gitdiff.DiffLine `json:"lines,omitempty"`
+	Host  string             `json:"host,omitempty"` // the session's host; "" for this machine
+	ID    string             `json:"id"`
+	Path  string             `json:"path"`
+	Lines []gitdiff.DiffLine `json:"lines,omitempty"`
 }
 
 // OpSessionTakeOver continues a session's work in another session

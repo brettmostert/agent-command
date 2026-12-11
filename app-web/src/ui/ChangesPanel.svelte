@@ -2,7 +2,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
   import type { MenuItem } from "../lib/app.svelte";
-  import { Changes, COMPARES, linesBetween, markOf, statusOf, whyEmpty, type Compare } from "../lib/changes.svelte";
+  import { Changes, linesBetween, markOf, sinceOf, statusOf, whyEmpty } from "../lib/changes.svelte";
   import { can, key, nameOf, target } from "../lib/model";
   import type { ChangedFile, Session } from "../lib/wire.gen";
   import { useApp } from "./context";
@@ -10,7 +10,7 @@
 
   let { session, active, height }: { session: Session; active: boolean; height: number } = $props();
   const app = useApp();
-  const changes = untrack(() => new Changes((r) => app.client.call("session.diff", r), target(session), app.compare));
+  const changes = untrack(() => new Changes((r) => app.client.call("session.diff", r), target(session), app.changes.value.folders));
   let list: HTMLElement | undefined = $state();
   let body: HTMLElement | undefined = $state();
 
@@ -39,31 +39,35 @@
       return { ...h, from, to: at - 1 };
     });
   });
-  const against = $derived(!diff ? "" : diff.compare === "branch" ? `${diff.branch || "detached"} since ${diff.base}` : diff.branch || "detached");
+  const against = $derived(diff ? (diff.branch || "detached") + sinceOf(diff) : "");
+  const uncommitted = $derived((diff?.files ?? []).filter((f) => f.uncommitted).length);
 
-  function setCompare(c: Compare): void {
-    app.compare = c;
-    changes.setCompare(c);
+  function setFolders(folders: boolean): void {
+    app.changes.value = { ...app.changes.value, folders };
+    changes.setFolders(folders);
+    list?.focus(); // so the arrows go through them
   }
   function close(): void {
     app.toggleChanges();
   }
   const explain = (path: string, from?: number, to?: number): void =>
-    void app.explain(session, changes.compare, path, from === undefined || !file ? undefined : linesBetween(file, from, to ?? from));
+    void app.explain(session, path, from === undefined || !file ? undefined : linesBetween(file, from, to ?? from));
 
   function keydown(e: KeyboardEvent): void {
-    const a = app.actionFor(e, ["list.down", "list.up", "list.back", "list.menu"]);
+    const a = app.actionFor(e, ["list.down", "list.up", "list.left", "list.right", "list.back", "list.menu"]);
     if (!a) return;
     e.preventDefault();
     e.stopPropagation();
     if (a === "list.back") return app.focusTerminal();
     if (a === "list.menu") {
       const r = list?.querySelector("[aria-selected=true]")?.getBoundingClientRect();
-      const f = diff?.files.find((x) => x.path === changes.path);
+      const f = changes.folder ? undefined : diff?.files.find((x) => x.path === changes.path);
       if (r && f) app.menu = { x: r.left + 20, y: r.bottom, items: fileMenu(f) };
       return;
     }
-    changes.step(a === "list.down" ? 1 : -1);
+    if (a === "list.left") changes.left();
+    else if (a === "list.right") changes.right();
+    else changes.step(a === "list.down" ? 1 : -1);
     void tick().then(() => list?.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest" }));
   }
 
@@ -114,29 +118,41 @@
   <div class="bar line small">
     <span class="bold none">Changes</span>
     <span class="dim cut grow" title={diff?.root}>{against}</span>
-    {#each COMPARES as [c, label, title] (c)}
-      <button class={["none", changes.compare === c ? "on" : "dim"]} aria-pressed={changes.compare === c} {title} onclick={() => setCompare(c)}>{label}</button>
-    {/each}
     <button class="dim none" aria-label="Close changes" title={app.tip("Close changes", "app.changes")} onclick={close}>✕</button>
   </div>
   {#if changes.problem}<p class="note dim" role="status">{changes.problem}</p>{/if}
   {#if !diff}
     {#if !changes.problem}<p class="note dim">Reading the changes…</p>{/if}
   {:else if !diff.files.length}
-    <p class="note dim">{diff.compare === "branch" ? `Nothing has changed since ${diff.base || "the start"}.` : "Nothing uncommitted."}</p>
+    <p class="note dim">Nothing has changed{sinceOf(diff)}.</p>
   {:else}
-    <div class="sum line small dim"><span>{diff.files.length}{diff.truncated ? "+" : ""} {diff.files.length === 1 ? "file" : "files"}</span><span class="green">+{sum((f) => f.added)}</span><span class="red">−{sum((f) => f.removed)}</span></div>
+    <div class="sum line small dim"><span>{diff.files.length}{diff.truncated ? "+" : ""} {diff.files.length === 1 ? "file" : "files"}</span><span class="green">+{sum((f) => f.added)}</span><span class="red">−{sum((f) => f.removed)}</span>
+      <span class="grow" title="Files with changes that aren't committed yet: ● here, and a bar beside each line">{#if uncommitted}<span class="yellow">●</span> {uncommitted} uncommitted{/if}</span>
+      {#each [[false, "Flat", "List the files by their paths"], [true, "Folders", "List the files in their folders"]] as const as [on, label, title] (label)}
+        <button class={["none", changes.folders === on ? "on" : "dim"]} aria-pressed={changes.folders === on} {title} onclick={() => setFolders(on)}>{label}</button>
+      {/each}</div>
     <!-- svelte-ignore a11y_interactive_supports_focus -->
     <div class="files scroll" role="listbox" aria-label="Changed files" tabindex="0" bind:this={list} style:height="{app.changes.value.files}px" onkeydown={keydown}>
-      {#each diff.files as f (f.path)}
-        {@const slash = f.path.lastIndexOf("/") + 1}
+      {#each changes.rows as r (r.folder || r.file!.path)}
+        {@const f = r.file}
+        {@const at = changes.isAt(r)}
         <!-- svelte-ignore a11y_click_events_have_key_events -->
-        <div class="file line" class:chosen={f.path === changes.path} role="option" tabindex="-1" aria-selected={f.path === changes.path} title="{f.path}: {statusOf(f)}" onclick={() => { changes.choose(f.path); list?.focus(); }} oncontextmenu={(e) => menu(e, fileMenu(f))}>
-          <span class={["none mark", f.status === "deleted" || f.status === "conflicted" ? "red" : f.status === "added" ? "green" : "yellow"]}>{markOf(f)}</span>
-          <span class="none name">{f.path.slice(slash)}</span><span class="dim cut-start grow small">{f.path.slice(0, slash)}</span>
-          {#if f.binary}<span class="dim none small">binary</span>
-          {:else}{#if f.added}<span class="green none small">+{f.added}</span>{/if}{#if f.removed}<span class="red none small">−{f.removed}</span>{/if}{/if}
-        </div>
+        {#if f}
+          {@const slash = r.name.lastIndexOf("/") + 1}
+          <div class="file line" class:chosen={at} role="option" tabindex="-1" aria-selected={at} title="{f.path}: {statusOf(f)}{f.uncommitted ? ", with changes not committed" : ""}" onclick={() => { changes.choose(f.path); list?.focus(); }} oncontextmenu={(e) => menu(e, fileMenu(f))}>
+            <span class="none mark yellow">{r.uncommitted ? "●" : ""}</span>
+            <span class={["none mark", f.status === "deleted" || f.status === "conflicted" ? "red" : f.status === "added" ? "green" : "yellow"]} style:margin-left="{r.depth * 1.5}ch">{markOf(f)}</span>
+            <span class="none name">{r.name.slice(slash)}</span><span class="dim cut-start grow small">{r.name.slice(0, slash)}</span>
+            {#if f.binary}<span class="dim none small">binary</span>
+            {:else}{#if f.added}<span class="green none small">+{f.added}</span>{/if}{#if f.removed}<span class="red none small">−{f.removed}</span>{/if}{/if}
+          </div>
+        {:else}
+          <div class="file line" class:chosen={at} role="option" tabindex="-1" aria-selected={at} aria-label="Folder {r.folder}, {r.closed ? "closed" : "open"}{r.uncommitted ? ", with changes not committed" : ""}" title={r.folder} onclick={() => { changes.fold(r.folder, !r.closed); list?.focus(); }} oncontextmenu={(e) => menu(e, [{ label: "Copy Path", run: () => void app.copy(r.folder) }])}>
+            <span class="none mark yellow">{r.uncommitted ? "●" : ""}</span>
+            <span class="none mark dim" style:margin-left="{r.depth * 1.5}ch">{r.closed ? "▸" : "▾"}</span>
+            <span class="cut grow">{r.name}</span>
+          </div>
+        {/if}
       {/each}
       {#if diff.truncated}<p class="note dim">There are more files than these.</p>{/if}
     </div>
@@ -153,7 +169,7 @@
           <div class="hunk line small" data-hunk={h.from}><span class="cut grow">{h.header}</span>
             {#if asks}<button class="none" title="Ask the session's agent to explain this block" onclick={() => explain(file.path, h.from, h.to)}>explain</button>{/if}</div>
           {#each h.lines as l, i (i)}
-            <div class="row {l.kind}" data-at={h.from + i}><span class="no">{l.old ?? ""}</span><span class="no">{l.new ?? ""}</span><span class="sign">{l.kind === "add" ? "+" : l.kind === "delete" ? "−" : l.kind === "note" ? "\\" : " "}</span><span class="text">{l.text}</span></div>
+            <div class={["row", l.kind, l.uncommitted && "mine"]} data-at={h.from + i} title={l.uncommitted ? "Not committed yet" : undefined}><span class="no">{l.old ?? ""}</span><span class="no">{l.new ?? ""}</span><span class="sign">{l.kind === "add" ? "+" : l.kind === "delete" ? "−" : l.kind === "note" ? "\\" : " "}</span><span class="text">{l.text}</span></div>
           {/each}
         {/each}
         {#if file.truncated && !empty}<p class="note dim">This diff is too large to show in full.</p>{/if}
@@ -176,6 +192,7 @@
   .name { max-width: 70%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .hunk { position: sticky; top: 0; padding: 1px 8px; color: var(--cyan); background: var(--bg); border-block: 1px solid var(--line); user-select: none; }
   .row { display: flex; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; content-visibility: auto; contain-intrinsic-height: auto 18px; }
+  .mine { box-shadow: inset 3px 0 var(--yellow); }
   .no { flex: none; width: 4.5ch; padding-right: 1ch; text-align: right; color: var(--dim); user-select: none; }
   .sign { flex: none; width: 2ch; user-select: none; }
   .text { flex: 1; min-width: 0; min-height: 1.45em; }

@@ -47,7 +47,7 @@ func TestDiffListsFilesThenOneFilesHunks(t *testing.T) {
 	var d ipc.Diff
 	must(t, c.Call(ipc.OpSessionDiff, ipc.DiffRequest{ID: id}, &d))
 	if len(d.Files) != 2 || d.Files[0].Path != "app/main.go" || d.Files[1].Path != "new.txt" || d.Files[0].Hunks != nil ||
-		d.Compare != gitdiff.Uncommitted || d.Root != dir {
+		!d.Files[0].Uncommitted || d.Base != "HEAD" || d.Root != dir {
 		t.Fatalf("diff: %+v", d)
 	}
 	d = ipc.Diff{}
@@ -59,10 +59,8 @@ func TestDiffListsFilesThenOneFilesHunks(t *testing.T) {
 		r    ipc.DiffRequest
 		code string
 	}{
-		{ipc.DiffRequest{ID: id, Compare: "yesterday"}, ipc.CodeBadRequest},
 		{ipc.DiffRequest{ID: "nope"}, ipc.CodeNotFound},
-		{ipc.DiffRequest{ID: plain}, ipc.CodeNotSupported},                       // not a repo
-		{ipc.DiffRequest{ID: id, Compare: gitdiff.Branch}, ipc.CodeNotSupported}, // only main
+		{ipc.DiffRequest{ID: plain}, ipc.CodeNotSupported}, // not a repo
 	} {
 		if err := c.Call(ipc.OpSessionDiff, tc.r, nil); codeOf(err) != tc.code {
 			t.Errorf("%+v: %v, want %s", tc.r, err, tc.code)
@@ -91,8 +89,8 @@ func TestExplainAsksTheAgent(t *testing.T) {
 	// is from the agent's folder.
 	must(t, c.Call(ipc.OpSessionExplain, ipc.ExplainRequest{ID: busy, Path: "app/main.go", Lines: []gitdiff.DiffLine{
 		{Kind: gitdiff.Context, Old: 1, New: 1, Text: "one"},
-		{Kind: gitdiff.Delete, Old: 2, Text: "two ``` \x1b[201~"},
-		{Kind: gitdiff.Add, New: 2, Text: "2"},
+		{Kind: gitdiff.Delete, Old: 2, Text: "two ``` \x1b[201~", Uncommitted: true},
+		{Kind: gitdiff.Add, New: 2, Text: "2", Uncommitted: true},
 	}}, nil))
 	want := pasteStart + "Explain this change in main.go, lines 1-2 (not committed yet):\n\n" +
 		"````diff\n one\n-two ``` [201~\n+2\n````\n\nSay what it does and why. Don't change any files." + pasteEnd + "|\r"
@@ -175,6 +173,32 @@ func TestExplainSaysWhichLines(t *testing.T) {
 	} {
 		if got := lineRange(lines); got != want {
 			t.Errorf("%+v: %q, want %q", lines, got, want)
+		}
+	}
+}
+
+func TestExplainSaysWhetherItsCommitted(t *testing.T) {
+	mine, old := gitdiff.DiffLine{Kind: gitdiff.Add, New: 1, Uncommitted: true}, gitdiff.DiffLine{Kind: gitdiff.Delete, Old: 1}
+	around := gitdiff.DiffLine{Kind: gitdiff.Context, Old: 2, New: 2}
+	file := func(base, status string, uncommitted bool, lines ...gitdiff.DiffLine) *gitdiff.Diff {
+		return &gitdiff.Diff{Base: base, Files: []gitdiff.ChangedFile{{Status: status, Uncommitted: uncommitted, Hunks: []gitdiff.Hunk{{Lines: lines}}}}}
+	}
+	both := file("main", gitdiff.Modified, true, old, around, mine)
+	for _, tc := range []struct {
+		lines []gitdiff.DiffLine
+		g     *gitdiff.Diff
+		want  string
+	}{
+		{nil, both, "since this branch left main, with some of it not committed yet"},
+		{[]gitdiff.DiffLine{around, mine}, both, "not committed yet"},
+		{[]gitdiff.DiffLine{old, around}, both, "committed since this branch left main"},
+		{nil, file("main", gitdiff.Modified, false, old), "committed since this branch left main"},
+		{nil, file("main", gitdiff.Modified, true), "since this branch left main, with some of it not committed yet"}, // a binary file
+		{nil, file("HEAD", gitdiff.Modified, true), "not committed yet"},
+		{nil, file("main", gitdiff.Reverted, true), "what isn't committed yet undoes what the commits since this branch left main did"},
+	} {
+		if got := whichChange(tc.lines, tc.g); got != tc.want {
+			t.Errorf("%+v of %+v: %q, want %q", tc.lines, tc.g, got, tc.want)
 		}
 	}
 }

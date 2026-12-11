@@ -96,7 +96,8 @@ type Model struct {
 	peerSel  int
 	peersErr string
 
-	ch changes // the changes screen
+	ch      changes // the changes screen
+	folders bool    // it lists its files by folder
 
 	// status is the line above the keys: the last notice, or what went wrong.
 	status string

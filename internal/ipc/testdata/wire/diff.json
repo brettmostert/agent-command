@@ -1,6 +1,5 @@
 {
   "id": "s1",
-  "compare": "branch",
   "root": "/w/api",
   "branch": "fix-auth",
   "base": "origin/main",
@@ -8,6 +7,7 @@
     {
       "path": "auth/token.go",
       "status": "modified",
+      "uncommitted": true,
       "added": 2,
       "removed": 1
     },
@@ -22,9 +22,17 @@
       "path": "logo.png",
       "status": "added",
       "untracked": true,
+      "uncommitted": true,
       "added": 0,
       "removed": 0,
       "binary": true
+    },
+    {
+      "path": "undone.go",
+      "status": "reverted",
+      "uncommitted": true,
+      "added": 0,
+      "removed": 0
     }
   ],
   "truncated": true

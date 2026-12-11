@@ -26,7 +26,7 @@ struct ChangesPanel: View {
                 ChangesView(session: session, state: state, actions: actions).id(session.id)
             } else {
                 VStack(alignment: .leading, spacing: 0) {
-                    ChangesBar(summary: "", state: state, close: actions.close) { state.compare = $0 }
+                    ChangesBar(summary: "", close: actions.close)
                     Text(whyNot).foregroundStyle(theme.dim).padding(10)
                     Spacer(minLength: 0)
                 }
@@ -47,12 +47,10 @@ struct ChangesPanel: View {
     }
 }
 
-/// The panel's top line: the branch, what to compare with, and close.
+/// The panel's top line: the branch, what it's compared with, and close.
 private struct ChangesBar: View {
     let summary: String
-    let state: ChangesPanelState
     let close: () -> Void
-    let choose: (ChangesCompare) -> Void
 
     var body: some View {
         let theme = AppTheme.shared
@@ -60,13 +58,6 @@ private struct ChangesBar: View {
             Text("Changes").fontWeight(.bold).fixedSize()
             Text(summary).foregroundStyle(theme.dim).lineLimit(1).truncationMode(.middle).help(summary)
             Spacer(minLength: 0)
-            ForEach(ChangesCompare.allCases, id: \.self) { compare in
-                Button(compare.title) { choose(compare) }
-                    .foregroundStyle(state.compare == compare ? theme.yellow : theme.dim)
-                    .help(compare.help)
-                    .accessibilityAddTraits(state.compare == compare ? .isSelected : [])
-                    .fixedSize()
-            }
             Button("✕", action: close).foregroundStyle(theme.dim).accessibilityLabel("Close changes")
         }
         .buttonStyle(.plain)
@@ -90,7 +81,7 @@ private struct ChangesView: View {
         self.session = session
         self.state = state
         self.actions = actions
-        _model = State(initialValue: ChangesModel(session: session.target, compare: state.compare, isVisible: actions.isVisible) {
+        _model = State(initialValue: ChangesModel(session: session.target, folders: state.folders, isVisible: actions.isVisible) {
             try await DaemonClient.shared.call("session.diff", $0)
         })
     }
@@ -105,14 +96,11 @@ private struct ChangesView: View {
     var body: some View {
         GeometryReader { space in
             VStack(alignment: .leading, spacing: 0) {
-                ChangesBar(summary: model.diff?.summary ?? "", state: state, close: actions.close) { next in
-                    state.compare = next
-                    Task { await model.setCompare(next) }
-                }
+                ChangesBar(summary: model.diff?.summary ?? "", close: actions.close)
                 if let problem = model.problem { note(problem) }
                 if let diff = model.diff {
                     if diff.files.isEmpty {
-                        note(model.compare == .branch ? "Nothing has changed since \(diff.base.isEmpty ? "the start" : diff.base)." : "Nothing uncommitted.")
+                        note("Nothing has changed\(diff.since).")
                     } else {
                         totals(diff)
                         files(diff).frame(height: min(state.filesHeight, max(space.size.height - 160, 60)))
@@ -134,31 +122,61 @@ private struct ChangesView: View {
     }
 
     private func totals(_ diff: SessionDiff) -> some View {
-        HStack(spacing: 8) {
+        let uncommitted = diff.files.count(where: \.uncommitted)
+        return HStack(spacing: 8) {
             Text(verbatim: "\(diff.files.count)\(diff.truncated ? "+" : "") \(diff.files.count == 1 ? "file" : "files")").foregroundStyle(theme.dim)
             Text(verbatim: "+\(diff.files.reduce(0) { $0 + $1.added })").foregroundStyle(theme.green)
             Text(verbatim: "−\(diff.files.reduce(0) { $0 + $1.removed })").foregroundStyle(theme.red)
+            if uncommitted > 0 {
+                HStack(spacing: 4) {
+                    Text("●").foregroundStyle(theme.yellow)
+                    Text(verbatim: "\(uncommitted) uncommitted").foregroundStyle(theme.dim)
+                }
+                .help("Files with changes that aren't committed yet: ● here, and a bar beside each line")
+                .accessibilityElement(children: .combine)
+            }
+            Spacer(minLength: 0)
+            viewButton("Flat", folders: false, help: "List the files by their paths")
+            viewButton("Folders", folders: true, help: "List the files in their folders")
         }
+        .lineLimit(1)
         .font(AppFont.ui(11))
         .padding(.horizontal, 10)
         .padding(.vertical, 4)
+    }
+
+    private func viewButton(_ title: String, folders: Bool, help: String) -> some View {
+        Button(title) {
+            state.folders = folders
+            model.setFolders(folders)
+            listFocused = true // so the arrows go through them
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(model.folders == folders ? theme.yellow : theme.dim)
+        .help(help)
+        .accessibilityAddTraits(model.folders == folders ? .isSelected : [])
+        .fixedSize()
     }
 
     private func files(_ diff: SessionDiff) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(diff.files) { row($0) }
+                    ForEach(model.rows) { row($0) }
                     if diff.truncated { note("There are more files than these.") }
                 }
             }
-            .onChange(of: model.path) { proxy.scrollTo(model.path) }
+            .onChange(of: model.folder + model.path) { proxy.scrollTo(model.folder.isEmpty ? model.path : model.folder) }
         }
         .focusable()
         .focusEffectDisabled()
         .focused($listFocused)
         .onKeyPress(.downArrow) { step(1) }
         .onKeyPress(.upArrow) { step(-1) }
+        .onKeyPress(.leftArrow) { run { await $0.left() } }
+        .onKeyPress(.rightArrow) { run { await $0.right() } }
+        .onKeyPress("h") { run { await $0.left() } }
+        .onKeyPress("l") { run { await $0.right() } }
         .onKeyPress("j") { step(1) }
         .onKeyPress("k") { step(-1) }
         .onKeyPress(.escape) {
@@ -168,18 +186,53 @@ private struct ChangesView: View {
         .accessibilityLabel("Changed files")
     }
 
-    private func step(_ by: Int) -> KeyPress.Result {
-        Task { await model.step(by) }
+    private func step(_ by: Int) -> KeyPress.Result { run { await $0.step(by) } }
+
+    private func run(_ work: @escaping (ChangesModel) async -> Void) -> KeyPress.Result {
+        Task { await work(model) }
         return .handled
     }
 
-    private func row(_ file: ChangedFile) -> some View {
-        let chosen = file.path == model.path
+    @ViewBuilder private func row(_ row: ChangesRow) -> some View {
+        if let file = row.file { fileRow(file, row) } else { folderRow(row) }
+    }
+
+    private func dot(_ row: ChangesRow) -> some View {
+        Text(row.uncommitted ? "●" : " ").foregroundStyle(theme.yellow).accessibilityLabel(row.uncommitted ? "Not committed" : "")
+            .padding(.trailing, Double(min(row.depth, 8)) * 12)
+    }
+
+    private func folderRow(_ row: ChangesRow) -> some View {
+        HStack(spacing: 6) {
+            dot(row)
+            Text(row.closed ? "▸" : "▾").foregroundStyle(theme.dim)
+            Text(row.name).lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 4)
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 20)
+        .background(model.isAt(row) ? theme.fg.opacity(listFocused ? 0.2 : 0.12) : .clear)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            listFocused = true
+            model.fold(row.folder, closed: !row.closed)
+        }
+        .contextMenu { Button("Copy Path") { Clipboard.copy(row.folder) } }
+        .help(row.folder)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Folder \(row.name), \(row.closed ? "closed" : "open")\(row.uncommitted ? ", with changes not committed" : "")")
+        .accessibilityAddTraits(model.isAt(row) ? [.isButton, .isSelected] : .isButton)
+        .id(row.id)
+    }
+
+    private func fileRow(_ file: ChangedFile, _ row: ChangesRow) -> some View {
+        let chosen = model.isAt(row)
         let color = ["added": theme.green, "deleted": theme.red, "conflicted": theme.red][file.status] ?? theme.yellow
         return HStack(spacing: 6) {
+            dot(row)
             Text(file.mark).foregroundStyle(color)
             Text(file.name).lineLimit(1).layoutPriority(1)
-            Text(file.folder).font(AppFont.ui(11)).foregroundStyle(theme.dim).lineLimit(1).truncationMode(.head)
+            Text(model.folders ? "" : file.folder).font(AppFont.ui(11)).foregroundStyle(theme.dim).lineLimit(1).truncationMode(.head)
             Spacer(minLength: 4)
             if file.binary {
                 Text("binary").foregroundStyle(theme.dim).fixedSize()
@@ -201,7 +254,7 @@ private struct ChangesView: View {
             Divider()
             Button("Copy Path") { Clipboard.copy(file.path) }
         }
-        .help("\(file.path): \(file.statusText)")
+        .help("\(file.path): \(file.statusText)\(file.uncommitted ? ", with changes not committed" : "")")
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
         .id(file.path)
@@ -361,6 +414,10 @@ final class DiffTextView: NSTextView {
             case "delete": fill(theme.ansiColor(1), 0.16, band)
             case nil: fill(theme.foreground, 0.06, band)
             default: break
+            }
+            if row.line?.uncommitted == true {
+                theme.ansiColor(3).setFill()
+                NSRect(x: 0, y: band.minY, width: 3, height: band.height).fill()
             }
             guard let line = row.line, start == row.range.location else { return } // its first line only, when it wraps
             for (number, right) in [(line.old, 34.0), (line.new, 66.0)] {

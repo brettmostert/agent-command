@@ -24,7 +24,6 @@ import { Remote } from "./remote.svelte";
 import { Reply, type Opens, type PopupLook } from "./reply.svelte";
 import { Speech } from "./speech.svelte";
 import { Stored } from "./stored.svelte";
-import type { Compare } from "./changes.svelte";
 import { fromAddress } from "./transcript.svelte";
 import type { TerminalView } from "./terminal";
 import type { DiffLine, Event, Group, Harness, Health, Hello, Mutation, RemoteHost, Session, Setting, Target, Workspace } from "./wire.gen";
@@ -124,10 +123,8 @@ export class App {
   readonly theme = new Stored<Theme>("theme", DEFAULT_THEME);
   readonly look = new Stored("look", { font: "", size: 13, uiFont: "", optionAsAlt: "auto" as "auto" | "on" | "off" });
   readonly sidebar = new Stored("sidebarSize", { width: 300, collapsed: false });
-  /** The panel of the focused session's changes: whether it shows, its width, and its file list's height. */
-  readonly changes = new Stored("changes", { open: false, width: 520, files: 180 });
-  /** What the panel compares with, until the page is left. */
-  compare: Compare = $state("uncommitted");
+  /** The panel of the focused session's changes: whether it shows, its width, its file list's height, and whether that shows folders. */
+  readonly changes = new Stored("changes", { open: false, width: 520, files: 180, folders: false });
   readonly lastFolder = new Stored("lastFolder", "");
   /** The last version whose release notes you saw, and whether an update shows them. */
   readonly notes = new Stored("notes", { seen: "", show: true });
@@ -820,8 +817,8 @@ export class App {
     this.refocus();
   }
   /** Asks a session's agent about a changed file, or some lines of its diff. */
-  async explain(s: Session, compare: Compare, path: string, lines?: DiffLine[]): Promise<void> {
-    await this.run(`Couldn't ask ${nameOf(s)} to explain it`, this.client.call("session.explain", { ...target(s), compare, path, lines }));
+  async explain(s: Session, path: string, lines?: DiffLine[]): Promise<void> {
+    await this.run(`Couldn't ask ${nameOf(s)} to explain it`, this.client.call("session.explain", { ...target(s), path, lines }));
     this.focusTerminal();
   }
 

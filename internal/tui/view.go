@@ -16,6 +16,7 @@ const (
 	bold    = "\x1b[1m"
 	dim     = "\x1b[2m"
 	reverse = "\x1b[7m"
+	yellow  = "\x1b[33m"
 	reset   = "\x1b[0m"
 )
 
