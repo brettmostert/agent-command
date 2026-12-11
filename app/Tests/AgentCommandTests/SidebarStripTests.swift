@@ -54,8 +54,12 @@ import Testing
 
     // Going to one leaves the header you'd selected.
     store.selectGroup("g")
-    #expect(store.nextInStrip(.agents("busy")) == nil && store.selectedGroupKey == "g")
-    #expect(store.nextInStrip(.agents("waiting")) != nil && store.selectedGroupKey == nil)
+    var shown: [String] = []
+    store.onLook = { shown.append($0) }
+    store.showNextInStrip(.agents("busy"))
+    #expect(shown.isEmpty && store.selectedGroupKey == "g")
+    store.showNextInStrip(.agents("waiting"))
+    #expect(shown.count == 1 && store.selectedGroupKey == nil)
 }
 
 @MainActor @Test func theSidebarsSizeIsKept() throws {

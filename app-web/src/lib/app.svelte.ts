@@ -629,12 +629,15 @@ export class App {
     if (collapsed) this.setSidebarFocused(false);
     this.refocus();
   }
-  /** Shows the next session an icon of the collapsed sidebar counts. A stopped one isn't resumed: you may only be looking. */
-  showNextInStrip(kind: string): void {
-    const k = sb.nextInStrip(kind, this.stripSessions, this.selectedKey);
-    if (!k) return;
+  /** Shows a session and gives it the keyboard, as a click on its row does. A stopped one isn't resumed: you may only be looking. */
+  goTo(k: string): void {
     this.select(k);
     queueMicrotask(() => this.focusTerminal());
+  }
+  /** Shows the next session an icon of the collapsed sidebar counts. */
+  showNextInStrip(kind: string): void {
+    const k = sb.nextInStrip(kind, this.stripSessions, this.selectedKey);
+    if (k) this.goTo(k);
   }
   showNumber(n: number): void {
     const k = this.listed[n - 1];
