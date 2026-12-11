@@ -107,13 +107,14 @@ test("each shortcut opens its box or view, and closes it again", async () => {
     perform(app, action);
     expect(app.view.kind).toBe("panes");
   }
+  app.setSidebarFocused(true);
   perform(app, "app.toggle-sidebar");
-  expect(app.sidebar.value.hidden).toBe(true);
+  expect([app.sidebar.value.collapsed, app.sidebarFocused]).toEqual([true, false]);
   const focused = vi.fn();
   app.focusSidebarElement = focused;
   perform(app, "app.focus-sidebar");
   await settle();
-  expect([app.sidebar.value.hidden, focused.mock.calls.length]).toEqual([false, 1]);
+  expect([app.sidebar.value.collapsed, focused.mock.calls.length]).toEqual([false, 1]);
   perform(app, "app.popup");
   expect(app.reply.isOpen).toBe(true);
   perform(app, "panes.close");

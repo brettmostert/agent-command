@@ -123,7 +123,7 @@ export class App {
   readonly keys = new Stored<Changes>("keys", {}, readChanges);
   readonly theme = new Stored<Theme>("theme", DEFAULT_THEME);
   readonly look = new Stored("look", { font: "", size: 13, uiFont: "", optionAsAlt: "auto" as "auto" | "on" | "off" });
-  readonly sidebar = new Stored("sidebarSize", { width: 300, hidden: false });
+  readonly sidebar = new Stored("sidebarSize", { width: 300, collapsed: false });
   /** The panel of the focused session's changes: whether it shows, its width, and its file list's height. */
   readonly changes = new Stored("changes", { open: false, width: 520, files: 180 });
   /** What the panel compares with, until the page is left. */
@@ -200,6 +200,8 @@ export class App {
   readonly structure = $derived<sb.Structure>({ sessions: this.sessions, groups: this.data.groups, workspaces: this.data.workspaces, sets: [...this.sets.values()] });
   readonly rows = $derived(sb.sidebarRows(this.structure, this.options.value, this.shownFilter));
   readonly listed = $derived(sb.sessionKeys(this.rows));
+  /** What the collapsed sidebar counts, in sidebar order: those in collapsed groups too. */
+  readonly stripSessions = $derived(sb.sidebarRows(this.structure, { ...this.options.value, collapsed: [], collapsedSpaces: [] }, this.shownFilter).flatMap((r) => (r.type === "session" ? [r.session] : [])));
   readonly shownSpace = $derived(this.workspaces.find((w) => key(w) === this.options.value.workspace));
   readonly tree = $derived(pn.shownTree(this.panes));
   readonly selectedKey = $derived(pn.focusedSession(this.tree));
@@ -624,6 +626,20 @@ export class App {
     if (!ids.length) return this.say("No session needs you.");
     this.select(ids[(ids.indexOf(this.selectedKey ?? "") + 1) % ids.length]!);
     if (!this.sidebarFocused) queueMicrotask(() => this.focusTerminal());
+  }
+  /** Collapses the sidebar to its strip, or expands it. The strip has no rows for the keyboard to be in. */
+  toggleSidebar(): void {
+    const collapsed = !this.sidebar.value.collapsed;
+    this.sidebar.value = { ...this.sidebar.value, collapsed };
+    if (collapsed) this.setSidebarFocused(false);
+    this.refocus();
+  }
+  /** Shows the next session an icon of the collapsed sidebar counts. A stopped one isn't resumed: you may only be looking. */
+  showNextInStrip(kind: string): void {
+    const k = sb.nextInStrip(kind, this.stripSessions, this.selectedKey);
+    if (!k) return;
+    this.select(k);
+    queueMicrotask(() => this.focusTerminal());
   }
   showNumber(n: number): void {
     const k = this.listed[n - 1];

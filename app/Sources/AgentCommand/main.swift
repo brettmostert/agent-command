@@ -79,6 +79,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 store: store,
                 keys: sidebarKeys,
                 showCommands: { [weak self] in self?.toggleCommands() },
+                toggle: { [weak self] in self?.toggleSidebar() },
+                showNext: { [weak self] kind in self?.showNextInStrip(kind) },
                 archive: { [weak self] session in
                     guard let self else { return }
                     self.archive(self.store.actionTargets(forRow: session))
@@ -135,13 +137,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             self?.askUnarchiveWorkspaceName(workspace, sessions: sessions, suggested: name)
         }
         let split = NSSplitViewController()
-        split.splitView = ThemedSplitView()
+        let splitView = ThemedSplitView()
+        splitView.onDragged = { [weak self] in
+            self?.sidebarDragged()
+            self?.changesDragged()
+        }
+        split.splitView = splitView
         split.splitView.isVertical = true
         // A plain item: a sidebar item would bring the system's translucency.
         let sidebarItem = NSSplitViewItem(viewController: sidebar)
-        sidebarItem.minimumThickness = 200
-        sidebarItem.maximumThickness = 360
-        sidebarItem.canCollapse = true
+        sidebarItem.canCollapse = false // it collapses to its strip, never to nothing
+        sidebarItem.holdingPriority = .defaultLow + 1 // it keeps its width as the window resizes
         split.addSplitViewItem(sidebarItem)
         split.addSplitViewItem(NSSplitViewItem(viewController: paneController))
         let changesPanel = NSHostingController(rootView: ChangesPanel(
@@ -180,14 +186,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         self.split = split
         self.changesItem = changesItem
         window.setContentSize(NSSize(width: 1180, height: 720))
+        sizeSidebar()
 
         self.window = window
         if changes.isOpen { setChangesOpen(true) }
-        NotificationCenter.default.addObserver(
-            forName: NSSplitView.didResizeSubviewsNotification, object: split.splitView, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.keepChangesWidth() } // queue: .main
-        }
         applyTheme()
         ThemeStore.instance.onChange = { [weak self] in self?.applyTheme() }
 
@@ -519,10 +521,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             pane?.focusTerminal()
             return
         }
-        if let item = split?.splitViewItems.first, item.isCollapsed {
-            split?.toggleSidebar(nil)
-        }
+        if store.sidebarSize.collapsed { toggleSidebar() }
         window?.makeFirstResponder(sidebarKeys)
+    }
+
+    /// Collapses the sidebar to its strip, or expands it to the width it had.
+    @objc private func toggleSidebar() {
+        store.sidebarSize.collapsed.toggle()
+        // The strip has no rows for the keyboard to be in.
+        if store.sidebarSize.collapsed && store.sidebarFocused { pane?.focusTerminal() }
+        sizeSidebar()
+    }
+
+    private func sizeSidebar() {
+        guard let split, let item = split.splitViewItems.first else { return }
+        let size = store.sidebarSize
+        (split.splitView as? ThemedSplitView)?.clearsTitleBar = size.collapsed
+        let widths = size.collapsed ? SidebarSize.strip...SidebarSize.strip : SidebarSize.widths
+        // The least is never over the most on the way.
+        item.minimumThickness = min(item.minimumThickness, widths.lowerBound)
+        item.maximumThickness = widths.upperBound
+        item.minimumThickness = widths.lowerBound
+        split.view.layoutSubtreeIfNeeded()
+        split.splitView.setPosition(size.collapsed ? SidebarSize.strip : size.width ?? SidebarSize.start, ofDividerAt: 0)
+    }
+
+    /// Keeps the width you drag the sidebar to.
+    private func sidebarDragged() {
+        guard !store.sidebarSize.collapsed, let width = split?.splitView.arrangedSubviews.first?.frame.width, SidebarSize.widths.contains(width) else { return }
+        store.sidebarSize.width = width
+    }
+
+    /// Shows the next session one of the strip's icons counts. One that's stopped
+    /// shows that it has, and doesn't resume: you may only be looking.
+    private func showNextInStrip(_ kind: SidebarStrip.Kind) {
+        if let id = store.nextInStrip(kind) { pane?.select(sessionID: id) }
     }
 
     private func sidebarKey(_ key: SidebarKey) {
@@ -1428,13 +1461,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             split.setPosition(max(split.bounds.width - width, left + 240), ofDividerAt: 1)
         }
         // The room comes from the terminal and goes back to it, not the sidebar.
-        if self.split?.splitViewItems.first?.isCollapsed == false { split.setPosition(sidebar, ofDividerAt: 0) }
+        split.setPosition(sidebar, ofDividerAt: 0)
     }
 
-    /// Keeps the panel's width as you drag its edge.
-    private func keepChangesWidth() {
-        guard changes.isOpen, changesItem?.isCollapsed == false, NSEvent.pressedMouseButtons & 1 == 1,
-              let width = changesItem?.viewController.view.frame.width, width >= 260 else { return }
+    /// Keeps the width you drag the panel to.
+    private func changesDragged() {
+        guard changes.isOpen, let width = changesItem?.viewController.view.frame.width, width >= 260 else { return }
         changes.width = width
     }
 
@@ -1862,7 +1894,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case .popupOpens(let opens): PopupSettings.shared.opens = opens
         case .themes: showThemes()
         case .focusSidebar: toggleSidebarFocus()
-        case .toggleSidebar: split?.toggleSidebar(nil)
+        case .toggleSidebar: toggleSidebar()
         case .report(let kind): showReport(kind)
         case .shortcuts: showShortcuts()
         case .releaseNotes: openReleaseNotes()
@@ -1969,6 +2001,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             ("Commands…", #selector(toggleCommands), .commands),
             ("Change Theme…", #selector(showThemes), .themes),
             ("Focus Sidebar", #selector(toggleSidebarFocus), .focusSidebar),
+            ("Collapse Sidebar", #selector(toggleSidebar), .toggleSidebar),
             ("Inbox", #selector(toggleInbox), .inbox),
             ("Scheduled Jobs", #selector(toggleScheduled), .scheduled),
             ("Read Aloud", #selector(toggleReading), .readAloud),
@@ -2129,6 +2162,9 @@ extension AppDelegate: NSMenuItemValidation {
             let session = store.sessionID(number: item.tag).flatMap { id in store.sessions.first { $0.id == id } }
             item.title = session?.displayName ?? "Session \(item.tag)"
             return session != nil
+        }
+        if item.action == #selector(toggleSidebar) {
+            item.title = store.sidebarSize.collapsed ? "Expand Sidebar" : "Collapse Sidebar"
         }
         if item.action == #selector(showNextAttention) {
             return store.nextAttentionID != nil

@@ -110,6 +110,22 @@ describe("looking at sessions", () => {
     expect(app.panes.side).toBeUndefined();
   });
 
+  test("an icon of the collapsed sidebar shows its next session, in a collapsed group too, without resuming it", async () => {
+    const paused = session("p", { agent: "claude", status: "paused", group_id: "g", capabilities: all });
+    const { app, daemon } = await open({ sessions: [a, paused, session("r", { agent: "claude", status: "paused", host: "studio" })], groups: [group("g")], remote_hosts: [studio] });
+    app.toggleCollapsed("g");
+    app.toggleSidebar();
+    app.filter.value = "local"; // the host's isn't counted
+    app.showNextInStrip("paused");
+    await settle();
+    expect([app.selectedKey, app.sidebar.value.collapsed]).toEqual(["p", true]);
+    app.showNextInStrip("paused");
+    expect(app.selectedKey).toBe("p");
+    app.showNextInStrip("error");
+    expect(app.selectedKey).toBe("p");
+    expect(daemon.got("resume")).toEqual([]);
+  });
+
   test("the sidebar's cursor moves over its rows, and acts on the one it's on", async () => {
     const { app } = await open({ sessions: [{ ...a, group_id: "g" }, b, session("c", { group_id: "h" })], groups: [group("g"), group("h")] });
     app.setSidebarFocused(true);

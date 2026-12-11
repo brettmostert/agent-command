@@ -6,6 +6,10 @@ struct SidebarView: View {
     /// Takes the keyboard for the sidebar.
     let keys: SidebarKeyView
     let showCommands: () -> Void
+    /// Collapses the sidebar to its strip, or expands it.
+    let toggle: () -> Void
+    /// Shows the next session one of the strip's icons counts.
+    let showNext: (SidebarStrip.Kind) -> Void
     let archive: (Session) -> Void
     let rename: (Session) -> Void
     let openInbox: (Session) -> Void
@@ -153,6 +157,20 @@ struct SidebarView: View {
     }
 
     var body: some View {
+        Group {
+            if store.sidebarSize.collapsed {
+                SidebarStripView(store: store, expand: toggle, showNext: showNext)
+            } else {
+                list
+            }
+        }
+        .font(AppFont.ui(13))
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(theme.bg)
+        .background(SidebarKeyHost(view: keys))
+    }
+
+    private var list: some View {
         VStack(alignment: .leading, spacing: 0) {
             ScrollViewReader { scroll in
             ScrollView {
@@ -201,10 +219,6 @@ struct SidebarView: View {
             Spacer(minLength: 0)
             footer
         }
-        .font(AppFont.ui(13))
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(theme.bg)
-        .background(SidebarKeyHost(view: keys))
     }
 
     /// A group's header: click to select the group, or its arrow to collapse it;
@@ -392,8 +406,10 @@ struct SidebarView: View {
                 Text(path).font(AppFont.ui(11)).foregroundStyle(theme.dim).lineLimit(1).truncationMode(.head)
                     .help(shown?.path ?? "")
             }
+            SidebarToggle(collapsed: false, toggle: toggle)
         }
-        .padding(.horizontal, 12)
+        .padding(.leading, 12)
+        .padding(.trailing, 8)
         .padding(.bottom, 4)
     }
 

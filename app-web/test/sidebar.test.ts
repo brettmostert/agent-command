@@ -150,3 +150,25 @@ test("what a drop does", () => {
   expect(drop("group:in", "workspace:local")).toEqual({ do: "groupWorkspace", key: "in", workspace: "local" });
   expect(drop("group:a", "1")).toBeUndefined();
 });
+
+test("collapsed, the sidebar counts agents by status, what needs you first, then terminals", () => {
+  const agent = (id: string, status: string) => session(id, { status, agent: "claude" });
+  const list = [agent("a", "paused"), agent("b", "busy"), agent("c", "waiting"), agent("d", "busy"), agent("e", "error"), agent("f", "archived"), agent("g", "new-status"),
+    session("t", { harness_kind: "terminal", agent: "none", status: "running" }), session("u", { harness_kind: "terminal", agent: "claude", status: "done" })];
+  expect(sb.stripItems(list).map((i) => i.title)).toEqual(["1 agent waiting", "1 agent with an error", "2 agents busy", "1 agent done", "1 agent paused", "1 agent with an unknown status", "1 terminal"]);
+  expect(sb.stripItems([])).toEqual([]);
+  const marks = sb.stripItems(["busy", "starting", "paused", "finished", "unknown"].map((s) => agent(s, s))).map((i) => i.color + i.mark);
+  expect(new Set(marks).size).toBe(5); // none look the same
+});
+
+test("an icon goes to the next session it counts, after the one showing, and round", () => {
+  const list = ["a", "b", "c", "d"].map((id) => session(id, { agent: "claude", status: id === "b" ? "done" : "waiting", host: id === "d" ? "studio" : undefined }));
+  const d = key(list[3]!);
+  expect(sb.nextInStrip("waiting", list, undefined)).toBe("a");
+  expect(sb.nextInStrip("waiting", list, "a")).toBe("c");
+  expect(sb.nextInStrip("waiting", list, "b")).toBe("c"); // from one it doesn't count
+  expect(sb.nextInStrip("waiting", list, "c")).toBe(d);
+  expect(sb.nextInStrip("waiting", list, d)).toBe("a");
+  expect(sb.nextInStrip("done", list, "b")).toBe("b"); // the only one
+  expect(sb.nextInStrip("error", list, "a")).toBeUndefined();
+});
