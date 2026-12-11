@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.128.0](https://github.com/brettmostert/agent-command/compare/v0.127.0...v0.128.0) (2026-12-11)
+
+
+### Features
+
+* one click on a session in the sidebar switches to it, in the Mac app and the web UI ([#324](https://github.com/brettmostert/agent-command/issues/324)) ([219d949](https://github.com/brettmostert/agent-command/commit/219d9491f0613d91c06becd603ce65599087d8f5))
+
 ## [0.127.0](https://github.com/brettmostert/agent-command/compare/v0.126.0...v0.127.0) (2026-12-11)
 
 
