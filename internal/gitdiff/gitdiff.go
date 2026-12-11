@@ -183,7 +183,7 @@ func list(ctx context.Context, dir, compare string) (*Diff, error) {
 		}
 		return nil, fmt.Errorf("%s %w", dir, ErrNotRepo)
 	}
-	d := &Diff{Root: root, Files: []ChangedFile{}}
+	d := &Diff{Root: filepath.FromSlash(root), Files: []ChangedFile{}}
 	if b, err := git(ctx, root, "symbolic-ref", "--quiet", "--short", "HEAD"); err == nil {
 		d.Branch = b
 	}

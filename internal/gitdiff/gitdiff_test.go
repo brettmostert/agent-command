@@ -260,7 +260,7 @@ func TestAMergeConflictIsOneFile(t *testing.T) {
 	run(t, dir, "switch", "-q", "main")
 	write(t, dir, "a.txt", "main\n")
 	commit(t, dir)
-	c := exec.Command("git", "-C", dir, "merge", "other")
+	c := exec.Command("git", "-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "merge", "other")
 	c.Env = worktree.WithoutGitVars(os.Environ())
 	_ = c.Run() // it conflicts
 	d := list1(t, dir, Uncommitted)
