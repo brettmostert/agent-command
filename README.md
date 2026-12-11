@@ -53,6 +53,7 @@ Run Claude Code and Antigravity sessions, and terminals, side by side, in a nati
 **Navigation and editing**
 
 - **Keyboard first:** the same list keys in the sidebar, Inbox, popup and Scheduled. ⌘1–9, ⇧⌘A for the next session that needs you, and ⌃⌘A to show or hide the app from anywhere.
+- **Collapsed sidebar** (⌘B): a narrow strip that counts your agents by status, and your terminals. Click a count to go to the next one.
 - **Shortcuts editor** (⌘/): every shortcut in one list, rebindable, with conflict checks.
 - **Your editor:** open a session's folder in VS Code, Cursor, Zed, IntelliJ IDEA or your own command. ⌘-click a file path in a terminal to open it at that line.
 - **Command popup** and a live **theme picker**, using Ghostty's themes.

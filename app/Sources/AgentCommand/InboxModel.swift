@@ -611,8 +611,8 @@ final class InboxModel {
         case .rename: rename(sessionTargets)
         case .archive: archive(sessionTargets)
         default:
-            // There's no pane to split or move to behind the Inbox.
-            if keys.action(for: combo, among: KeyAction.paneActions) != nil { return true }
+            // There's no pane to split or move to, or sidebar, behind the Inbox.
+            if keys.action(for: combo, among: KeyAction.paneActions + [.toggleSidebar]) != nil { return true }
             if typing { return false }
             return handleList(combo, event)
         }

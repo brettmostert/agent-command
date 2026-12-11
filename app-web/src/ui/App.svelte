@@ -30,6 +30,7 @@
   import Sheet from "./Sheet.svelte";
   import Shortcuts from "./Shortcuts.svelte";
   import Sidebar from "./Sidebar.svelte";
+  import SidebarStrip from "./SidebarStrip.svelte";
   import StatusBar from "./StatusBar.svelte";
   import TakeOver from "./TakeOver.svelte";
   import TextView from "./TextView.svelte";
@@ -124,7 +125,7 @@
 {:else}
 <div class="page col" inert={!!(p || app.picking || app.confirming)}>
   <div class="main grow">
-    {#if !app.sidebar.value.hidden}<Sidebar />{/if}
+    {#if app.sidebar.value.collapsed}<SidebarStrip />{:else}<Sidebar />{/if}
     <main class="grow">
       <!-- The terminals stay while something covers them. -->
       <div class="layer" class:under={v.kind !== "panes"} inert={v.kind !== "panes"}><Panes /></div>

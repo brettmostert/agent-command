@@ -243,6 +243,7 @@ enum KeyAction: String, CaseIterable, Identifiable {
     case commands = "app.commands"
     case themes = "app.themes"
     case focusSidebar = "app.focus-sidebar"
+    case toggleSidebar = "app.toggle-sidebar"
     case inbox = "app.inbox"
     case scheduled = "app.scheduled"
     case readAloud = "app.read-aloud"
@@ -333,6 +334,7 @@ enum KeyAction: String, CaseIterable, Identifiable {
         case .commands: "Commands"
         case .themes: "Change theme"
         case .focusSidebar: "Focus the sidebar"
+        case .toggleSidebar: "Collapse or expand the sidebar"
         case .inbox: "Inbox"
         case .scheduled: "Scheduled jobs"
         case .readAloud: "Read aloud, or stop reading"
@@ -389,6 +391,7 @@ enum KeyAction: String, CaseIterable, Identifiable {
         switch self {
         case .popupAnywhere, .appAnywhere: "Works in every app."
         case .focusSidebar: "In the Inbox: switches between sessions and messages."
+        case .toggleSidebar: "Collapsed, it counts your agents by status. In a job's prompt, ⌘B is bold."
         case .rename: "In Scheduled: edits the job."
         case .archive: "In Scheduled: deletes the job."
         case .openInEditor: "The session's folder. ⌘-click a file in a terminal to open it at its line."
@@ -418,6 +421,7 @@ enum KeyAction: String, CaseIterable, Identifiable {
         case .commands: ["shift+cmd+p"]
         case .themes: ["shift+cmd+t"]
         case .focusSidebar: ["shift+cmd+b"]
+        case .toggleSidebar: ["cmd+b"]
         case .inbox: ["shift+cmd+i"]
         case .scheduled: ["shift+cmd+j"]
         case .readAloud: ["shift+cmd+s"]

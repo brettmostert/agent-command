@@ -331,7 +331,7 @@ enum Palette {
         list.append(PaletteEntry(section: "App", title: "Settings…", shortcut: keys.label(.settings), action: .settings))
         list.append(PaletteEntry(section: "App", title: "Keyboard shortcuts…", shortcut: keys.label(.shortcuts), action: .shortcuts))
         list.append(PaletteEntry(section: "App", title: "Focus sidebar", shortcut: keys.label(.focusSidebar), action: .focusSidebar))
-        list.append(PaletteEntry(section: "App", title: "Toggle sidebar", action: .toggleSidebar))
+        list.append(PaletteEntry(section: "App", title: "Collapse or expand sidebar", shortcut: keys.label(.toggleSidebar), action: .toggleSidebar))
         list.append(PaletteEntry(section: "App", title: "Release notes", action: .releaseNotes))
         list.append(PaletteEntry(section: "App", title: "Report a bug…", action: .report(.bug)))
         list.append(PaletteEntry(section: "App", title: "Request a feature…", action: .report(.feature)))

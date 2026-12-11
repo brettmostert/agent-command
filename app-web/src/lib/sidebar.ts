@@ -1,6 +1,6 @@
 // Lays out the sidebar from the daemon's structure and this page's options,
 // as the macOS app does (SidebarLayout.swift). Nothing here touches the page.
-import { groupKey, holdsGroups, hostOf, isFanOut, isFolder, isSchedule, key, keyOf, nameOf, baseName, parentKey, splitKey, takesMoves, workspaceKey } from "./model";
+import { agentOf, groupKey, holdsGroups, hostOf, isArchived, isFanOut, isFolder, isSchedule, key, keyOf, nameOf, baseName, parentKey, splitKey, takesMoves, workspaceKey } from "./model";
 import type { Attention, Group, RemoteHost, Session, Workspace } from "./wire.gen";
 
 export type Sort = "created" | "name" | "activity" | "status" | "folder";
@@ -264,6 +264,46 @@ export const headerGroup = (id: string | undefined): string | undefined => (id?.
 export const sessionKeys = (rows: Row[]): string[] => rows.flatMap((r) => (r.type === "session" ? [r.id] : []));
 /** What the cursor stops on: group headers and sessions. */
 export const cursorIDs = (rows: Row[]): string[] => rows.flatMap((r) => (r.type === "session" || r.type === "group" ? [r.id] : []));
+
+/** The statuses the collapsed sidebar counts agents by, what needs you first, each
+ * with its colour and a mark to tell apart those that share one. */
+const STRIP: Record<string, { color: string; mark: string; words?: string }> = {
+  waiting: { color: "blue", mark: "?" },
+  error: { color: "red", mark: "!", words: "with an error" },
+  busy: { color: "yellow", mark: "▸" },
+  starting: { color: "yellow", mark: "…" },
+  done: { color: "green", mark: "✓" },
+  paused: { color: "dim", mark: "‖" },
+  finished: { color: "dim", mark: "■" },
+  unknown: { color: "dim", mark: "–", words: "with an unknown status" },
+};
+/** What an icon of the collapsed sidebar counts: the agents with a status, or the terminals with no agent running. */
+export interface StripItem {
+  kind: string;
+  count: number;
+  color: string;
+  mark: string;
+  title: string;
+}
+export const stripKind = (s: Session): string => (!agentOf(s) ? "terminals" : s.status in STRIP ? s.status : "unknown");
+
+/** An icon for each status an agent has, then the terminals. */
+export function stripItems(sessions: Session[]): StripItem[] {
+  const count = (kind: string): number => sessions.filter((s) => !isArchived(s) && stripKind(s) === kind).length;
+  const agents = Object.entries(STRIP).map(([kind, { color, mark, words }]) => {
+    const n = count(kind);
+    return { kind, count: n, color, mark, title: `${n} ${n === 1 ? "agent" : "agents"} ${words ?? kind}` };
+  });
+  const n = count("terminals");
+  return [...agents, { kind: "terminals", count: n, color: "fg", mark: "", title: `${n} ${n === 1 ? "terminal" : "terminals"}` }].filter((i) => i.count);
+}
+
+/** The next session an icon counts, down the list from the selected one and round to the first. */
+export function nextInStrip(kind: string, sessions: Session[], selected: string | undefined): string | undefined {
+  const from = sessions.findIndex((s) => key(s) === selected) + 1;
+  const next = [...sessions.slice(from), ...sessions.slice(0, from)].find((s) => !isArchived(s) && stripKind(s) === kind);
+  return next && key(next);
+}
 
 /** Sessions that need you: the most urgent first, then the one waiting longest. */
 export function attentionKeys(sessions: Session[]): string[] {
