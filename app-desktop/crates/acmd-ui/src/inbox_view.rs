@@ -164,7 +164,7 @@ pub fn build_inbox_view(state: &UiState) -> El {
         .key("inbox-overlay")
         .role("dialog")
         .label("Inbox")
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .pin(Some(0.0), Some(0.0), Some(24.0), Some(0.0))
         .fill(t.window_bg)
         .child(topbar)
         .child(content)
@@ -204,7 +204,10 @@ fn build_filter_rail(state: &UiState, open_count: usize) -> El {
             total_count,
             state.app.inbox.filter == InboxFilter::All,
             t,
-            |ui: &mut UiState| ui.set_inbox_filter(InboxFilter::All),
+            |ui: &mut UiState| {
+                ui.set_inbox_filter(InboxFilter::All);
+                ui.load_inbox_history(false);
+            },
         ));
 
     if let Some(snap) = &state.app.snapshot {
@@ -481,14 +484,28 @@ fn build_reader_pane(state: &UiState, selected: Option<&InboxEntry>) -> El {
 
     header = header.child(spacer());
 
-    if state.app.speech.is_supported() {
+    let is_prompt = entry.item.kind == "prompt";
+    let is_speaking_this = state.app.speech.is_speaking_item(item_id);
+    if state.app.speech.is_enabled() && !is_prompt {
         header = header.child(action_btn(
             "inbox-speak-item",
-            "Read Aloud".to_string(),
-            t.surface,
+            if is_speaking_this {
+                "Stop reading".to_string()
+            } else {
+                "Read Aloud".to_string()
+            },
+            if is_speaking_this {
+                t.accent.alpha(0.24)
+            } else {
+                t.surface
+            },
             t.hover,
-            t.text_secondary,
-            move |ui: &mut UiState| ui.speak_text(&speak_text),
+            if is_speaking_this {
+                t.accent
+            } else {
+                t.text_secondary
+            },
+            move |ui: &mut UiState| ui.speak_item(item_id, &speak_text),
         ));
     }
 
@@ -516,26 +533,30 @@ fn build_reader_pane(state: &UiState, selected: Option<&InboxEntry>) -> El {
             t.hover,
             t.text_secondary,
             move |ui: &mut UiState| ui.toggle_inbox_read(item_id, !is_read),
-        ))
-        .child(action_btn(
+        ));
+
+    if !is_prompt {
+        header = header.child(action_btn(
             "inbox-dismiss",
             "Dismiss (d)".to_string(),
             t.surface,
             t.hover,
             t.text_secondary,
             move |ui: &mut UiState| ui.dismiss_inbox_item(item_id),
-        ))
-        .child(action_btn(
-            "inbox-goto",
-            "Go to Session (g)".to_string(),
-            t.accent.alpha(0.22),
-            t.accent.alpha(0.34),
-            t.text_primary,
-            move |ui: &mut UiState| {
-                ui.close_overlay();
-                ui.select_session(&sid_jump);
-            },
         ));
+    }
+
+    header = header.child(action_btn(
+        "inbox-goto",
+        "Go to session (g)".to_string(),
+        t.accent.alpha(0.22),
+        t.accent.alpha(0.34),
+        t.text_primary,
+        move |ui: &mut UiState| {
+            ui.close_overlay();
+            ui.select_session(&sid_jump);
+        },
+    ));
 
     let body = col()
         .key("inbox-reader-body")
@@ -624,17 +645,35 @@ fn build_reader_pane(state: &UiState, selected: Option<&InboxEntry>) -> El {
             move |ui: &mut UiState| ui.submit_inbox_reply(item_id),
         ));
 
-    composer_area = composer_area
-        .child(
-            el().w_full()
-                .px(10.0)
-                .py(7.0)
-                .radius(7.0)
-                .fill(t.window_bg)
-                .border(1.0, t.border)
-                .child(input),
-        )
-        .child(send_row);
+    let answerable = acmd_core::is_item_open(&entry.item)
+        && !matches!(
+            entry.session_status.as_str(),
+            "finished" | "stopped" | "exited"
+        );
+    if !answerable {
+        let reason = if !acmd_core::is_item_open(&entry.item) {
+            "This message has already been handled."
+        } else {
+            "Session is not running — open it to resume."
+        };
+        composer_area = composer_area.child(
+            text(reason)
+                .font(TextStyle::new(11.5, 450.0))
+                .color(t.text_muted),
+        );
+    } else {
+        composer_area = composer_area
+            .child(
+                el().w_full()
+                    .px(10.0)
+                    .py(7.0)
+                    .radius(7.0)
+                    .fill(t.window_bg)
+                    .border(1.0, t.border)
+                    .child(input),
+            )
+            .child(send_row);
+    }
 
     col()
         .key("inbox-reader")

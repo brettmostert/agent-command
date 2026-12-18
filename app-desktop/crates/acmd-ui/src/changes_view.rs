@@ -48,6 +48,15 @@ pub fn build_changes_drawer(state: &UiState) -> Option<El> {
             }
         });
 
+    let file_count = changes.diff.as_ref().map_or(0, |d| d.files.len());
+    let summary_str = if file_count == 1 {
+        format!("1 file +{total_add} −{total_del}")
+    } else if file_count > 1 {
+        format!("{file_count} files +{total_add} −{total_del}")
+    } else {
+        format!("+{total_add} −{total_del}")
+    };
+
     let header = row()
         .key("changes-header")
         .w_full()
@@ -62,7 +71,7 @@ pub fn build_changes_drawer(state: &UiState) -> Option<El> {
                 .color(t.text_primary),
         )
         .child(
-            text(format!("+{total_add} -{total_del}"))
+            text(summary_str)
                 .font(TextStyle::new(10.5, 550.0).family(Family::Mono))
                 .color(t.text_muted),
         )
@@ -207,7 +216,7 @@ fn build_file_list(state: &UiState) -> El {
                 })
                 .hover(if is_sel { t.selected } else { t.hover })
                 .cursor(Cursor::Pointer)
-                .on_press(move |ui: &mut UiState| ui.app.changes.select_file(&path_click))
+                .on_press(move |ui: &mut UiState| ui.select_changes_file(&path_click))
                 .child(
                     text(badge)
                         .font(TextStyle::new(10.5, 700.0).family(Family::Mono))
@@ -250,6 +259,7 @@ fn build_diff_body(state: &UiState) -> El {
             );
     };
 
+    let can_explain = state.focused_session_is_agent();
     let sel_count = state.app.changes.selected_lines.len();
     let mut actions = row()
         .key("changes-file-actions")
@@ -267,16 +277,19 @@ fn build_diff_body(state: &UiState) -> El {
                 .truncate()
                 .shrink(),
         )
-        .child(spacer())
-        .child(drawer_chip(
+        .child(spacer());
+
+    if can_explain {
+        actions = actions.child(drawer_chip(
             "explain-file-btn",
             "Explain File",
             false,
             t,
             |ui: &mut UiState| ui.explain_changes_file(),
         ));
+    }
 
-    if sel_count > 0 {
+    if can_explain && sel_count > 0 {
         actions = actions.child(
             el().key("explain-selection-btn")
                 .role("button")
@@ -314,7 +327,7 @@ fn build_diff_body(state: &UiState) -> El {
         );
     } else if let Some(hunks) = &file.hunks {
         for (h_idx, hunk) in hunks.iter().enumerate() {
-            let hunk_hdr = row()
+            let mut hunk_hdr = row()
                 .key(format!("hunk-hdr-{h_idx}"))
                 .w_full()
                 .px(8.0)
@@ -330,11 +343,12 @@ fn build_diff_body(state: &UiState) -> El {
                         .truncate()
                         .shrink(),
                 )
-                .child(spacer())
-                .child(
+                .child(spacer());
+            if can_explain {
+                hunk_hdr = hunk_hdr.child(
                     el().key(format!("explain-hunk-{h_idx}"))
                         .role("button")
-                        .label("Explain block")
+                        .label("Explain this block")
                         .px(6.0)
                         .py(2.0)
                         .radius(4.0)
@@ -343,11 +357,12 @@ fn build_diff_body(state: &UiState) -> El {
                         .cursor(Cursor::Pointer)
                         .on_press(move |ui: &mut UiState| ui.explain_changes_hunk(h_idx))
                         .child(
-                            text("Explain Block")
+                            text("Explain This Block")
                                 .font(TextStyle::new(10.0, 550.0))
                                 .color(t.text_secondary),
                         ),
                 );
+            }
             scroll = scroll.child(hunk_hdr);
 
             // Render separate gutter and selectable code columns so copy never grabs gutter chars.
@@ -358,7 +373,10 @@ fn build_diff_body(state: &UiState) -> El {
                 let is_line_sel = state.app.changes.selected_lines.contains(&(h_idx, l_idx));
                 let (sign, bg, fg) = match line.kind.as_str() {
                     "add" => ("+", t.status_running.alpha(0.14), t.status_running),
-                    "del" | "remove" => ("-", t.status_error.alpha(0.14), t.status_error),
+                    "delete" | "del" | "remove" => {
+                        ("-", t.status_error.alpha(0.14), t.status_error)
+                    }
+                    "note" => ("\\", rune::Color::TRANSPARENT, t.text_muted),
                     _ => (" ", rune::Color::TRANSPARENT, t.text_secondary),
                 };
                 let row_bg = if is_line_sel {
@@ -379,7 +397,7 @@ fn build_diff_body(state: &UiState) -> El {
                         .role("button")
                         .label(format!("Select diff line {}", l_idx + 1))
                         .w_full()
-                        .h(18.0)
+                        .min_h(18.0)
                         .px(4.0)
                         .center_y()
                         .fill(row_bg)
@@ -394,27 +412,47 @@ fn build_diff_body(state: &UiState) -> El {
                 );
 
                 code_col = code_col.child(
-                    el().w_full().h(18.0).px(6.0).center_y().fill(row_bg).child(
-                        text(if line.text.is_empty() {
-                            " ".to_string()
-                        } else {
-                            line.text.clone()
-                        })
-                        .font(TextStyle::new(11.0, 400.0).family(Family::Mono))
-                        .color(t.text_primary)
-                        .selectable(true)
-                        .truncate()
-                        .shrink(),
-                    ),
+                    el().w_full()
+                        .min_w(0.0)
+                        .min_h(18.0)
+                        .px(6.0)
+                        .center_y()
+                        .fill(row_bg)
+                        .child(
+                            text(if line.text.is_empty() {
+                                " ".to_string()
+                            } else {
+                                line.text.clone()
+                            })
+                            .w_full()
+                            .min_w(0.0)
+                            .font(TextStyle::new(11.0, 400.0).family(Family::Mono))
+                            .color(if line.kind == "note" {
+                                t.text_muted
+                            } else {
+                                t.text_primary
+                            })
+                            .selectable(true)
+                            .wrap(),
+                        ),
                 );
             }
 
-            scroll = scroll.child(row().w_full().child(gutter_col).child(code_col));
+            scroll = scroll.child(row().w_full().min_w(0.0).child(gutter_col).child(code_col));
+        }
+        if file.truncated.unwrap_or(false) {
+            scroll = scroll.child(
+                el().padding(10.0).child(
+                    text("Diff output truncated (file too large).")
+                        .font(TextStyle::new(11.0, 500.0))
+                        .color(t.text_muted),
+                ),
+            );
         }
     } else {
         scroll = scroll.child(
             el().padding(14.0).child(
-                text("No line hunks available for this file.")
+                text("Loading hunks…")
                     .font(TextStyle::new(11.5, 400.0))
                     .color(t.text_muted),
             ),

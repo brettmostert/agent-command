@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use acmd_wire::{Group, Session, Snapshot, Workspace};
 
+use crate::inbox::is_item_open;
 use crate::status::{is_agent_session, status_urgency};
 
 /// Maximum depth for nested child sessions (`acmd new` run inside a session).
@@ -100,6 +101,7 @@ pub enum SidebarRow {
         name: String,
         host: String,
         path: Option<String>,
+        description: Option<String>,
         session_count: usize,
         urgent_status: Option<String>,
         collapsed: bool,
@@ -119,6 +121,7 @@ pub enum SidebarRow {
     },
     NoGroupHeader {
         workspace_key: String,
+        count: usize,
     },
     Session {
         id: String,
@@ -130,6 +133,9 @@ pub enum SidebarRow {
         harness_name: String,
         host: Option<String>,
         unseen: bool,
+        unread_count: usize,
+        scheduled: bool,
+        remote_shared: bool,
         depth: u8,
         has_children: bool,
         children_collapsed: bool,
@@ -160,6 +166,10 @@ pub struct StripBucket {
     pub session_ids: Vec<String>,
 }
 
+fn is_hosted_session(s: &Session) -> bool {
+    s.kind.is_empty() || s.kind == "hosted"
+}
+
 /// Builds the ordered list of visible sidebar rows from a daemon `Snapshot`.
 #[must_use]
 pub fn build_sidebar_rows(snap: &Snapshot, opts: &SidebarOptions) -> Vec<SidebarRow> {
@@ -167,12 +177,16 @@ pub fn build_sidebar_rows(snap: &Snapshot, opts: &SidebarOptions) -> Vec<Sidebar
     let active: Vec<&Session> = snap
         .sessions
         .iter()
-        .filter(|s| s.archived_at.is_none() && matches_host(s, &opts.host_filter))
+        .filter(|s| {
+            s.archived_at.is_none() && is_hosted_session(s) && matches_host(s, &opts.host_filter)
+        })
         .collect();
     let archived: Vec<&Session> = snap
         .sessions
         .iter()
-        .filter(|s| s.archived_at.is_some() && matches_host(s, &opts.host_filter))
+        .filter(|s| {
+            s.archived_at.is_some() && is_hosted_session(s) && matches_host(s, &opts.host_filter)
+        })
         .collect();
 
     if opts.view == SidebarViewMode::List {
@@ -238,6 +252,7 @@ pub fn build_sidebar_rows(snap: &Snapshot, opts: &SidebarOptions) -> Vec<Sidebar
                         name: ws.name.clone(),
                         host: ws.host.clone().unwrap_or_default(),
                         path: ws.path.clone(),
+                        description: ws.description.clone(),
                         session_count: ws_sessions.len(),
                         urgent_status: most_urgent(&ws_sessions),
                         collapsed,
@@ -312,7 +327,7 @@ pub fn build_strip_buckets(snap: &Snapshot, opts: &SidebarOptions) -> Vec<StripB
     let mut terminals = Vec::new();
 
     for s in &snap.sessions {
-        if s.archived_at.is_some() || !matches_host(s, &opts.host_filter) {
+        if s.archived_at.is_some() || !is_hosted_session(s) || !matches_host(s, &opts.host_filter) {
             continue;
         }
         if let Some(ws) = &opts.workspace {
@@ -383,6 +398,7 @@ fn emit_workspace_body(
         if !top_groups.is_empty() {
             rows.push(SidebarRow::NoGroupHeader {
                 workspace_key: ws_key.unwrap_or("default").to_string(),
+                count: ungrouped.len(),
             });
         }
         sort_sessions(&mut ungrouped, opts.sort, opts.sort_ascending);
@@ -508,13 +524,16 @@ fn emit_session_tree(
                 (false, false) => None,
             }
         });
-        emit_one_session(s, &by_parent, opts, base_depth, 0, link, archived, rows);
+        emit_one_session(
+            s, snap, &by_parent, opts, base_depth, 0, link, archived, rows,
+        );
     }
 }
 
 #[allow(clippy::too_many_arguments)]
 fn emit_one_session(
     s: &Session,
+    snap: &Snapshot,
     by_parent: &BTreeMap<&str, Vec<&Session>>,
     opts: &SidebarOptions,
     depth: u8,
@@ -547,6 +566,13 @@ fn emit_one_session(
         .unwrap_or(&s.id)
         .to_string();
 
+    let unread_count = snap.inbox.as_deref().map_or(0, |items| {
+        items
+            .iter()
+            .filter(|i| i.session_id == s.id && is_item_open(i) && !i.read)
+            .count()
+    });
+
     rows.push(SidebarRow::Session {
         id: s.id.clone(),
         name: resolved_name,
@@ -557,6 +583,10 @@ fn emit_one_session(
         harness_name: s.harness_name.clone(),
         host: s.host.clone(),
         unseen: s.unseen.unwrap_or(false),
+        unread_count,
+        scheduled: s.job_id.as_deref().is_some_and(|j| !j.is_empty()),
+        remote_shared: s.remote.unwrap_or(false)
+            || s.remote_id.as_deref().is_some_and(|u| !u.is_empty()),
         depth,
         has_children,
         children_collapsed,
@@ -585,6 +615,7 @@ fn emit_one_session(
         for kid in kids {
             emit_one_session(
                 kid,
+                snap,
                 by_parent,
                 opts,
                 depth + 1,

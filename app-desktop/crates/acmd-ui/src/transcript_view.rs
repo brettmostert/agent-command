@@ -160,6 +160,22 @@ pub fn build_transcript_view(state: &UiState) -> El {
             stick_bottom: tr.stick_bottom,
         });
 
+    if let Some(prob) = &tr.problem {
+        body = body.child(
+            el().w_full()
+                .px(12.0)
+                .py(8.0)
+                .radius(6.0)
+                .fill(t.status_error.alpha(0.14))
+                .border(1.0, t.status_error.alpha(0.4))
+                .child(
+                    text(prob.clone())
+                        .font(TextStyle::new(11.5, 550.0))
+                        .color(t.status_error),
+                ),
+        );
+    }
+
     if turns.is_empty() {
         body = body.child(
             el().padding(18.0).child(
@@ -199,36 +215,74 @@ fn render_turn(state: &UiState, tr: &acmd_core::TranscriptState, turn: Transcrip
             seq,
             text: body,
             time,
-        } => col()
-            .key(format!("turn-u-{seq}"))
-            .w_full()
-            .px(12.0)
-            .py(10.0)
-            .radius(8.0)
-            .gap(4.0)
-            .fill(t.accent.alpha(0.10))
-            .border(1.0, t.accent.alpha(0.28))
-            .child(turn_header("You", time.as_deref(), t.accent, t))
-            .child(render_markdown(&body, t)),
+            cut,
+        } => {
+            let mut card = col()
+                .key(format!("turn-u-{seq}"))
+                .w_full()
+                .px(12.0)
+                .py(10.0)
+                .radius(8.0)
+                .gap(4.0)
+                .fill(t.accent.alpha(0.10))
+                .border(1.0, t.accent.alpha(0.28))
+                .child(turn_header("You", time.as_deref(), t.accent, t))
+                .child(render_markdown(&body, t));
+            if cut {
+                card = card.child(
+                    text("Cut: it was longer.")
+                        .font(TextStyle::new(10.5, 500.0))
+                        .color(t.text_muted),
+                );
+            }
+            card
+        }
         TranscriptTurn::Assistant {
             seq,
             text: body,
             time,
-        } => col()
-            .key(format!("turn-a-{seq}"))
+            cut,
+        } => {
+            let mut card = col()
+                .key(format!("turn-a-{seq}"))
+                .w_full()
+                .px(12.0)
+                .py(10.0)
+                .radius(8.0)
+                .gap(4.0)
+                .fill(t.sidebar_bg)
+                .border(1.0, t.border_subtle)
+                .child(turn_header(
+                    &tr.harness_title,
+                    time.as_deref(),
+                    t.status_running,
+                    t,
+                ))
+                .child(render_markdown(&body, t));
+            if cut {
+                card = card.child(
+                    text("Cut: it was longer.")
+                        .font(TextStyle::new(10.5, 500.0))
+                        .color(t.text_muted),
+                );
+            }
+            card
+        }
+        TranscriptTurn::Note { seq, text: note } => el()
+            .key(format!("turn-n-{seq}"))
             .w_full()
-            .px(12.0)
-            .py(10.0)
-            .radius(8.0)
-            .gap(4.0)
-            .fill(t.sidebar_bg)
-            .border(1.0, t.border_subtle)
-            .child(turn_header("Agent", time.as_deref(), t.status_running, t))
-            .child(render_markdown(&body, t)),
+            .py(4.0)
+            .center()
+            .child(
+                text(note)
+                    .font(TextStyle::new(11.0, 500.0))
+                    .color(t.text_muted),
+            ),
         TranscriptTurn::ToolGroup {
             first_seq,
             entries,
             error_count,
+            running_count,
             expanded,
         } => {
             let chevron = if expanded { "▾" } else { "▸" };
@@ -236,6 +290,11 @@ fn render_turn(state: &UiState, tr: &acmd_core::TranscriptState, turn: Transcrip
             let summary = if error_count > 0 {
                 format!(
                     "{chevron} {count} tool {} ({error_count} failed)",
+                    if count == 1 { "call" } else { "calls" }
+                )
+            } else if running_count > 0 {
+                format!(
+                    "{chevron} {count} tool {} ({running_count} running…)",
                     if count == 1 { "call" } else { "calls" }
                 )
             } else {
@@ -279,17 +338,76 @@ fn render_turn(state: &UiState, tr: &acmd_core::TranscriptState, turn: Transcrip
                 );
 
             if expanded {
-                for entry in entries {
+                for tc in entries {
+                    let entry = &tc.call;
                     let seq = entry.seq;
                     let unfolded = tr.unfolded_entries.contains(&seq);
+                    let is_err = tc.is_error();
+                    let is_running = tc.is_running();
                     let tool_name = entry.tool.clone().unwrap_or_else(|| entry.kind.clone());
-                    let detail = entry
-                        .text
-                        .as_deref()
-                        .or(entry.input.as_deref())
-                        .or(entry.summary.as_deref())
-                        .unwrap_or("");
-                    let (shown, total_lines, is_folded) = fold_transcript_output(detail, unfolded);
+                    let state_badge = if is_err {
+                        "✗"
+                    } else if is_running {
+                        "…"
+                    } else {
+                        "✓"
+                    };
+
+                    let mut hdr = row()
+                        .w_full()
+                        .center_y()
+                        .gap(6.0)
+                        .child(
+                            text(state_badge)
+                                .font(TextStyle::new(10.5, 700.0).family(Family::Mono))
+                                .color(if is_err {
+                                    t.status_error
+                                } else if is_running {
+                                    t.status_waiting
+                                } else {
+                                    t.status_running
+                                }),
+                        )
+                        .child(
+                            text(tool_name)
+                                .font(TextStyle::new(11.0, 650.0).family(Family::Mono))
+                                .color(if is_err { t.status_error } else { t.accent }),
+                        )
+                        .child(
+                            text(entry.summary.clone().unwrap_or_default())
+                                .font(TextStyle::new(11.0, 400.0))
+                                .color(t.text_muted)
+                                .truncate()
+                                .shrink(),
+                        )
+                        .child(spacer());
+
+                    let matched_sub = entry.tool_id.as_deref().and_then(|tid| {
+                        tr.subagents
+                            .iter()
+                            .find(|s| s.tool_id.as_deref() == Some(tid))
+                            .map(|s| s.id.clone())
+                    });
+                    if let Some(sub_id) = matched_sub {
+                        let sid = tr.session_id.clone();
+                        let sname = tr.session_name.clone();
+                        let host = tr.host.clone();
+                        hdr = hdr.child(tr_btn(
+                            format!("tr-open-sub-{seq}"),
+                            "Open sub-agent".to_string(),
+                            t.elevated,
+                            t.hover,
+                            t.accent,
+                            move |ui: &mut UiState| {
+                                ui.open_transcript(
+                                    &sid,
+                                    &sname,
+                                    Some(sub_id.clone()),
+                                    host.clone(),
+                                );
+                            },
+                        ));
+                    }
 
                     let mut entry_box = col()
                         .key(format!("tool-entry-{seq}"))
@@ -298,36 +416,46 @@ fn render_turn(state: &UiState, tr: &acmd_core::TranscriptState, turn: Transcrip
                         .py(6.0)
                         .gap(4.0)
                         .border_sides([1.0, 0.0, 0.0, 0.0], t.border_subtle)
-                        .child(
-                            row()
-                                .w_full()
-                                .center_y()
-                                .gap(6.0)
-                                .child(
-                                    text(tool_name)
-                                        .font(TextStyle::new(11.0, 650.0).family(Family::Mono))
-                                        .color(if entry.error.unwrap_or(false) {
-                                            t.status_error
-                                        } else {
-                                            t.accent
-                                        }),
-                                )
-                                .child(
-                                    text(entry.summary.clone().unwrap_or_default())
-                                        .font(TextStyle::new(11.0, 400.0))
-                                        .color(t.text_muted)
-                                        .truncate()
-                                        .shrink(),
-                                ),
-                        );
+                        .child(hdr);
+
+                    if let Some(inp) = entry.input.as_deref().filter(|s| !s.trim().is_empty()) {
+                        let (shown, _, _) = fold_transcript_output(inp, unfolded);
+                        entry_box = entry_box
+                            .child(
+                                text("Input")
+                                    .font(TextStyle::new(9.5, 650.0))
+                                    .color(t.text_muted),
+                            )
+                            .child(
+                                text(shown)
+                                    .font(TextStyle::new(10.5, 400.0).family(Family::Mono))
+                                    .color(t.text_secondary)
+                                    .wrap(),
+                            );
+                    }
+
+                    let output_src = tc
+                        .result
+                        .as_ref()
+                        .and_then(|r| r.text.as_deref())
+                        .or(entry.text.as_deref())
+                        .unwrap_or("");
+                    let (shown, total_lines, is_folded) =
+                        fold_transcript_output(output_src, unfolded);
 
                     if !shown.is_empty() {
-                        entry_box = entry_box.child(
-                            text(shown)
-                                .font(TextStyle::new(11.0, 400.0).family(Family::Mono))
-                                .color(t.text_primary)
-                                .wrap(),
-                        );
+                        entry_box = entry_box
+                            .child(
+                                text(if is_err { "Failed" } else { "Result" })
+                                    .font(TextStyle::new(9.5, 650.0))
+                                    .color(if is_err { t.status_error } else { t.text_muted }),
+                            )
+                            .child(
+                                text(shown)
+                                    .font(TextStyle::new(11.0, 400.0).family(Family::Mono))
+                                    .color(t.text_primary)
+                                    .wrap(),
+                            );
                     }
 
                     if is_folded || (unfolded && total_lines > acmd_core::TRANSCRIPT_FOLD_LINES) {
@@ -337,7 +465,7 @@ fn render_turn(state: &UiState, tr: &acmd_core::TranscriptState, turn: Transcrip
                             "Collapse output".to_string()
                         };
                         entry_box = entry_box.child(tr_btn(
-                            "tr-fold-toggle",
+                            format!("tr-fold-{seq}"),
                             toggle_lbl,
                             t.elevated,
                             t.hover,
@@ -359,17 +487,16 @@ fn render_turn(state: &UiState, tr: &acmd_core::TranscriptState, turn: Transcrip
     }
 }
 
-fn turn_header(
-    who: &'static str,
-    time: Option<&str>,
-    color: rune::Color,
-    t: crate::theme::UiTheme,
-) -> El {
+fn turn_header(who: &str, time: Option<&str>, color: rune::Color, t: crate::theme::UiTheme) -> El {
     let mut r = row()
         .w_full()
         .center_y()
         .gap(8.0)
-        .child(text(who).font(TextStyle::new(11.5, 650.0)).color(color))
+        .child(
+            text(who.to_string())
+                .font(TextStyle::new(11.5, 650.0))
+                .color(color),
+        )
         .child(spacer());
     if let Some(ts) = time {
         r = r.child(
@@ -382,14 +509,14 @@ fn turn_header(
 }
 
 fn tr_btn(
-    key: &'static str,
+    key: impl Into<String>,
     label: String,
     fill: rune::Color,
     hover: rune::Color,
     color: rune::Color,
     on_press: impl Fn(&mut UiState) + 'static,
 ) -> El {
-    el().key(key)
+    el().key(key.into())
         .role("button")
         .label(label.clone())
         .px(8.0)

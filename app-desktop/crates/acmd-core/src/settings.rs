@@ -104,6 +104,7 @@ pub struct AcmdSettingsValues {
     pub notify_done_min_duration: String,
     pub notify_cooldown: String,
     pub notify_sound: String,
+    pub speech_enabled: bool,
     pub speech_voice: String,
     pub speech_speed: f64,
     pub editor_preset: String,
@@ -136,6 +137,7 @@ impl Default for AcmdSettingsValues {
             notify_done_min_duration: "10s".to_string(),
             notify_cooldown: "20s".to_string(),
             notify_sound: "default".to_string(),
+            speech_enabled: true,
             speech_voice: "af_heart:0.6,af_bella:0.4".to_string(),
             speech_speed: 1.0,
             editor_preset: String::new(),
@@ -189,6 +191,9 @@ impl AcmdSettingsValues {
         }
         if let Some(s) = map.get("notify.sound").and_then(Value::as_str) {
             v.notify_sound = s.to_string();
+        }
+        if let Some(b) = map.get("speech.enabled").and_then(Value::as_bool) {
+            v.speech_enabled = b;
         }
         if let Some(s) = map.get("speech.voice").and_then(Value::as_str) {
             v.speech_voice = s.to_string();

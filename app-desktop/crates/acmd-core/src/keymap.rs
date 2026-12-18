@@ -509,10 +509,20 @@ impl Keymap {
         b.insert(
             KeyAction::GlobalReplyPopup,
             vec![KeyCombo {
-                key: "space".to_string(),
+                key: "o".to_string(),
                 cmd: macos,
-                ctrl: !macos,
-                alt: true,
+                ctrl: true,
+                alt: !macos,
+                shift: false,
+            }],
+        );
+        b.insert(
+            KeyAction::GlobalActivateApp,
+            vec![KeyCombo {
+                key: "a".to_string(),
+                cmd: macos,
+                ctrl: true,
+                alt: !macos,
                 shift: false,
             }],
         );
@@ -545,7 +555,17 @@ impl Keymap {
         b.insert(
             KeyAction::NewFanOut,
             vec![KeyCombo {
-                key: "f".to_string(),
+                key: "n".to_string(),
+                cmd: macos,
+                ctrl: !macos,
+                alt: true,
+                shift: false,
+            }],
+        );
+        b.insert(
+            KeyAction::ResumeSession,
+            vec![KeyCombo {
+                key: "o".to_string(),
                 cmd: macos,
                 ctrl: !macos,
                 alt: false,
@@ -553,13 +573,13 @@ impl Keymap {
             }],
         );
         b.insert(
-            KeyAction::ResumeSession,
+            KeyAction::TakeOver,
             vec![KeyCombo {
-                key: "r".to_string(),
+                key: "o".to_string(),
                 cmd: macos,
                 ctrl: !macos,
-                alt: false,
-                shift: true,
+                alt: true,
+                shift: false,
             }],
         );
         b.insert(
@@ -625,7 +645,107 @@ impl Keymap {
             KeyAction::OpenShortcuts,
             vec![KeyCombo::primary("/", macos)],
         );
-        b.insert(KeyAction::OpenInEditor, vec![KeyCombo::primary("o", macos)]);
+        b.insert(
+            KeyAction::OpenInEditor,
+            vec![KeyCombo {
+                key: "e".to_string(),
+                cmd: macos,
+                ctrl: !macos,
+                alt: false,
+                shift: true,
+            }],
+        );
+        b.insert(
+            KeyAction::ToggleReplyPopup,
+            vec![KeyCombo {
+                key: "i".to_string(),
+                cmd: macos,
+                ctrl: !macos,
+                alt: true,
+                shift: false,
+            }],
+        );
+        b.insert(KeyAction::Rename, vec![KeyCombo::primary("r", macos)]);
+        b.insert(
+            KeyAction::Archive,
+            vec![KeyCombo {
+                key: "backspace".to_string(),
+                cmd: macos,
+                ctrl: !macos,
+                alt: false,
+                shift: true,
+            }],
+        );
+        b.insert(
+            KeyAction::FocusLeft,
+            vec![KeyCombo {
+                key: "h".to_string(),
+                cmd: macos,
+                ctrl: true,
+                alt: !macos,
+                shift: false,
+            }],
+        );
+        b.insert(
+            KeyAction::FocusDown,
+            vec![KeyCombo {
+                key: "j".to_string(),
+                cmd: macos,
+                ctrl: true,
+                alt: !macos,
+                shift: false,
+            }],
+        );
+        b.insert(
+            KeyAction::FocusUp,
+            vec![KeyCombo {
+                key: "k".to_string(),
+                cmd: macos,
+                ctrl: true,
+                alt: !macos,
+                shift: false,
+            }],
+        );
+        b.insert(
+            KeyAction::FocusRight,
+            vec![KeyCombo {
+                key: "l".to_string(),
+                cmd: macos,
+                ctrl: true,
+                alt: !macos,
+                shift: false,
+            }],
+        );
+        b.insert(
+            KeyAction::EqualizePanes,
+            vec![KeyCombo {
+                key: "=".to_string(),
+                cmd: macos,
+                ctrl: true,
+                alt: !macos,
+                shift: false,
+            }],
+        );
+        b.insert(
+            KeyAction::NextWorkspace,
+            vec![KeyCombo {
+                key: "down".to_string(),
+                cmd: macos,
+                ctrl: true,
+                alt: !macos,
+                shift: false,
+            }],
+        );
+        b.insert(
+            KeyAction::PrevWorkspace,
+            vec![KeyCombo {
+                key: "up".to_string(),
+                cmd: macos,
+                ctrl: true,
+                alt: !macos,
+                shift: false,
+            }],
+        );
         b.insert(
             KeyAction::ReadAloud,
             vec![KeyCombo {
@@ -691,7 +811,10 @@ impl Keymap {
         {
             b.insert(action, vec![KeyCombo::primary(&(i + 1).to_string(), macos)]);
         }
-        b.insert(KeyAction::EditBold, vec![KeyCombo::primary("b", macos)]);
+        b.insert(
+            KeyAction::EditBold,
+            vec![KeyCombo::primary_shift("b", macos)],
+        );
         b.insert(KeyAction::EditItalic, vec![KeyCombo::primary("i", macos)]);
         b.insert(KeyAction::EditCode, vec![KeyCombo::primary("e", macos)]);
         b.insert(

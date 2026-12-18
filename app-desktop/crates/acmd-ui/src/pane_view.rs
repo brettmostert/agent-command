@@ -2,11 +2,10 @@
 
 use acmd_core::{PaneNode, SplitDirection};
 use rune::tok::{Family, TextStyle};
-use rune::{Cursor, Drag, El, ImePurpose, Phase, col, el, row, spacer, text};
-use serde_json::json;
+use rune::{Cursor, Drag, El, ImePurpose, Key, Phase, col, el, row, spacer, text};
 
-use crate::marks::session_mark;
-use crate::state::UiState;
+use crate::marks::{abbreviate_home_path, session_mark};
+use crate::state::{UiState, read_from_clipboard};
 use crate::terminal_host::TermConnection;
 use crate::terminal_view::{CellMetrics, build_terminal_grid, encode_rune_key_for_terminal};
 
@@ -82,6 +81,11 @@ pub fn build_pane_workspace(state: &UiState) -> El {
 
 fn empty_workspace(state: &UiState) -> El {
     let t = state.ui_theme;
+    let hint = if cfg!(target_os = "macos") {
+        "Pick a session, or press ⌘N or ⌘T for a new one"
+    } else {
+        "Pick a session, or press Ctrl+N or Ctrl+T for a new one"
+    };
     col()
         .key("workspace-empty")
         .grow(1.0)
@@ -95,7 +99,7 @@ fn empty_workspace(state: &UiState) -> El {
                 .color(t.text_primary),
         )
         .child(
-            text("Select a session from the sidebar or press + New to begin.")
+            text(hint)
                 .font(TextStyle::new(12.5, 400.0))
                 .color(t.text_secondary),
         )
@@ -253,13 +257,30 @@ fn render_pane_leaf(
         .map_or_else(|| short_id(session_id), ToString::to_string);
     let status = sess.map_or("idle", |s| s.status.as_str());
     let detail = sess.and_then(|s| s.status_detail.as_deref()).unwrap_or("");
+    let description = sess.and_then(|s| s.description.as_deref()).unwrap_or("");
     let harness_kind = sess.map_or("", |s| s.harness_kind.as_str());
     let harness = sess.map_or("", |s| s.harness_name.as_str());
     let cwd = sess.map_or("", |s| s.cwd.as_str());
     let host = sess.and_then(|s| s.host.as_deref()).unwrap_or("");
+    let claude_sid = sess
+        .and_then(|s| s.claude_session_id.as_deref())
+        .filter(|s| !s.is_empty());
 
     let short_sid = short_id(session_id);
     let status_color = t.status_color(status);
+    let header_tip = format!(
+        "{display_name}\n{} · {status}{}\n{cwd}",
+        if harness.is_empty() {
+            harness_kind
+        } else {
+            harness
+        },
+        if detail.is_empty() {
+            String::new()
+        } else {
+            format!(" · {detail}")
+        }
+    );
 
     let pid_hdr = pane_id.to_string();
     let mut header = row()
@@ -269,6 +290,7 @@ fn render_pane_leaf(
         .px(10.0)
         .center_y()
         .gap(7.0)
+        .help(header_tip)
         .fill(if focused { t.surface } else { t.sidebar_bg })
         .border_sides(
             [0.0, 0.0, 1.0, 0.0],
@@ -292,6 +314,16 @@ fn render_pane_leaf(
                 .shrink(),
         );
 
+    if !detail.is_empty() && !multi_pane {
+        header = header.child(
+            text(detail.to_string())
+                .font(TextStyle::new(11.0, 400.0))
+                .color(t.text_muted)
+                .truncate()
+                .shrink(),
+        );
+    }
+
     if !harness.is_empty() {
         header = header.child(
             el().px(5.0).py(1.0).radius(4.0).fill(t.elevated).child(
@@ -299,6 +331,16 @@ fn render_pane_leaf(
                     .font(TextStyle::new(10.0, 550.0))
                     .color(t.text_secondary),
             ),
+        );
+    }
+
+    if !description.is_empty() && !multi_pane {
+        header = header.child(
+            text(description.to_string())
+                .font(TextStyle::new(10.5, 400.0))
+                .color(t.text_muted)
+                .truncate()
+                .shrink(),
         );
     }
 
@@ -316,31 +358,86 @@ fn render_pane_leaf(
         );
     }
 
-    if !detail.is_empty() && !multi_pane {
+    header = header.child(spacer());
+
+    let copy_sid = session_id.to_string();
+    let acmd_tag = format!("acmd-{pane_id}");
+    let acmd_copied = state.is_tag_recently_copied(&acmd_tag);
+    let acmd_pill_text = if acmd_copied {
+        "copied".to_string()
+    } else {
+        format!("acmd {short_sid}")
+    };
+    let acmd_tag_click = acmd_tag.clone();
+    header = header.child(
+        el().key(format!("pane-id-{pane_id}"))
+            .role("button")
+            .label(format!("Copy acmd session ID {short_sid}"))
+            .help(format!("acmd session ID: {session_id} — click to copy"))
+            .px(5.0)
+            .py(1.0)
+            .radius(4.0)
+            .fill(t.elevated)
+            .hover(t.hover)
+            .cursor(Cursor::Pointer)
+            .on_press(move |ui: &mut UiState| {
+                ui.copy_text_with_tag(&acmd_tag_click, "session ID", &copy_sid);
+            })
+            .child(
+                text(acmd_pill_text)
+                    .font(TextStyle::new(10.0, 500.0).family(Family::Mono))
+                    .color(if acmd_copied { t.accent } else { t.text_muted }),
+            ),
+    );
+
+    if let Some(agent_sid) = claude_sid {
+        let short_agent = short_id(agent_sid);
+        let agent_label = if harness.is_empty() { "agent" } else { harness };
+        let agent_tag = format!("agent-{pane_id}");
+        let agent_copied = state.is_tag_recently_copied(&agent_tag);
+        let agent_pill_text = if agent_copied {
+            "copied".to_string()
+        } else {
+            format!("{} {short_agent}", agent_label.to_ascii_lowercase())
+        };
+        let copy_agent = agent_sid.to_string();
+        let agent_tag_click = agent_tag.clone();
         header = header.child(
-            text(detail.to_string())
-                .font(TextStyle::new(11.0, 400.0))
-                .color(t.text_muted)
-                .truncate()
-                .shrink(),
+            el().key(format!("pane-agent-id-{pane_id}"))
+                .role("button")
+                .label(format!("Copy {agent_label} ID {short_agent}"))
+                .help(format!(
+                    "{agent_label} session ID: {agent_sid} — click to copy"
+                ))
+                .px(5.0)
+                .py(1.0)
+                .radius(4.0)
+                .fill(t.elevated)
+                .hover(t.hover)
+                .cursor(Cursor::Pointer)
+                .on_press(move |ui: &mut UiState| {
+                    ui.copy_text_with_tag(&agent_tag_click, "agent session ID", &copy_agent);
+                })
+                .child(
+                    text(agent_pill_text)
+                        .font(TextStyle::new(10.0, 500.0).family(Family::Mono))
+                        .color(if agent_copied { t.accent } else { t.text_muted }),
+                ),
         );
     }
 
-    header = header.child(spacer());
-
     if !cwd.is_empty() {
         header = header.child(
-            text(abbreviate_path(cwd))
+            text(abbreviate_home_path(cwd, !host.is_empty()))
                 .font(TextStyle::new(10.5, 400.0).family(Family::Mono))
                 .color(t.text_muted)
                 .help(cwd.to_string())
                 .truncate()
                 .shrink()
-                .max_w(140.0),
+                .max_w(160.0),
         );
     }
 
-    let copy_sid = session_id.to_string();
     let tr_sid = session_id.to_string();
     let tr_name = display_name.clone();
     let tr_host = (!host.is_empty()).then(|| host.to_string());
@@ -356,26 +453,6 @@ fn render_pane_leaf(
                 ui.open_transcript(&tr_sid, &tr_name, None, tr_host.clone());
             },
         ))
-        .child(
-            el().key(format!("pane-id-{pane_id}"))
-                .role("button")
-                .label(format!("Session ID {short_sid}"))
-                .help(format!("acmd session ID: {session_id} — click to inspect"))
-                .px(5.0)
-                .py(1.0)
-                .radius(4.0)
-                .fill(t.elevated)
-                .hover(t.hover)
-                .cursor(Cursor::Pointer)
-                .on_press(move |ui: &mut UiState| {
-                    ui.toast = Some(format!("Session ID: {copy_sid}"));
-                })
-                .child(
-                    text(short_sid)
-                        .font(TextStyle::new(10.0, 500.0).family(Family::Mono))
-                        .color(t.text_muted),
-                ),
-        )
         .child(pane_btn(
             format!("pane-split-h-{pane_id}"),
             "Split right",
@@ -401,8 +478,8 @@ fn render_pane_leaf(
             move |ui: &mut UiState| {
                 ui.app.panes.edit_shown(|tree| {
                     tree.focus(&pid_close);
-                    tree.close_focused();
                 });
+                ui.execute_action(acmd_core::KeyAction::ClosePane);
             },
         ));
     }
@@ -457,9 +534,65 @@ fn render_terminal_surface(
 ) -> El {
     let t = state.ui_theme;
 
-    if matches!(status, "finished" | "stopped" | "exited") {
-        let sid = session_id.to_string();
+    let sess = state.session(session_id);
+    let sess_host = sess.and_then(|s| s.host.clone());
+    // Check if the session lives on a disconnected Remote host.
+    if let Some(hname) = sess_host.as_deref().filter(|h| !h.is_empty())
+        && let Some(rh) = state
+            .app
+            .snapshot
+            .as_ref()
+            .and_then(|s| s.remote_hosts.as_ref())
+            .and_then(|hosts| hosts.iter().find(|h| h.name == hname))
+        && rh.state != "connected"
+    {
+        let h_click = hname.to_string();
         return col()
+            .key(format!("term-remote-disc-{pane_id}"))
+            .grow(1.0)
+            .w_full()
+            .h_full()
+            .center()
+            .gap(10.0)
+            .fill(t.terminal_bg)
+            .child(
+                text(format!("{hname} is disconnected"))
+                    .font(TextStyle::new(14.0, 600.0))
+                    .color(t.text_primary),
+            )
+            .child(
+                el().key(format!("term-remote-conn-{pane_id}"))
+                    .role("button")
+                    .label(format!("Connect to {hname}"))
+                    .px(12.0)
+                    .py(6.0)
+                    .radius(6.0)
+                    .fill(t.accent.alpha(0.24))
+                    .hover(t.accent.alpha(0.36))
+                    .cursor(Cursor::Pointer)
+                    .on_press(move |ui: &mut UiState| {
+                        ui.toggle_remote_host_connection(&h_click, false);
+                    })
+                    .child(
+                        text("Click to connect it")
+                            .font(TextStyle::new(12.0, 600.0))
+                            .color(t.text_primary),
+                    ),
+            );
+    }
+
+    if matches!(status, "finished" | "stopped" | "exited" | "paused") {
+        let sid = session_id.to_string();
+        let host = sess_host;
+        let can_resume = sess
+            .and_then(|s| s.capabilities.as_ref())
+            .is_none_or(|caps| caps.iter().any(|c| c == "resume"));
+        let title = if status == "paused" {
+            "Session is paused"
+        } else {
+            "Session has finished"
+        };
+        let mut stopped = col()
             .key(format!("term-stopped-{pane_id}"))
             .grow(1.0)
             .w_full()
@@ -468,11 +601,12 @@ fn render_terminal_surface(
             .gap(10.0)
             .fill(t.terminal_bg)
             .child(
-                text("Session is stopped")
+                text(title)
                     .font(TextStyle::new(14.0, 600.0))
                     .color(t.text_primary),
-            )
-            .child(
+            );
+        if can_resume {
+            stopped = stopped.child(
                 el().key(format!("term-resume-{pane_id}"))
                     .role("button")
                     .label("Resume session")
@@ -483,14 +617,16 @@ fn render_terminal_surface(
                     .hover(t.accent.alpha(0.36))
                     .cursor(Cursor::Pointer)
                     .on_press(move |ui: &mut UiState| {
-                        ui.send_daemon_op("resume", json!({ "id": sid }));
+                        ui.resume_session(&sid, host.clone());
                     })
                     .child(
-                        text("Resume session")
+                        text("Resume")
                             .font(TextStyle::new(12.0, 600.0))
                             .color(t.text_primary),
                     ),
             );
+        }
+        return stopped;
     }
 
     let metrics = CellMetrics::for_font_size(state.app.prefs.font_size);
@@ -584,6 +720,26 @@ fn render_terminal_surface(
             if !matches!(ui.app.overlay, acmd_core::ActiveOverlay::None) {
                 return false;
             }
+            let is_paste = (ev.mods.cmd
+                && matches!(&ev.key, Key::Command('v' | 'V') | Key::Text(_)))
+                && matches!(&ev.key, Key::Command('v' | 'V'))
+                || (ev.mods.ctrl
+                    && ev.mods.shift
+                    && matches!(&ev.key, Key::Text(s) if s.eq_ignore_ascii_case("v")));
+            if is_paste {
+                if let Some(clip) = read_from_clipboard()
+                    && !clip.is_empty()
+                {
+                    let bytes = acmd_vt::encode_paste(&clip, true);
+                    ui.terminals.send_input(&sid_key, bytes);
+                }
+                return true;
+            }
+            let is_clear = ev.mods.cmd && matches!(&ev.key, Key::Command('k' | 'K'));
+            if is_clear {
+                ui.terminals.send_input(&sid_key, vec![0x0c]);
+                return true;
+            }
             if let Some(bytes) = encode_rune_key_for_terminal(ev) {
                 ui.terminals.send_input(&sid_key, bytes);
                 return true;
@@ -600,12 +756,4 @@ fn short_id(id: &str) -> String {
     } else {
         chars[chars.len() - 8..].iter().collect()
     }
-}
-
-fn abbreviate_path(path: &str) -> String {
-    let parts: Vec<&str> = path.split(['/', '\\']).filter(|p| !p.is_empty()).collect();
-    if parts.len() <= 2 {
-        return path.to_string();
-    }
-    format!("…/{}/{}", parts[parts.len() - 2], parts[parts.len() - 1])
 }

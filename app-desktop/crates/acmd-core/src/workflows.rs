@@ -15,6 +15,7 @@ pub struct HarnessPickerState {
     pub harness_id: Option<String>,
     pub cwd: String,
     pub worktree: bool,
+    pub branch: String,
     pub folder_browser_open: bool,
     pub folder_entries: Vec<String>,
     pub recent_folders: Vec<String>,
@@ -117,12 +118,15 @@ impl FanOutDraft {
 }
 
 /// Resume Browser state (cross-host session search, live-agent warning, raw UUID lookup).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ResumeBrowserState {
     pub query: String,
     pub raw_uuid: String,
     pub host_filter: Option<String>,
     pub selected_session_id: Option<String>,
+    pub discovered: Vec<Session>,
+    pub loading: bool,
+    pub error: Option<String>,
 }
 
 /// Resumable candidate entry produced from `Snapshot.sessions`.
@@ -144,23 +148,43 @@ pub fn filter_resumable_sessions(
     snap: Option<&Snapshot>,
     state: &ResumeBrowserState,
 ) -> Vec<ResumableEntry> {
-    let Some(snap) = snap else {
+    let source: Vec<&Session> = if !state.discovered.is_empty() {
+        state.discovered.iter().collect()
+    } else if let Some(snap) = snap {
+        snap.sessions.iter().collect()
+    } else {
         return Vec::new();
     };
     let q = state.query.trim().to_ascii_lowercase();
-    let mut out: Vec<ResumableEntry> = snap
-        .sessions
-        .iter()
+    let mut out: Vec<ResumableEntry> = source
+        .into_iter()
         .filter(|s| {
-            if let Some(hf) = &state.host_filter
-                && s.host.as_deref() != Some(hf.as_str())
-            {
-                return false;
+            if let Some(hf) = &state.host_filter {
+                match hf.as_str() {
+                    "__local__" => {
+                        if s.host.as_deref().is_some_and(|h| !h.is_empty()) {
+                            return false;
+                        }
+                    }
+                    "__remote__" => {
+                        if !s.host.as_deref().is_some_and(|h| !h.is_empty()) {
+                            return false;
+                        }
+                    }
+                    other => {
+                        if s.host.as_deref() != Some(other) {
+                            return false;
+                        }
+                    }
+                }
             }
             if q.is_empty() {
                 return true;
             }
             s.name.to_ascii_lowercase().contains(&q)
+                || s.display_name
+                    .as_deref()
+                    .is_some_and(|d| d.to_ascii_lowercase().contains(&q))
                 || s.id.to_ascii_lowercase().contains(&q)
                 || s.cwd.to_ascii_lowercase().contains(&q)
                 || s.claude_session_id
@@ -180,9 +204,15 @@ pub fn filter_resumable_sessions(
 }
 
 fn to_resumable(s: &Session) -> ResumableEntry {
+    let name = s
+        .display_name
+        .as_deref()
+        .filter(|d| !d.trim().is_empty())
+        .unwrap_or(&s.name)
+        .to_string();
     ResumableEntry {
         id: s.id.clone(),
-        name: s.name.clone(),
+        name,
         harness_name: s.harness_name.clone(),
         host: s.host.clone(),
         cwd: s.cwd.clone(),
@@ -215,6 +245,15 @@ pub enum ConfirmDialog {
         id: String,
         name: String,
         host: Option<String>,
+    },
+    ResumeLiveSession {
+        id: String,
+        name: String,
+        host: Option<String>,
+    },
+    DeleteJob {
+        id: String,
+        name: String,
     },
 }
 

@@ -183,6 +183,36 @@ pub fn build_harness_picker(state: &UiState) -> El {
         body = body.child(build_folder_chooser(state));
     }
 
+    if picker.worktree {
+        let branch_inp = text_input(
+            &state.picker_branch_edit,
+            TextStyle::new(11.5, 450.0).family(Family::Mono),
+        )
+        .key("hp-branch-input")
+        .label("Worktree branch name")
+        .w_full()
+        .single_line()
+        .placeholder(
+            "Optional branch name (auto-generated if empty)",
+            t.text_muted,
+        )
+        .color(t.text_primary)
+        .caret(t.accent, t.selected)
+        .on_edit(|ui: &mut UiState| &mut ui.picker_branch_edit)
+        .on_input_change(|ui: &mut UiState, _| {
+            ui.app.harness_picker.branch = ui.picker_branch_edit.text.clone();
+        });
+        body = body.child(section_label("Branch", t)).child(
+            el().w_full()
+                .px(9.0)
+                .py(6.0)
+                .radius(6.0)
+                .fill(t.window_bg)
+                .border(1.0, t.border)
+                .child(branch_inp),
+        );
+    }
+
     body = body.child(
         row()
             .w_full()
@@ -415,6 +445,22 @@ pub fn build_fanout_modal(state: &UiState) -> El {
             .child(inp)
     };
 
+    let dir_input = text_input(
+        &state.fanout_dir_edit,
+        TextStyle::new(11.5, 450.0).family(Family::Mono),
+    )
+    .key("fo-dir-input")
+    .label("Fan-out folder")
+    .w_full()
+    .single_line()
+    .placeholder("/path/to/repository", t.text_muted)
+    .color(t.text_primary)
+    .caret(t.accent, t.selected)
+    .on_edit(|ui: &mut UiState| &mut ui.fanout_dir_edit)
+    .on_input_change(|ui: &mut UiState, _| {
+        ui.app.fanout.dir = ui.fanout_dir_edit.text.clone();
+    });
+
     let body = col()
         .w_full()
         .padding(14.0)
@@ -428,6 +474,16 @@ pub fn build_fanout_modal(state: &UiState) -> El {
                 .fill(t.window_bg)
                 .border(1.0, t.border)
                 .child(name_input),
+        )
+        .child(section_label("Folder", t))
+        .child(
+            el().w_full()
+                .px(9.0)
+                .py(6.0)
+                .radius(6.0)
+                .fill(t.window_bg)
+                .border(1.0, t.border)
+                .child(dir_input),
         )
         .child(section_label("Harnesses", t))
         .child(har_row)
@@ -593,6 +649,7 @@ pub fn build_resume_browser(state: &UiState) -> El {
             );
         }
 
+        let entry_name = entry.name.clone();
         line = line.child(
             el().key(format!("res-go-{idx}"))
                 .role("button")
@@ -603,7 +660,9 @@ pub fn build_resume_browser(state: &UiState) -> El {
                 .fill(t.accent.alpha(0.22))
                 .hover(t.accent.alpha(0.36))
                 .cursor(Cursor::Pointer)
-                .on_press(move |ui: &mut UiState| ui.resume_session(&sid, host.clone()))
+                .on_press(move |ui: &mut UiState| {
+                    ui.request_resume_session(&sid, &entry_name, host.clone(), live);
+                })
                 .child(
                     text("Resume")
                         .font(TextStyle::new(11.0, 600.0))
@@ -614,10 +673,79 @@ pub fn build_resume_browser(state: &UiState) -> El {
         list = list.child(line);
     }
 
+    // Where filter pills (All, Local, Remote, plus each configured Remote host).
+    let hf = state.app.resume_browser.host_filter.as_deref();
+    let mut where_row = row()
+        .w_full()
+        .flex_wrap()
+        .center_y()
+        .gap(5.0)
+        .child(section_label("Where:", t))
+        .child(pill("res-wh-all", "All", hf.is_none(), t, |ui| {
+            ui.app.resume_browser.host_filter = None;
+        }))
+        .child(pill(
+            "res-wh-local",
+            "Local",
+            hf == Some("__local__"),
+            t,
+            |ui| {
+                ui.app.resume_browser.host_filter = Some("__local__".to_string());
+            },
+        ))
+        .child(pill(
+            "res-wh-remote",
+            "Remote",
+            hf == Some("__remote__"),
+            t,
+            |ui| {
+                ui.app.resume_browser.host_filter = Some("__remote__".to_string());
+            },
+        ));
+    if let Some(hosts) = state
+        .app
+        .snapshot
+        .as_ref()
+        .and_then(|s| s.remote_hosts.as_ref())
+    {
+        for (h_idx, h) in hosts.iter().take(4).enumerate() {
+            let hname = h.name.clone();
+            let active = hf == Some(hname.as_str());
+            where_row = where_row.child(
+                el().key(format!("res-wh-h-{h_idx}"))
+                    .role("button")
+                    .label(hname.clone())
+                    .px(8.0)
+                    .py(4.0)
+                    .radius(5.0)
+                    .fill(if active {
+                        t.accent.alpha(0.24)
+                    } else {
+                        t.surface
+                    })
+                    .hover(t.hover)
+                    .cursor(Cursor::Pointer)
+                    .on_press(move |ui: &mut UiState| {
+                        ui.app.resume_browser.host_filter = Some(hname.clone());
+                    })
+                    .child(
+                        text(h.name.clone())
+                            .font(TextStyle::new(11.0, 550.0))
+                            .color(if active {
+                                t.text_primary
+                            } else {
+                                t.text_secondary
+                            }),
+                    ),
+            );
+        }
+    }
+
     let body = col()
         .w_full()
         .padding(14.0)
         .gap(10.0)
+        .child(where_row)
         .child(
             el().w_full()
                 .px(9.0)
@@ -728,6 +856,28 @@ pub fn build_confirm_dialog(state: &UiState, dlg: &ConfirmDialog) -> El {
             .wrap(),
             "Take Over",
             false,
+        ),
+        ConfirmDialog::ResumeLiveSession { name, .. } => (
+            "Agent Is Currently Running",
+            text(format!(
+                "\"{name}\" is currently active in another process. Resuming it here may conflict with the running agent. Resume anyway?"
+            ))
+            .font(TextStyle::new(12.5, 400.0))
+            .color(t.text_secondary)
+            .wrap(),
+            "Resume Anyway",
+            true,
+        ),
+        ConfirmDialog::DeleteJob { name, .. } => (
+            "Delete Scheduled Job",
+            text(format!(
+                "Delete scheduled job \"{name}\"? Past sessions remain in your sidebar."
+            ))
+            .font(TextStyle::new(12.5, 400.0))
+            .color(t.text_secondary)
+            .wrap(),
+            "Delete Job",
+            true,
         ),
     };
 

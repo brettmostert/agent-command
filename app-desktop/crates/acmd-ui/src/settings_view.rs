@@ -370,6 +370,13 @@ fn build_general_section(state: &UiState) -> El {
                             |ui| ui.set_daemon_setting("archive.clear_after", json!("0")),
                         ))
                         .child(pill_btn(
+                            "clear-1",
+                            &format_clear_after_days(1),
+                            clear_days == 1,
+                            t,
+                            |ui| ui.set_daemon_setting("archive.clear_after", json!("24h")),
+                        ))
+                        .child(pill_btn(
                             "clear-7",
                             &format_clear_after_days(7),
                             clear_days == 7,
@@ -389,6 +396,13 @@ fn build_general_section(state: &UiState) -> El {
                             clear_days == 30,
                             t,
                             |ui| ui.set_daemon_setting("archive.clear_after", json!("720h")),
+                        ))
+                        .child(pill_btn(
+                            "clear-90",
+                            &format_clear_after_days(90),
+                            clear_days == 90,
+                            t,
+                            |ui| ui.set_daemon_setting("archive.clear_after", json!("2160h")),
                         )),
                 ),
         ))
@@ -454,7 +468,72 @@ fn build_harnesses_section(state: &UiState) -> El {
         .and_then(|s| s.harnesses.as_ref())
         .map_or(&[][..], Vec::as_slice);
 
-    let mut list = col().w_full().gap(8.0);
+    let mut list = col().w_full().gap(8.0).child(
+        row()
+            .w_full()
+            .center_y()
+            .gap(8.0)
+            .child(
+                text(format!("{} configured harnesses", harnesses.len()))
+                    .font(TextStyle::new(11.5, 500.0))
+                    .color(t.text_secondary),
+            )
+            .child(spacer())
+            .child(action_btn("har-add-toggle", "+ Add Harness", t, |ui| {
+                ui.harness_form_open = !ui.harness_form_open;
+                ui.editing_harness_id = None;
+            })),
+    );
+
+    if state.harness_form_open {
+        list = list.child(
+            col()
+                .key("har-add-form")
+                .w_full()
+                .padding(10.0)
+                .radius(6.0)
+                .gap(8.0)
+                .fill(t.surface)
+                .border(1.0, t.border_subtle)
+                .child(text_setting_row(
+                    "har-f-name",
+                    "Name",
+                    &state.harness_name_edit,
+                    "e.g. My Agent",
+                    t,
+                    |ui| &mut ui.harness_name_edit,
+                    |ui| ui.save_harness_form(),
+                ))
+                .child(text_setting_row(
+                    "har-f-cmd",
+                    "Command",
+                    &state.harness_cmd_edit,
+                    "e.g. claude",
+                    t,
+                    |ui| &mut ui.harness_cmd_edit,
+                    |ui| ui.save_harness_form(),
+                ))
+                .child(text_setting_row(
+                    "har-f-args",
+                    "Arguments",
+                    &state.harness_args_edit,
+                    "Optional flags",
+                    t,
+                    |ui| &mut ui.harness_args_edit,
+                    |ui| ui.save_harness_form(),
+                ))
+                .child(text_setting_row(
+                    "har-f-cfg",
+                    "Config folder",
+                    &state.harness_config_edit,
+                    "Optional config dir",
+                    t,
+                    |ui| &mut ui.harness_config_edit,
+                    |ui| ui.save_harness_form(),
+                )),
+        );
+    }
+
     if harnesses.is_empty() {
         list = list.child(
             text("No harnesses reported by acmd yet.")
@@ -473,51 +552,67 @@ fn build_harnesses_section(state: &UiState) -> El {
             } else {
                 t.text_muted
             };
-            list = list.child(
-                row()
-                    .key(format!("set-harness-{}", h.id))
-                    .w_full()
-                    .px(10.0)
-                    .py(8.0)
-                    .radius(6.0)
-                    .fill(t.surface)
-                    .center_y()
-                    .gap(10.0)
-                    .child(
-                        col()
-                            .grow(1.0)
-                            .min_w(0.0)
-                            .child(
-                                text(if h.title.is_empty() {
-                                    h.name.clone()
-                                } else {
-                                    h.title.clone()
-                                })
-                                .font(TextStyle::new(12.5, 600.0))
-                                .color(t.text_primary)
-                                .truncate()
-                                .shrink(),
-                            )
-                            .child(
-                                text(format!(
-                                    "{} · {}",
-                                    h.kind,
-                                    h.command.as_deref().unwrap_or(&h.id)
-                                ))
-                                .font(TextStyle::new(10.5, 450.0).family(Family::Mono))
-                                .color(t.text_muted)
-                                .truncate()
-                                .shrink(),
-                            ),
-                    )
-                    .child(
-                        el().px(7.0).py(2.0).radius(4.0).fill(t.elevated).child(
-                            text(status_txt)
-                                .font(TextStyle::new(10.5, 600.0))
-                                .color(status_col),
+            let hid_def = h.id.clone();
+            let hid_rm = h.id.clone();
+            let is_custom = h.r#type == "custom";
+            let mut hrow = row()
+                .key(format!("set-harness-{}", h.id))
+                .w_full()
+                .px(10.0)
+                .py(8.0)
+                .radius(6.0)
+                .fill(t.surface)
+                .center_y()
+                .gap(8.0)
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .child(
+                            text(if h.title.is_empty() {
+                                h.name.clone()
+                            } else {
+                                h.title.clone()
+                            })
+                            .font(TextStyle::new(12.5, 600.0))
+                            .color(t.text_primary)
+                            .truncate()
+                            .shrink(),
+                        )
+                        .child(
+                            text(format!(
+                                "{} · {}",
+                                h.kind,
+                                h.command.as_deref().unwrap_or(&h.id)
+                            ))
+                            .font(TextStyle::new(10.5, 450.0).family(Family::Mono))
+                            .color(t.text_muted)
+                            .truncate()
+                            .shrink(),
                         ),
+                )
+                .child(
+                    el().px(7.0).py(2.0).radius(4.0).fill(t.elevated).child(
+                        text(status_txt)
+                            .font(TextStyle::new(10.5, 600.0))
+                            .color(status_col),
                     ),
-            );
+                )
+                .child(action_btn(
+                    &format!("har-def-{}", h.id),
+                    "Make Default",
+                    t,
+                    move |ui| ui.set_daemon_setting("default_harness", json!(hid_def)),
+                ));
+            if is_custom {
+                hrow = hrow.child(action_btn(
+                    &format!("har-rm-{}", h.id),
+                    "Remove",
+                    t,
+                    move |ui| ui.remove_harness(&hid_rm),
+                ));
+            }
+            list = list.child(hrow);
         }
     }
 
@@ -589,16 +684,130 @@ fn build_notifications_section(state: &UiState) -> El {
                 },
             ))
             .child(
-                row().w_full().center_y().gap(8.0).child(
-                    text(format!(
-                        "Minimum run time before Done alert: {} · Cooldown: {} · Sound: {}",
-                        v.notify_done_min_duration, v.notify_cooldown, v.notify_sound
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(6.0)
+                    .child(
+                        text("Min run before Done alert")
+                            .font(TextStyle::new(12.0, 550.0))
+                            .color(t.text_primary),
+                    )
+                    .child(spacer())
+                    .child(pill_btn(
+                        "n-min-0",
+                        "Always",
+                        v.notify_done_min_duration == "0s",
+                        t,
+                        |ui| {
+                            ui.set_daemon_setting("notify.done_min_duration", json!("0s"));
+                        },
                     ))
-                    .font(TextStyle::new(11.0, 450.0))
-                    .color(t.text_muted)
-                    .truncate()
-                    .shrink(),
-                ),
+                    .child(pill_btn(
+                        "n-min-10",
+                        "10s",
+                        v.notify_done_min_duration == "10s",
+                        t,
+                        |ui| {
+                            ui.set_daemon_setting("notify.done_min_duration", json!("10s"));
+                        },
+                    ))
+                    .child(pill_btn(
+                        "n-min-30",
+                        "30s",
+                        v.notify_done_min_duration == "30s",
+                        t,
+                        |ui| {
+                            ui.set_daemon_setting("notify.done_min_duration", json!("30s"));
+                        },
+                    ))
+                    .child(pill_btn(
+                        "n-min-60",
+                        "1m",
+                        v.notify_done_min_duration == "1m",
+                        t,
+                        |ui| {
+                            ui.set_daemon_setting("notify.done_min_duration", json!("1m"));
+                        },
+                    )),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(6.0)
+                    .child(
+                        text("Cooldown")
+                            .font(TextStyle::new(12.0, 550.0))
+                            .color(t.text_primary),
+                    )
+                    .child(spacer())
+                    .child(pill_btn(
+                        "n-cd-0",
+                        "None",
+                        v.notify_cooldown == "0s",
+                        t,
+                        |ui| {
+                            ui.set_daemon_setting("notify.cooldown", json!("0s"));
+                        },
+                    ))
+                    .child(pill_btn(
+                        "n-cd-20",
+                        "20s",
+                        v.notify_cooldown == "20s",
+                        t,
+                        |ui| {
+                            ui.set_daemon_setting("notify.cooldown", json!("20s"));
+                        },
+                    ))
+                    .child(pill_btn(
+                        "n-cd-60",
+                        "1m",
+                        v.notify_cooldown == "1m",
+                        t,
+                        |ui| {
+                            ui.set_daemon_setting("notify.cooldown", json!("1m"));
+                        },
+                    ))
+                    .child(pill_btn(
+                        "n-cd-300",
+                        "5m",
+                        v.notify_cooldown == "5m",
+                        t,
+                        |ui| {
+                            ui.set_daemon_setting("notify.cooldown", json!("5m"));
+                        },
+                    )),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(6.0)
+                    .child(
+                        text("Notification sound")
+                            .font(TextStyle::new(12.0, 550.0))
+                            .color(t.text_primary),
+                    )
+                    .child(spacer())
+                    .child(pill_btn(
+                        "n-snd-def",
+                        "Default",
+                        v.notify_sound != "none",
+                        t,
+                        |ui| {
+                            ui.set_daemon_setting("notify.sound", json!("default"));
+                        },
+                    ))
+                    .child(pill_btn(
+                        "n-snd-none",
+                        "Silent",
+                        v.notify_sound == "none",
+                        t,
+                        |ui| {
+                            ui.set_daemon_setting("notify.sound", json!("none"));
+                        },
+                    )),
             ),
     )
 }
@@ -608,77 +817,116 @@ fn build_popup_section(state: &UiState) -> El {
     let style = state.app.popup.style;
     let opens = state.app.popup.opens;
 
-    section_card(
-        "Reply Popup",
-        t,
-        col()
-            .w_full()
-            .gap(12.0)
-            .child(
-                row()
-                    .w_full()
-                    .center_y()
-                    .gap(8.0)
-                    .child(
-                        text("Popup style")
-                            .font(TextStyle::new(12.5, 600.0))
-                            .color(t.text_primary),
-                    )
-                    .child(spacer())
-                    .child(pill_btn(
-                        "popup-style-win",
-                        "Floating Window",
-                        style == PopupStyle::Window,
-                        t,
-                        |ui| {
-                            if ui.app.popup.style != PopupStyle::Window {
-                                ui.toggle_popup_style();
-                            }
-                        },
-                    ))
-                    .child(pill_btn(
-                        "popup-style-ovr",
-                        "Dimmed Overlay",
-                        style == PopupStyle::Overlay,
-                        t,
-                        |ui| {
-                            if ui.app.popup.style != PopupStyle::Overlay {
-                                ui.toggle_popup_style();
-                            }
-                        },
-                    )),
-            )
-            .child(
-                row()
-                    .w_full()
-                    .center_y()
-                    .gap(8.0)
-                    .child(
-                        text("Auto-open policy")
-                            .font(TextStyle::new(12.5, 600.0))
-                            .color(t.text_primary),
-                    )
-                    .child(spacer())
-                    .child(action_btn(
-                        "popup-opens-cycle",
-                        match opens {
-                            PopupOpens::NeedsYou => "When needing you",
-                            PopupOpens::Everything => "Everything",
-                            PopupOpens::Never => "Never (manual)",
-                        },
-                        t,
-                        |ui| ui.cycle_popup_opens(),
-                    )),
-            )
-            .child(toggle_row(
-                "popup-auto-read",
-                "Auto Read Aloud on incoming popup",
-                "Speaks new questions when the Reply Popup opens (where Read Aloud is supported).",
-                state.app.popup.auto_read_aloud,
-                t,
-                |ui| ui.toggle_auto_read_aloud(),
-            )),
-    )
+    let mut content = col()
+        .w_full()
+        .gap(12.0)
+        .child(toggle_row(
+            "popup-master-on",
+            "Reply popup",
+            "Automatically pop up when an agent needs your reply while the window is in the background.",
+            state.app.popup.enabled,
+            t,
+            |ui| ui.toggle_popup_enabled(),
+        ))
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(8.0)
+                .child(
+                    text("Popup style")
+                        .font(TextStyle::new(12.5, 600.0))
+                        .color(t.text_primary),
+                )
+                .child(spacer())
+                .child(pill_btn(
+                    "popup-style-win",
+                    PopupStyle::Window.label(),
+                    style == PopupStyle::Window,
+                    t,
+                    |ui| {
+                        if ui.app.popup.style != PopupStyle::Window {
+                            ui.toggle_popup_style();
+                        }
+                    },
+                ))
+                .child(pill_btn(
+                    "popup-style-ovr",
+                    PopupStyle::Overlay.label(),
+                    style == PopupStyle::Overlay,
+                    t,
+                    |ui| {
+                        if ui.app.popup.style != PopupStyle::Overlay {
+                            ui.toggle_popup_style();
+                        }
+                    },
+                )),
+        )
+        .child(
+            col()
+                .w_full()
+                .gap(6.0)
+                .child(
+                    text("Opens for")
+                        .font(TextStyle::new(12.5, 600.0))
+                        .color(t.text_primary),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .flex_wrap()
+                        .gap(6.0)
+                        .child(pill_btn(
+                            "popup-opens-needs",
+                            PopupOpens::NeedsYou.label(),
+                            opens == PopupOpens::NeedsYou,
+                            t,
+                            |ui| {
+                                ui.app.popup.opens = PopupOpens::NeedsYou;
+                                ui.app.prefs.popup_opens = PopupOpens::NeedsYou;
+                                ui.save_prefs();
+                                ui.send_daemon_op("client.profile.set", json!({ "popup_opens": "needs_you" }));
+                            },
+                        ))
+                        .child(pill_btn(
+                            "popup-opens-all",
+                            PopupOpens::Everything.label(),
+                            opens == PopupOpens::Everything,
+                            t,
+                            |ui| {
+                                ui.app.popup.opens = PopupOpens::Everything;
+                                ui.app.prefs.popup_opens = PopupOpens::Everything;
+                                ui.save_prefs();
+                                ui.send_daemon_op("client.profile.set", json!({ "popup_opens": "everything" }));
+                            },
+                        ))
+                        .child(pill_btn(
+                            "popup-opens-never",
+                            PopupOpens::Never.label(),
+                            opens == PopupOpens::Never,
+                            t,
+                            |ui| {
+                                ui.app.popup.opens = PopupOpens::Never;
+                                ui.app.prefs.popup_opens = PopupOpens::Never;
+                                ui.save_prefs();
+                                ui.send_daemon_op("client.profile.set", json!({ "popup_opens": "never" }));
+                            },
+                        )),
+                ),
+        );
+
+    if state.app.speech.is_enabled() {
+        content = content.child(toggle_row(
+            "popup-auto-read",
+            "Read messages aloud in the popup",
+            "Speaks new messages when the Reply Popup opens.",
+            state.app.popup.auto_read_aloud,
+            t,
+            |ui| ui.toggle_auto_read_aloud(),
+        ));
+    }
+
+    section_card("Reply Popup", t, content)
 }
 
 fn build_speech_section(state: &UiState) -> El {
@@ -688,32 +936,51 @@ fn build_speech_section(state: &UiState) -> El {
     let voice = &state.app.settings.values.speech_voice;
     let speed = state.app.settings.values.speech_speed;
 
-    let mut content = col().w_full().gap(10.0).child(
-        row()
-            .w_full()
-            .center_y()
-            .gap(8.0)
-            .child(
-                text(if !supported {
-                    "Read Aloud is not available on this OS yet (tracked in Follow-up 2)."
-                } else if sp.installed {
-                    "Read Aloud engine is installed and ready."
-                } else {
-                    "Read Aloud engine is not installed yet."
-                })
-                .font(TextStyle::new(12.0, 500.0))
-                .color(if supported {
-                    t.text_primary
-                } else {
-                    t.text_muted
-                })
-                .truncate()
-                .shrink(),
-            )
-            .child(spacer()),
-    );
+    let mut content = col().w_full().gap(10.0).child(toggle_row(
+        "speech-master-on",
+        "Read aloud",
+        if !supported {
+            "Read Aloud is not available on this OS yet (tracked in Follow-up 2)."
+        } else if sp.installing.unwrap_or(false) {
+            "Downloading and setting up the Read Aloud voice model…"
+        } else if sp.installed {
+            "Read Aloud engine is installed and ready."
+        } else {
+            "Enable Read Aloud to download the voice engine automatically."
+        },
+        sp.enabled,
+        t,
+        |ui| ui.toggle_speech_enabled(),
+    ));
 
-    if supported && !sp.installed {
+    if let Some(err) = state
+        .app
+        .speech
+        .failure
+        .as_deref()
+        .or(sp.failure.as_deref())
+    {
+        content = content.child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(8.0)
+                .child(
+                    text(format!("⚠ {err}"))
+                        .font(TextStyle::new(11.5, 550.0))
+                        .color(t.status_waiting)
+                        .truncate()
+                        .shrink(),
+                )
+                .child(spacer())
+                .child(action_btn("speech-retry", "Try Again", t, |ui| {
+                    ui.app.speech.failure = None;
+                    ui.send_daemon_op("speech.install", json!({}));
+                })),
+        );
+    }
+
+    if supported && !sp.installed && !sp.installing.unwrap_or(false) {
         content = content.child(action_btn(
             "speech-install-btn",
             "Install Read Aloud Engine",
@@ -722,28 +989,57 @@ fn build_speech_section(state: &UiState) -> El {
         ));
     }
 
+    // Voice selector from daemon `settings.voices` suggestions.
+    if !state.app.settings.voices.is_empty() {
+        let mut voice_pills = row().w_full().flex_wrap().gap(5.0);
+        for (v_idx, vname) in state.app.settings.voices.iter().take(12).enumerate() {
+            let v_val = vname.clone();
+            let active = voice == vname;
+            voice_pills = voice_pills.child(pill_btn(
+                &format!("speech-voice-{v_idx}"),
+                vname,
+                active,
+                t,
+                move |ui| ui.set_daemon_setting("speech.voice", json!(v_val)),
+            ));
+        }
+        content = content.child(
+            col()
+                .w_full()
+                .gap(5.0)
+                .child(
+                    text(format!("Voice ({voice})"))
+                        .font(TextStyle::new(12.0, 600.0))
+                        .color(t.text_primary),
+                )
+                .child(voice_pills),
+        );
+    }
+
     content = content
         .child(
             row()
                 .w_full()
                 .center_y()
-                .gap(8.0)
+                .gap(6.0)
                 .child(
-                    text(format!("Voice: {voice}"))
-                        .font(TextStyle::new(12.0, 500.0))
-                        .color(t.text_secondary)
-                        .truncate()
-                        .shrink(),
-                )
-                .child(spacer())
-                .child(
-                    text(format!("Speed: {speed:.1}x"))
+                    text(format!("Speed: {speed:.1}×"))
                         .font(TextStyle::new(12.0, 600.0))
                         .color(t.text_primary),
                 )
+                .child(spacer())
+                .child(pill_btn(
+                    "speed-08",
+                    "0.8×",
+                    (speed - 0.8).abs() < 0.05,
+                    t,
+                    |ui| {
+                        ui.set_daemon_setting("speech.speed", json!(0.8));
+                    },
+                ))
                 .child(pill_btn(
                     "speed-10",
-                    "1.0x",
+                    "1.0×",
                     (speed - 1.0).abs() < 0.05,
                     t,
                     |ui| {
@@ -752,7 +1048,7 @@ fn build_speech_section(state: &UiState) -> El {
                 ))
                 .child(pill_btn(
                     "speed-12",
-                    "1.2x",
+                    "1.2×",
                     (speed - 1.2).abs() < 0.05,
                     t,
                     |ui| {
@@ -761,15 +1057,24 @@ fn build_speech_section(state: &UiState) -> El {
                 ))
                 .child(pill_btn(
                     "speed-15",
-                    "1.5x",
+                    "1.5×",
                     (speed - 1.5).abs() < 0.05,
                     t,
                     |ui| {
                         ui.set_daemon_setting("speech.speed", json!(1.5));
                     },
+                ))
+                .child(pill_btn(
+                    "speed-18",
+                    "1.8×",
+                    (speed - 1.8).abs() < 0.05,
+                    t,
+                    |ui| {
+                        ui.set_daemon_setting("speech.speed", json!(1.8));
+                    },
                 )),
         )
-        .child(action_btn("speech-test-btn", "Test Voice", t, |ui| {
+        .child(action_btn("speech-test-btn", "Play a Sample", t, |ui| {
             ui.speak_text("Agent Command Read Aloud is ready.");
         }));
 
@@ -891,18 +1196,58 @@ fn build_remote_section(state: &UiState) -> El {
                         ui.set_daemon_setting("remote.new_sessions_remote", json!(next));
                     },
                 ))
-                .child(row().w_full().gap(8.0).center_y().child(text_setting_row(
-                    "rem-listen-addr",
-                    "Listen address",
-                    &state.settings_host_listen_edit,
-                    "localhost or 0.0.0.0",
+                .child(
+                    row()
+                        .w_full()
+                        .center_y()
+                        .gap(6.0)
+                        .child(
+                            text("Listen on")
+                                .font(TextStyle::new(12.0, 550.0))
+                                .color(t.text_primary),
+                        )
+                        .child(spacer())
+                        .child(pill_btn(
+                            "rem-listen-local",
+                            "Localhost",
+                            vals.host_listen == "localhost",
+                            t,
+                            |ui| ui.set_daemon_setting("remote.host.listen", json!("localhost")),
+                        ))
+                        .child(pill_btn(
+                            "rem-listen-all",
+                            "All interfaces",
+                            vals.host_listen == "all" || vals.host_listen == "0.0.0.0",
+                            t,
+                            |ui| ui.set_daemon_setting("remote.host.listen", json!("all")),
+                        )),
+                )
+                .child(text_setting_row(
+                    "rem-host-port",
+                    "Port",
+                    &state.settings_host_port_edit,
+                    "7433",
                     t,
-                    |ui| &mut ui.settings_host_listen_edit,
+                    |ui| &mut ui.settings_host_port_edit,
                     |ui| {
-                        let v = ui.settings_host_listen_edit.text.trim().to_string();
-                        ui.set_daemon_setting("remote.host.listen", json!(v));
+                        if let Ok(port) = ui.settings_host_port_edit.text.trim().parse::<i64>() {
+                            ui.set_daemon_setting("remote.host.port", json!(port));
+                        } else {
+                            ui.toast = Some("Port must be a valid integer".to_string());
+                        }
                     },
-                ))),
+                ))
+                .child(toggle_row(
+                    "rem-port-fallback",
+                    "Pick another port if busy",
+                    "Controls remote.host.port_fallback when the configured port is in use.",
+                    vals.host_port_fallback,
+                    t,
+                    |ui| {
+                        let next = !ui.app.settings.values.host_port_fallback;
+                        ui.set_daemon_setting("remote.host.port_fallback", json!(next));
+                    },
+                )),
         ))
         // 2. Identity & Certs
         .child(section_card(
@@ -1000,6 +1345,63 @@ fn build_remote_section(state: &UiState) -> El {
             );
         }
     }
+    let fixed_shortcuts = [
+        (
+            "Quit Agent Command",
+            if state.app.keymap.is_macos() {
+                "⌘Q"
+            } else {
+                "Ctrl+Q"
+            },
+        ),
+        (
+            "Copy",
+            if state.app.keymap.is_macos() {
+                "⌘C"
+            } else {
+                "Ctrl+Shift+C"
+            },
+        ),
+        (
+            "Paste",
+            if state.app.keymap.is_macos() {
+                "⌘V"
+            } else {
+                "Ctrl+Shift+V"
+            },
+        ),
+        (
+            "Clear Screen",
+            if state.app.keymap.is_macos() {
+                "⌘K"
+            } else {
+                "Ctrl+L"
+            },
+        ),
+    ];
+    let mut fixed_rows = col().w_full().gap(4.0);
+    for (lbl, sc) in fixed_shortcuts {
+        fixed_rows = fixed_rows.child(
+            row()
+                .w_full()
+                .px(8.0)
+                .py(4.0)
+                .center_y()
+                .child(
+                    text(lbl)
+                        .font(TextStyle::new(12.0, 450.0))
+                        .color(t.text_secondary),
+                )
+                .child(spacer())
+                .child(
+                    text(sc)
+                        .font(TextStyle::new(11.0, 550.0).family(Family::Mono))
+                        .color(t.text_muted),
+                ),
+        );
+    }
+    page = page.child(section_card("Can't be changed here", t, fixed_rows));
+
     page = page.child(section_card(
         &format!("Pending Requests ({})", rs.pending_requests.len()),
         t,
@@ -1070,6 +1472,63 @@ fn build_remote_section(state: &UiState) -> El {
             );
         }
     }
+    let fixed_shortcuts = [
+        (
+            "Quit Agent Command",
+            if state.app.keymap.is_macos() {
+                "⌘Q"
+            } else {
+                "Ctrl+Q"
+            },
+        ),
+        (
+            "Copy",
+            if state.app.keymap.is_macos() {
+                "⌘C"
+            } else {
+                "Ctrl+Shift+C"
+            },
+        ),
+        (
+            "Paste",
+            if state.app.keymap.is_macos() {
+                "⌘V"
+            } else {
+                "Ctrl+Shift+V"
+            },
+        ),
+        (
+            "Clear Screen",
+            if state.app.keymap.is_macos() {
+                "⌘K"
+            } else {
+                "Ctrl+L"
+            },
+        ),
+    ];
+    let mut fixed_rows = col().w_full().gap(4.0);
+    for (lbl, sc) in fixed_shortcuts {
+        fixed_rows = fixed_rows.child(
+            row()
+                .w_full()
+                .px(8.0)
+                .py(4.0)
+                .center_y()
+                .child(
+                    text(lbl)
+                        .font(TextStyle::new(12.0, 450.0))
+                        .color(t.text_secondary),
+                )
+                .child(spacer())
+                .child(
+                    text(sc)
+                        .font(TextStyle::new(11.0, 550.0).family(Family::Mono))
+                        .color(t.text_muted),
+                ),
+        );
+    }
+    page = page.child(section_card("Can't be changed here", t, fixed_rows));
+
     page = page.child(section_card(
         "Authorized & Connected Clients",
         t,
@@ -1151,6 +1610,63 @@ fn build_remote_section(state: &UiState) -> El {
                 )),
         );
     }
+    let fixed_shortcuts = [
+        (
+            "Quit Agent Command",
+            if state.app.keymap.is_macos() {
+                "⌘Q"
+            } else {
+                "Ctrl+Q"
+            },
+        ),
+        (
+            "Copy",
+            if state.app.keymap.is_macos() {
+                "⌘C"
+            } else {
+                "Ctrl+Shift+C"
+            },
+        ),
+        (
+            "Paste",
+            if state.app.keymap.is_macos() {
+                "⌘V"
+            } else {
+                "Ctrl+Shift+V"
+            },
+        ),
+        (
+            "Clear Screen",
+            if state.app.keymap.is_macos() {
+                "⌘K"
+            } else {
+                "Ctrl+L"
+            },
+        ),
+    ];
+    let mut fixed_rows = col().w_full().gap(4.0);
+    for (lbl, sc) in fixed_shortcuts {
+        fixed_rows = fixed_rows.child(
+            row()
+                .w_full()
+                .px(8.0)
+                .py(4.0)
+                .center_y()
+                .child(
+                    text(lbl)
+                        .font(TextStyle::new(12.0, 450.0))
+                        .color(t.text_secondary),
+                )
+                .child(spacer())
+                .child(
+                    text(sc)
+                        .font(TextStyle::new(11.0, 550.0).family(Family::Mono))
+                        .color(t.text_muted),
+                ),
+        );
+    }
+    page = page.child(section_card("Can't be changed here", t, fixed_rows));
+
     page = page.child(section_card("Tailscale", t, ts_col));
 
     // 6. Known Hosts
@@ -1289,6 +1805,63 @@ fn build_remote_section(state: &UiState) -> El {
         );
     }
 
+    let fixed_shortcuts = [
+        (
+            "Quit Agent Command",
+            if state.app.keymap.is_macos() {
+                "⌘Q"
+            } else {
+                "Ctrl+Q"
+            },
+        ),
+        (
+            "Copy",
+            if state.app.keymap.is_macos() {
+                "⌘C"
+            } else {
+                "Ctrl+Shift+C"
+            },
+        ),
+        (
+            "Paste",
+            if state.app.keymap.is_macos() {
+                "⌘V"
+            } else {
+                "Ctrl+Shift+V"
+            },
+        ),
+        (
+            "Clear Screen",
+            if state.app.keymap.is_macos() {
+                "⌘K"
+            } else {
+                "Ctrl+L"
+            },
+        ),
+    ];
+    let mut fixed_rows = col().w_full().gap(4.0);
+    for (lbl, sc) in fixed_shortcuts {
+        fixed_rows = fixed_rows.child(
+            row()
+                .w_full()
+                .px(8.0)
+                .py(4.0)
+                .center_y()
+                .child(
+                    text(lbl)
+                        .font(TextStyle::new(12.0, 450.0))
+                        .color(t.text_secondary),
+                )
+                .child(spacer())
+                .child(
+                    text(sc)
+                        .font(TextStyle::new(11.0, 550.0).family(Family::Mono))
+                        .color(t.text_muted),
+                ),
+        );
+    }
+    page = page.child(section_card("Can't be changed here", t, fixed_rows));
+
     page.child(section_card("Known Hosts", t, hosts_col))
 }
 
@@ -1357,7 +1930,16 @@ fn build_appearance_section(state: &UiState) -> El {
                     }))
                     .child(action_btn("font-larger", "A+", t, |ui| {
                         ui.adjust_font_size(1.0);
-                    })),
+                    }))
+                    .child(action_btn(
+                        "appearance-defaults",
+                        "Use the Defaults",
+                        t,
+                        |ui| {
+                            ui.set_font_size(13.0);
+                            ui.apply_theme(crate::theme::BUILTIN_THEME_NAME, true);
+                        },
+                    )),
             ),
     )
 }
@@ -1402,6 +1984,63 @@ fn build_keyboard_section(state: &UiState) -> El {
 
     if let Some(clash) = &state.app.shortcuts.clash {
         let names: Vec<&str> = clash.others.iter().map(|a| a.label()).collect();
+        let fixed_shortcuts = [
+            (
+                "Quit Agent Command",
+                if state.app.keymap.is_macos() {
+                    "⌘Q"
+                } else {
+                    "Ctrl+Q"
+                },
+            ),
+            (
+                "Copy",
+                if state.app.keymap.is_macos() {
+                    "⌘C"
+                } else {
+                    "Ctrl+Shift+C"
+                },
+            ),
+            (
+                "Paste",
+                if state.app.keymap.is_macos() {
+                    "⌘V"
+                } else {
+                    "Ctrl+Shift+V"
+                },
+            ),
+            (
+                "Clear Screen",
+                if state.app.keymap.is_macos() {
+                    "⌘K"
+                } else {
+                    "Ctrl+L"
+                },
+            ),
+        ];
+        let mut fixed_rows = col().w_full().gap(4.0);
+        for (lbl, sc) in fixed_shortcuts {
+            fixed_rows = fixed_rows.child(
+                row()
+                    .w_full()
+                    .px(8.0)
+                    .py(4.0)
+                    .center_y()
+                    .child(
+                        text(lbl)
+                            .font(TextStyle::new(12.0, 450.0))
+                            .color(t.text_secondary),
+                    )
+                    .child(spacer())
+                    .child(
+                        text(sc)
+                            .font(TextStyle::new(11.0, 550.0).family(Family::Mono))
+                            .color(t.text_muted),
+                    ),
+            );
+        }
+        page = page.child(section_card("Can't be changed here", t, fixed_rows));
+
         page = page.child(
             row()
                 .key("shortcuts-clash-banner")
@@ -1518,8 +2157,122 @@ fn build_keyboard_section(state: &UiState) -> El {
             }
             rows = rows.child(r);
         }
+        let fixed_shortcuts = [
+            (
+                "Quit Agent Command",
+                if state.app.keymap.is_macos() {
+                    "⌘Q"
+                } else {
+                    "Ctrl+Q"
+                },
+            ),
+            (
+                "Copy",
+                if state.app.keymap.is_macos() {
+                    "⌘C"
+                } else {
+                    "Ctrl+Shift+C"
+                },
+            ),
+            (
+                "Paste",
+                if state.app.keymap.is_macos() {
+                    "⌘V"
+                } else {
+                    "Ctrl+Shift+V"
+                },
+            ),
+            (
+                "Clear Screen",
+                if state.app.keymap.is_macos() {
+                    "⌘K"
+                } else {
+                    "Ctrl+L"
+                },
+            ),
+        ];
+        let mut fixed_rows = col().w_full().gap(4.0);
+        for (lbl, sc) in fixed_shortcuts {
+            fixed_rows = fixed_rows.child(
+                row()
+                    .w_full()
+                    .px(8.0)
+                    .py(4.0)
+                    .center_y()
+                    .child(
+                        text(lbl)
+                            .font(TextStyle::new(12.0, 450.0))
+                            .color(t.text_secondary),
+                    )
+                    .child(spacer())
+                    .child(
+                        text(sc)
+                            .font(TextStyle::new(11.0, 550.0).family(Family::Mono))
+                            .color(t.text_muted),
+                    ),
+            );
+        }
+        page = page.child(section_card("Can't be changed here", t, fixed_rows));
+
         page = page.child(section_card(sec.title(), t, rows));
     }
+
+    let fixed_shortcuts = [
+        (
+            "Quit Agent Command",
+            if state.app.keymap.is_macos() {
+                "⌘Q"
+            } else {
+                "Ctrl+Q"
+            },
+        ),
+        (
+            "Copy",
+            if state.app.keymap.is_macos() {
+                "⌘C"
+            } else {
+                "Ctrl+Shift+C"
+            },
+        ),
+        (
+            "Paste",
+            if state.app.keymap.is_macos() {
+                "⌘V"
+            } else {
+                "Ctrl+Shift+V"
+            },
+        ),
+        (
+            "Clear Screen",
+            if state.app.keymap.is_macos() {
+                "⌘K"
+            } else {
+                "Ctrl+L"
+            },
+        ),
+    ];
+    let mut fixed_rows = col().w_full().gap(4.0);
+    for (lbl, sc) in fixed_shortcuts {
+        fixed_rows = fixed_rows.child(
+            row()
+                .w_full()
+                .px(8.0)
+                .py(4.0)
+                .center_y()
+                .child(
+                    text(lbl)
+                        .font(TextStyle::new(12.0, 450.0))
+                        .color(t.text_secondary),
+                )
+                .child(spacer())
+                .child(
+                    text(sc)
+                        .font(TextStyle::new(11.0, 550.0).family(Family::Mono))
+                        .color(t.text_muted),
+                ),
+        );
+    }
+    page = page.child(section_card("Can't be changed here", t, fixed_rows));
 
     page
 }
@@ -1534,67 +2287,68 @@ fn build_editor_section(state: &UiState) -> El {
             .w_full()
             .gap(10.0)
             .child(
-                row()
+                col()
                     .w_full()
-                    .center_y()
                     .gap(6.0)
                     .child(
                         text("Preset")
                             .font(TextStyle::new(12.5, 600.0))
                             .color(t.text_primary),
                     )
-                    .child(spacer())
-                    .child(pill_btn(
-                        "ed-auto",
-                        "Auto",
-                        v.editor_preset.is_empty(),
-                        t,
-                        |ui| {
-                            ui.set_daemon_setting("editor.preset", json!(""));
-                        },
-                    ))
-                    .child(pill_btn(
-                        "ed-code",
-                        "VS Code",
-                        v.editor_preset == "code",
-                        t,
-                        |ui| {
-                            ui.set_daemon_setting("editor.preset", json!("code"));
-                        },
-                    ))
-                    .child(pill_btn(
-                        "ed-cursor",
-                        "Cursor",
-                        v.editor_preset == "cursor",
-                        t,
-                        |ui| {
-                            ui.set_daemon_setting("editor.preset", json!("cursor"));
-                        },
-                    ))
-                    .child(pill_btn(
-                        "ed-zed",
-                        "Zed",
-                        v.editor_preset == "zed",
-                        t,
-                        |ui| {
-                            ui.set_daemon_setting("editor.preset", json!("zed"));
-                        },
-                    ))
-                    .child(pill_btn(
-                        "ed-nvim",
-                        "Neovim",
-                        v.editor_preset == "nvim",
-                        t,
-                        |ui| {
-                            ui.set_daemon_setting("editor.preset", json!("nvim"));
-                        },
-                    )),
+                    .child(
+                        row()
+                            .w_full()
+                            .flex_wrap()
+                            .gap(6.0)
+                            .child(pill_btn(
+                                "ed-ask",
+                                "Ask the first time",
+                                v.editor_preset.is_empty(),
+                                t,
+                                |ui| ui.set_daemon_setting("editor.preset", json!("")),
+                            ))
+                            .child(pill_btn(
+                                "ed-vscode",
+                                "VS Code",
+                                v.editor_preset == "vscode",
+                                t,
+                                |ui| ui.set_daemon_setting("editor.preset", json!("vscode")),
+                            ))
+                            .child(pill_btn(
+                                "ed-cursor",
+                                "Cursor",
+                                v.editor_preset == "cursor",
+                                t,
+                                |ui| ui.set_daemon_setting("editor.preset", json!("cursor")),
+                            ))
+                            .child(pill_btn(
+                                "ed-zed",
+                                "Zed",
+                                v.editor_preset == "zed",
+                                t,
+                                |ui| ui.set_daemon_setting("editor.preset", json!("zed")),
+                            ))
+                            .child(pill_btn(
+                                "ed-idea",
+                                "IntelliJ IDEA",
+                                v.editor_preset == "idea",
+                                t,
+                                |ui| ui.set_daemon_setting("editor.preset", json!("idea")),
+                            ))
+                            .child(pill_btn(
+                                "ed-custom",
+                                "Custom",
+                                v.editor_preset == "custom",
+                                t,
+                                |ui| ui.set_daemon_setting("editor.preset", json!("custom")),
+                            )),
+                    ),
             )
             .child(text_setting_row(
                 "set-editor-cmd",
                 "Custom command",
                 &state.settings_editor_cmd_edit,
-                "e.g. code --reuse-window",
+                "e.g. code {path} (placeholders: {path}, {file}, {line})",
                 t,
                 |ui| &mut ui.settings_editor_cmd_edit,
                 |ui| {
@@ -1608,12 +2362,9 @@ fn build_editor_section(state: &UiState) -> El {
                     .center_y()
                     .gap(8.0)
                     .child(
-                        text(format!(
-                            "Run in: {} · Target: {}",
-                            v.editor_run_in, v.editor_target
-                        ))
-                        .font(TextStyle::new(11.5, 450.0))
-                        .color(t.text_muted),
+                        text("Run in")
+                            .font(TextStyle::new(12.0, 550.0))
+                            .color(t.text_primary),
                     )
                     .child(spacer())
                     .child(pill_btn(
@@ -1624,11 +2375,37 @@ fn build_editor_section(state: &UiState) -> El {
                         |ui| ui.set_daemon_setting("editor.run_in", json!("background")),
                     ))
                     .child(pill_btn(
-                        "ed-run-term",
-                        "Terminal",
-                        v.editor_run_in == "terminal",
+                        "ed-run-tab",
+                        "Terminal tab",
+                        v.editor_run_in == "tab",
                         t,
-                        |ui| ui.set_daemon_setting("editor.run_in", json!("terminal")),
+                        |ui| ui.set_daemon_setting("editor.run_in", json!("tab")),
+                    )),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(8.0)
+                    .child(
+                        text("Open folder")
+                            .font(TextStyle::new(12.0, 550.0))
+                            .color(t.text_primary),
+                    )
+                    .child(spacer())
+                    .child(pill_btn(
+                        "ed-tgt-cwd",
+                        "Session folder",
+                        v.editor_target != "git_root",
+                        t,
+                        |ui| ui.set_daemon_setting("editor.target", json!("cwd")),
+                    ))
+                    .child(pill_btn(
+                        "ed-tgt-git",
+                        "Git root",
+                        v.editor_target == "git_root",
+                        t,
+                        |ui| ui.set_daemon_setting("editor.target", json!("git_root")),
                     )),
             ),
     )
@@ -1641,93 +2418,189 @@ fn build_web_section(state: &UiState) -> El {
     let url = web
         .and_then(|w| w.url.as_deref())
         .unwrap_or("Not listening");
+    let url_open = web.and_then(|w| w.url.clone());
+    let url_copy = url_open.clone();
+    let port = web.map_or(v.web_port, |w| w.port);
 
-    section_card(
-        "Local Web UI Server",
+    let mut content = col().w_full().gap(10.0).child(toggle_row(
+        "set-web-enabled",
+        "Serve Web UI on localhost",
+        &format!("URL: {url}"),
+        web.map_or(v.web_enabled, |w| w.enabled),
         t,
-        col()
-            .w_full()
-            .gap(10.0)
-            .child(toggle_row(
-                "set-web-enabled",
-                "Serve Web UI on localhost",
-                &format!("URL: {url}"),
-                web.map_or(v.web_enabled, |w| w.enabled),
-                t,
-                |ui| {
-                    let next = !ui.app.settings.values.web_enabled;
-                    ui.set_daemon_setting("web.enabled", json!(next));
-                },
+        |ui| {
+            let next = !ui.app.settings.values.web_enabled;
+            ui.set_daemon_setting("web.enabled", json!(next));
+        },
+    ));
+
+    if let (Some(u_open), Some(u_copy)) = (url_open, url_copy) {
+        content = content.child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(8.0)
+                .child(
+                    text(u_open.clone())
+                        .font(TextStyle::new(11.5, 500.0).family(Family::Mono))
+                        .color(t.accent),
+                )
+                .child(spacer())
+                .child(action_btn("web-open-url", "Open", t, move |ui| {
+                    ui.open_url(&u_open);
+                }))
+                .child(action_btn("web-copy-url", "Copy", t, move |ui| {
+                    ui.copy_text_with_tag("web-url", "Web UI URL", &u_copy);
+                })),
+        );
+    }
+
+    content = content
+        .child(text_setting_row(
+            "set-web-port",
+            "Port",
+            &state.settings_web_port_edit,
+            "7434",
+            t,
+            |ui| &mut ui.settings_web_port_edit,
+            |ui| {
+                if let Ok(port) = ui.settings_web_port_edit.text.trim().parse::<i64>() {
+                    ui.set_daemon_setting("web.port", json!(port));
+                } else {
+                    ui.toast = Some("Port must be a valid integer".to_string());
+                }
+            },
+        ))
+        .child(
+            text(format!(
+                "To reach it from another machine over SSH: ssh -L {port}:127.0.0.1:{port} <host>"
             ))
-            .child(text_setting_row(
-                "set-web-port",
-                "Port",
-                &state.settings_web_port_edit,
-                "7434",
-                t,
-                |ui| &mut ui.settings_web_port_edit,
-                |ui| {
-                    if let Ok(port) = ui.settings_web_port_edit.text.trim().parse::<i64>() {
-                        ui.set_daemon_setting("web.port", json!(port));
-                    } else {
-                        ui.toast = Some("Port must be a valid integer".to_string());
-                    }
-                },
-            )),
-    )
+            .font(TextStyle::new(10.5, 400.0).family(Family::Mono))
+            .color(t.text_muted)
+            .wrap(),
+        );
+
+    section_card("Local Web UI Server", t, content)
 }
 
 fn build_advanced_section(state: &UiState) -> El {
     let t = state.ui_theme;
     let cfg_path = if state.app.settings.config_path.is_empty() {
-        "~/.config/agent-command/config.toml"
+        state.paths.as_ref().map_or_else(
+            || "~/.config/agent-command/config.toml".to_string(),
+            |p| p.config_dir.join("config.toml").display().to_string(),
+        )
     } else {
-        state.app.settings.config_path.as_str()
+        state.app.settings.config_path.clone()
     };
+    let ghostty_path = state.paths.as_ref().map_or_else(
+        || "~/.config/agent-command/ghostty.conf".to_string(),
+        |p| p.config_dir.join("ghostty.conf").display().to_string(),
+    );
+    let cfg_open = cfg_path.clone();
+    let cfg_reveal = cfg_path.clone();
+    let gh_open = ghostty_path.clone();
+    let gh_reveal = ghostty_path.clone();
 
-    section_card(
-        "Diagnostics & Upkeep",
-        t,
-        col()
-            .w_full()
-            .gap(10.0)
-            .child(
-                text(format!("Daemon socket: {}", state.socket_display))
-                    .font(TextStyle::new(11.5, 450.0).family(Family::Mono))
-                    .color(t.text_secondary)
-                    .truncate()
-                    .shrink(),
-            )
-            .child(
-                text(format!("Config file: {cfg_path}"))
-                    .font(TextStyle::new(11.5, 450.0).family(Family::Mono))
-                    .color(t.text_secondary)
-                    .truncate()
-                    .shrink(),
-            )
-            .child(
-                row()
-                    .w_full()
-                    .gap(8.0)
-                    .child(action_btn(
-                        "adv-run-setup",
-                        "Run Setup (`acmd init`)",
-                        t,
-                        |ui| {
-                            ui.open_onboarding();
-                        },
-                    ))
-                    .child(action_btn("adv-release-notes", "Release Notes", t, |ui| {
-                        ui.open_release_notes();
-                    }))
-                    .child(action_btn("adv-report-bug", "Report a Bug…", t, |ui| {
-                        ui.open_report_modal(acmd_core::ReportKind::Bug);
-                    }))
-                    .child(action_btn("adv-req-feat", "Request Feature…", t, |ui| {
-                        ui.open_report_modal(acmd_core::ReportKind::Feature);
-                    })),
-            ),
-    )
+    let mut content = col()
+        .w_full()
+        .gap(10.0)
+        .child(
+            text(format!("Daemon socket: {}", state.socket_display))
+                .font(TextStyle::new(11.5, 450.0).family(Family::Mono))
+                .color(t.text_secondary)
+                .truncate()
+                .shrink(),
+        )
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(6.0)
+                .child(
+                    text(format!("config.toml: {cfg_path}"))
+                        .font(TextStyle::new(11.0, 450.0).family(Family::Mono))
+                        .color(t.text_secondary)
+                        .truncate()
+                        .shrink(),
+                )
+                .child(spacer())
+                .child(action_btn("adv-cfg-open", "Open", t, move |ui| {
+                    ui.open_local_file(&cfg_open);
+                }))
+                .child(action_btn("adv-cfg-reveal", "Reveal", t, move |ui| {
+                    ui.reveal_local_file(&cfg_reveal);
+                })),
+        )
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(6.0)
+                .child(
+                    text(format!("ghostty.conf: {ghostty_path}"))
+                        .font(TextStyle::new(11.0, 450.0).family(Family::Mono))
+                        .color(t.text_secondary)
+                        .truncate()
+                        .shrink(),
+                )
+                .child(spacer())
+                .child(action_btn("adv-gh-open", "Open", t, move |ui| {
+                    ui.open_local_file(&gh_open);
+                }))
+                .child(action_btn("adv-gh-reveal", "Reveal", t, move |ui| {
+                    ui.reveal_local_file(&gh_reveal);
+                })),
+        )
+        .child(
+            row()
+                .w_full()
+                .flex_wrap()
+                .gap(8.0)
+                .child(action_btn(
+                    "adv-doctor",
+                    if state.doctor_running {
+                        "Checking…"
+                    } else {
+                        "Check"
+                    },
+                    t,
+                    |ui| ui.run_doctor(),
+                ))
+                .child(action_btn("adv-repair", "Repair", t, |ui| {
+                    ui.run_repair_init();
+                }))
+                .child(action_btn("adv-release-notes", "Release Notes", t, |ui| {
+                    ui.open_release_notes();
+                }))
+                .child(action_btn("adv-report-bug", "Report a Bug…", t, |ui| {
+                    ui.open_report_modal(acmd_core::ReportKind::Bug);
+                }))
+                .child(action_btn("adv-req-feat", "Request Feature…", t, |ui| {
+                    ui.open_report_modal(acmd_core::ReportKind::Feature);
+                })),
+        );
+
+    if let Some(out) = &state.doctor_output {
+        content = content.child(
+            col()
+                .key("adv-doctor-output")
+                .w_full()
+                .max_h(160.0)
+                .padding(10.0)
+                .radius(6.0)
+                .fill(t.surface)
+                .scroll(ScrollSpec::default())
+                .child(
+                    text(out.clone())
+                        .font(TextStyle::new(11.0, 450.0).family(Family::Mono))
+                        .color(t.text_secondary)
+                        .wrap(),
+                ),
+        );
+    }
+
+    section_card("Diagnostics & Upkeep", t, content)
 }
 
 fn section_card(title: &str, t: crate::theme::UiTheme, content: El) -> El {

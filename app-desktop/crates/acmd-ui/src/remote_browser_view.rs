@@ -256,6 +256,70 @@ pub fn build_remote_browser_view(state: &UiState) -> El {
                 ),
         );
 
+    let selected_host_info = selected_host.and_then(|name| hosts.iter().find(|h| h.name == name));
+    if let Some(hinfo) = selected_host_info
+        && hinfo.state != "connected"
+    {
+        let mut guide = row()
+            .key("rb-host-guidance")
+            .w_full()
+            .px(12.0)
+            .py(8.0)
+            .radius(6.0)
+            .center_y()
+            .gap(8.0)
+            .fill(t.status_waiting.alpha(0.14))
+            .border(1.0, t.status_waiting.alpha(0.35))
+            .child(
+                text(match hinfo.state.as_str() {
+                    "pending" => format!(
+                        "Waiting for {} to approve this client's certificate.",
+                        hinfo.name
+                    ),
+                    "error" => format!(
+                        "{}: {}",
+                        hinfo.name,
+                        hinfo.error.as_deref().unwrap_or("connection error")
+                    ),
+                    _ => format!("{} is currently {}.", hinfo.name, hinfo.state),
+                })
+                .font(TextStyle::new(11.5, 500.0))
+                .color(t.text_primary)
+                .truncate()
+                .shrink(),
+            )
+            .child(spacer());
+        if hinfo.state == "pending"
+            && let Some(fp) = state
+                .app
+                .remote_settings
+                .identity
+                .as_ref()
+                .map(|i| i.fingerprint.clone())
+        {
+            guide = guide.child(
+                el().key("rb-copy-fp")
+                    .role("button")
+                    .label("Copy Your Fingerprint")
+                    .px(9.0)
+                    .py(4.0)
+                    .radius(5.0)
+                    .fill(t.elevated)
+                    .hover(t.hover)
+                    .cursor(Cursor::Pointer)
+                    .on_press(move |ui: &mut UiState| {
+                        ui.copy_text_with_tag("rb-fp", "fingerprint", &fp);
+                    })
+                    .child(
+                        text("Copy Your Fingerprint")
+                            .font(TextStyle::new(11.0, 600.0))
+                            .color(t.text_primary),
+                    ),
+            );
+        }
+        right = right.child(guide);
+    }
+
     let mut sess_list = col()
         .key("rb-session-list")
         .grow(1.0)

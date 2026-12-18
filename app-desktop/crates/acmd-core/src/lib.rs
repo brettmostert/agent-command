@@ -46,9 +46,12 @@ pub use sidebar::{
     build_sidebar_rows, build_strip_buckets,
 };
 pub use speech::SpeechController;
-pub use status::{is_agent_session, status_symbol, status_urgency, summarize_sessions};
+pub use status::{
+    StatusSummaryPart, is_agent_session, status_summary_parts, status_symbol, status_urgency,
+    summarize_sessions,
+};
 pub use transcript::{
-    TRANSCRIPT_FOLD_LINES, TranscriptState, TranscriptTurn, fold_transcript_output,
+    TRANSCRIPT_FOLD_LINES, ToolCallEntry, TranscriptState, TranscriptTurn, fold_transcript_output,
 };
 pub use upkeep::{
     AcmdUpgradeState, HEALTH_ACMD_OLDER, HEALTH_SETUP_OFFER, HEALTH_SETUP_REFRESH, OnboardingState,
@@ -129,6 +132,8 @@ pub struct DesktopPrefs {
     pub muted_groups: Vec<String>,
     #[serde(default)]
     pub inbox_layout: InboxLayout,
+    #[serde(default = "default_true")]
+    pub popup_enabled: bool,
     #[serde(default)]
     pub popup_style: PopupStyle,
     #[serde(default)]
@@ -137,6 +142,8 @@ pub struct DesktopPrefs {
     pub auto_read_aloud: bool,
     #[serde(default = "default_speech_speed")]
     pub speech_speed: f32,
+    #[serde(default)]
+    pub changes_open: bool,
     #[serde(default = "default_true")]
     pub tray_enabled: bool,
     #[serde(default)]
@@ -178,10 +185,12 @@ impl Default for DesktopPrefs {
             muted_sessions: Vec::new(),
             muted_groups: Vec::new(),
             inbox_layout: InboxLayout::default(),
+            popup_enabled: true,
             popup_style: PopupStyle::default(),
             popup_opens: PopupOpens::default(),
             auto_read_aloud: false,
             speech_speed: default_speech_speed(),
+            changes_open: false,
             tray_enabled: true,
             open_at_login: false,
             show_release_notes_after_updates: true,
@@ -344,10 +353,12 @@ impl AppState {
     /// Synchronizes local attention state (`inbox`, `popup`, `speech`) from `self.prefs`.
     pub fn sync_from_prefs(&mut self) {
         self.inbox.layout = self.prefs.inbox_layout;
+        self.popup.enabled = self.prefs.popup_enabled;
         self.popup.style = self.prefs.popup_style;
         self.popup.opens = self.prefs.popup_opens;
         self.popup.auto_read_aloud = self.prefs.auto_read_aloud;
         self.speech.set_speed(self.prefs.speech_speed);
+        self.changes.open = self.prefs.changes_open;
     }
 
     /// Returns `true` when `session_id` is muted directly or through an ancestor group.

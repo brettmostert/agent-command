@@ -1,10 +1,11 @@
 //! Centered modal overlays: Command Palette, Theme Picker, Full-Window Inbox, and Reply Popup.
 
-use acmd_core::ActiveOverlay;
+use acmd_core::{ActiveOverlay, PaletteCommand};
 use rune::tok::{Family, TextStyle};
 use rune::{Cursor, El, ScrollSpec, col, el, row, spacer, text, text_input};
 
 use crate::inbox_view::build_inbox_view;
+use crate::marks::session_mark;
 use crate::remote_browser_view::build_remote_browser_view;
 use crate::reply_popup_view::build_reply_popup;
 use crate::scheduled_view::build_scheduled_view;
@@ -82,9 +83,26 @@ fn build_command_palette(state: &UiState, query: &str, selected: usize) -> El {
             ),
         );
     } else {
-        for (idx, item) in items.into_iter().take(50).enumerate() {
+        let mut last_group = String::new();
+        for (idx, item) in items.into_iter().take(60).enumerate() {
             let is_sel = idx == clamped_sel;
             let cmd = item.command.clone();
+
+            if item.group != last_group {
+                last_group = item.group.clone();
+                list = list.child(
+                    el().key(format!("pal-sec-{idx}"))
+                        .w_full()
+                        .px(10.0)
+                        .pt(if idx == 0 { 2.0 } else { 8.0 })
+                        .pb(2.0)
+                        .child(
+                            text(item.group.clone())
+                                .font(TextStyle::new(10.0, 650.0))
+                                .color(t.text_muted),
+                        ),
+                );
+            }
 
             let mut line = row()
                 .key(format!("pal-item-{idx}"))
@@ -103,21 +121,27 @@ fn build_command_palette(state: &UiState, query: &str, selected: usize) -> El {
                 })
                 .hover(t.hover)
                 .cursor(Cursor::Pointer)
-                .on_press(move |ui: &mut UiState| ui.execute_palette_command(cmd.clone()))
-                .child(
-                    el().px(5.0).py(1.0).radius(4.0).fill(t.elevated).child(
-                        text(item.group)
-                            .font(TextStyle::new(9.5, 600.0))
-                            .color(t.text_muted),
-                    ),
-                )
-                .child(
-                    text(item.title)
-                        .font(TextStyle::new(12.5, if is_sel { 600.0 } else { 450.0 }))
-                        .color(t.text_primary)
-                        .truncate()
-                        .shrink(),
-                );
+                .on_press(move |ui: &mut UiState| ui.execute_palette_command(cmd.clone()));
+
+            if let PaletteCommand::SelectSession(ref sid) = item.command
+                && let Some(sess) = state.session(sid)
+            {
+                let sc = t.status_color(&sess.status);
+                line = line.child(session_mark(
+                    &sess.harness_kind,
+                    &sess.harness_name,
+                    &sess.status,
+                    sc,
+                ));
+            }
+
+            line = line.child(
+                text(item.title)
+                    .font(TextStyle::new(12.5, if is_sel { 600.0 } else { 450.0 }))
+                    .color(t.text_primary)
+                    .truncate()
+                    .shrink(),
+            );
 
             if let Some(subtitle) = item.subtitle {
                 line = line.child(
@@ -143,6 +167,24 @@ fn build_command_palette(state: &UiState, query: &str, selected: usize) -> El {
         }
     }
 
+    let palette_hdr = row()
+        .w_full()
+        .px(14.0)
+        .pt(8.0)
+        .pb(4.0)
+        .center_y()
+        .child(
+            text("Commands")
+                .font(TextStyle::new(11.0, 650.0))
+                .color(t.text_muted),
+        )
+        .child(spacer())
+        .child(
+            text("esc")
+                .font(TextStyle::new(10.0, 500.0).family(Family::Mono))
+                .color(t.text_muted),
+        );
+
     let card = col()
         .key("palette-card")
         .role("dialog")
@@ -152,10 +194,11 @@ fn build_command_palette(state: &UiState, query: &str, selected: usize) -> El {
         .fill(t.sidebar_bg)
         .border(1.0, t.border)
         .shadow(12.0, 28.0, rune::Color::srgba_u8(0, 0, 0, 140))
+        .child(palette_hdr)
         .child(
             el().w_full()
                 .px(14.0)
-                .py(10.0)
+                .pb(10.0)
                 .border_sides([0.0, 0.0, 1.0, 0.0], t.border_subtle)
                 .child(search),
         )

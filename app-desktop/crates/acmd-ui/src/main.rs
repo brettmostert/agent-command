@@ -37,9 +37,8 @@ use crate::pane_view::build_pane_workspace;
 use crate::platform_bridge::{APP_ID, DesktopBridge};
 use crate::sidebar_view::build_sidebar;
 use crate::state::UiState;
-use crate::status_bar::build_status_bar;
+use crate::status_bar::{build_status_bar, build_status_popovers};
 use crate::theme::JETBRAINS_MONO_TTF;
-use crate::upkeep_views::build_health_banner;
 
 fn view(state: &UiState, cx: &mut Cx<UiState>) -> El {
     let t = state.ui_theme;
@@ -83,7 +82,7 @@ fn view(state: &UiState, cx: &mut Cx<UiState>) -> El {
         main_row = main_row.child(drawer);
     }
 
-    let mut shell = col()
+    let shell = col()
         .key("window-column")
         .w_full()
         .h_full()
@@ -91,13 +90,9 @@ fn view(state: &UiState, cx: &mut Cx<UiState>) -> El {
         .min_h(0.0)
         .pt(insets.top)
         .fill(t.window_bg)
-        .child(titlebar);
-
-    if let Some(banner) = build_health_banner(state) {
-        shell = shell.child(banner);
-    }
-
-    shell = shell.child(main_row).child(build_status_bar(state));
+        .child(titlebar)
+        .child(main_row)
+        .child(build_status_bar(state));
 
     let mut root = el()
         .key("root")
@@ -113,19 +108,33 @@ fn view(state: &UiState, cx: &mut Cx<UiState>) -> El {
         root = root.child(overlay);
     }
 
+    if let Some(popover) = build_status_popovers(state) {
+        root = root.child(popover);
+    }
+
     root
 }
 
 fn handle_key_preview(ui: &mut UiState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
     ui.record_user_activity();
 
+    if matches!(ev.key, Key::Escape) && (ui.status_warnings_open || ui.status_popup_menu_open) {
+        ui.status_warnings_open = false;
+        ui.status_popup_menu_open = false;
+        return true;
+    }
+
     match &ui.app.overlay {
-        ActiveOverlay::CommandPalette { query, selected: _ } => match ev.key {
-            Key::Escape => {
+        ActiveOverlay::CommandPalette { query, selected: _ } => {
+            let is_ctrl_j =
+                ev.mods.ctrl && matches!(&ev.key, Key::Text(s) if s.eq_ignore_ascii_case("j"));
+            let is_ctrl_k =
+                ev.mods.ctrl && matches!(&ev.key, Key::Text(s) if s.eq_ignore_ascii_case("k"));
+            if matches!(ev.key, Key::Escape) {
                 ui.close_overlay();
                 return true;
             }
-            Key::Down => {
+            if matches!(ev.key, Key::Down) || is_ctrl_j {
                 let len = ui.palette_items(query).len();
                 if len > 0
                     && let ActiveOverlay::CommandPalette { selected, .. } = &mut ui.app.overlay
@@ -134,7 +143,7 @@ fn handle_key_preview(ui: &mut UiState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
                 }
                 return true;
             }
-            Key::Up => {
+            if matches!(ev.key, Key::Up) || is_ctrl_k {
                 let len = ui.palette_items(query).len();
                 if len > 0
                     && let ActiveOverlay::CommandPalette { selected, .. } = &mut ui.app.overlay
@@ -143,8 +152,7 @@ fn handle_key_preview(ui: &mut UiState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
                 }
                 return true;
             }
-            _ => {}
-        },
+        }
         ActiveOverlay::ThemePicker { selected, .. } => match ev.key {
             Key::Escape => {
                 ui.close_overlay();
@@ -175,7 +183,7 @@ fn handle_key_preview(ui: &mut UiState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
                     ui.app.shortcuts.clash = None;
                     return true;
                 }
-                if let Some(combo) = key_event_to_combo(ev) {
+                if let Some(combo) = key_event_to_combo_for_recording(ev) {
                     ui.record_shortcut_combo(combo);
                     return true;
                 }
@@ -191,16 +199,82 @@ fn handle_key_preview(ui: &mut UiState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
                 return true;
             }
         }
-        ActiveOverlay::Inbox
-        | ActiveOverlay::ReplyPopup
-        | ActiveOverlay::Transcript
+        ActiveOverlay::Inbox => {
+            if matches!(ev.key, Key::Escape) {
+                ui.close_overlay();
+                return true;
+            }
+            if (ev.mods.cmd || ev.mods.ctrl) && matches!(ev.key, Key::Enter) {
+                if let Some(id) = ui.app.inbox.selected_id {
+                    ui.submit_inbox_reply(id);
+                }
+                return true;
+            }
+            if !ev.mods.cmd
+                && !ev.mods.ctrl
+                && !ev.mods.alt
+                && matches!(ev.key, Key::Down | Key::Up)
+            {
+                let entries = acmd_core::visible_inbox_items(
+                    ui.app.snapshot.as_ref(),
+                    &ui.app.inbox,
+                    &ui.app.prefs.muted_sessions,
+                    &ui.app.prefs.muted_groups,
+                );
+                if !entries.is_empty() {
+                    let cur = ui
+                        .app
+                        .inbox
+                        .selected_id
+                        .and_then(|id| entries.iter().position(|e| e.item.id == id))
+                        .unwrap_or(0);
+                    let next = if matches!(ev.key, Key::Down) {
+                        (cur + 1) % entries.len()
+                    } else {
+                        (cur + entries.len() - 1) % entries.len()
+                    };
+                    ui.select_inbox_item(entries[next].item.id);
+                }
+                return true;
+            }
+        }
+        ActiveOverlay::ReplyPopup => {
+            if matches!(ev.key, Key::Escape) {
+                ui.close_overlay();
+                return true;
+            }
+            if (ev.mods.cmd || ev.mods.ctrl) && matches!(ev.key, Key::Enter) {
+                if let Some(item) = ui.app.popup.current_item(ui.app.snapshot.as_ref()) {
+                    ui.submit_popup_reply(item.id);
+                }
+                return true;
+            }
+            if (ev.mods.cmd || ev.mods.ctrl) && matches!(ev.key, Key::Left) {
+                ui.step_popup_queue(-1);
+                return true;
+            }
+            if (ev.mods.cmd || ev.mods.ctrl) && matches!(ev.key, Key::Right) {
+                ui.step_popup_queue(1);
+                return true;
+            }
+        }
+        ActiveOverlay::Report => {
+            if matches!(ev.key, Key::Escape) {
+                ui.close_overlay();
+                return true;
+            }
+            if (ev.mods.cmd || ev.mods.ctrl) && matches!(ev.key, Key::Enter) {
+                ui.submit_report();
+                return true;
+            }
+        }
+        ActiveOverlay::Transcript
         | ActiveOverlay::Scheduled
         | ActiveOverlay::HarnessPicker
         | ActiveOverlay::FanOut
         | ActiveOverlay::ResumeBrowser
         | ActiveOverlay::RemoteBrowser
         | ActiveOverlay::Onboarding
-        | ActiveOverlay::Report
         | ActiveOverlay::Confirm(_) => {
             if matches!(ev.key, Key::Escape) {
                 ui.close_overlay();
@@ -231,7 +305,10 @@ fn key_event_to_combo(ev: &KeyEvent) -> Option<KeyCombo> {
     if !has_chord_mod {
         return None;
     }
+    key_event_to_combo_for_recording(ev)
+}
 
+fn key_event_to_combo_for_recording(ev: &KeyEvent) -> Option<KeyCombo> {
     let key = match &ev.key {
         Key::Command(ch) => ch.to_ascii_lowercase().to_string(),
         Key::Text(s) if s.chars().count() == 1 => s.to_ascii_lowercase(),
@@ -240,6 +317,7 @@ fn key_event_to_combo(ev: &KeyEvent) -> Option<KeyCombo> {
         Key::Up => "up".to_string(),
         Key::Down => "down".to_string(),
         Key::Enter => "enter".to_string(),
+        Key::Backspace => "backspace".to_string(),
         Key::Escape => "escape".to_string(),
         Key::Tab => "tab".to_string(),
         _ => return None,
@@ -481,6 +559,18 @@ fn main() {
                 if tick.is_multiple_of(4) {
                     // 2.0 s visibility-gated Changes poll when open & window focused.
                     h_poll.update(|ui, _| ui.poll_changes_if_visible());
+                }
+                if tick.is_multiple_of(10) {
+                    // 5.0 s Remote Settings / Remote Browser auto-refresh while open.
+                    h_poll.update(|ui, _| {
+                        if matches!(ui.app.overlay, ActiveOverlay::Settings)
+                            && ui.app.settings.section == SettingsSection::Remote
+                        {
+                            ui.refresh_remote_settings();
+                        } else if matches!(ui.app.overlay, ActiveOverlay::RemoteBrowser) {
+                            ui.refresh_remote_browser();
+                        }
+                    });
                 }
                 if tick.is_multiple_of(30) {
                     // 15 s presence heartbeat check.

@@ -1,7 +1,7 @@
 //! Full-window Scheduled Jobs overlay: visual schedule builder, live cron validation,
 //! inline & file-backed Markdown prompts, run history, and macOS Wake controls.
 
-use acmd_core::{PromptSource, ScheduleKind};
+use acmd_core::{ConfirmDialog, PromptSource, ScheduleKind};
 use rune::tok::{Family, TextStyle};
 use rune::{Cursor, El, ScrollSpec, col, el, row, spacer, text, text_input};
 
@@ -238,6 +238,7 @@ fn build_job_editor(state: &UiState, wake_supported: bool) -> El {
         let j_run = job_id.clone();
         let j_pause = job_id.clone();
         let j_del = job_id.clone();
+        let j_del_name = draft.name.clone();
         action_bar = action_bar
             .child(sched_btn(
                 "sched-run-now",
@@ -269,11 +270,16 @@ fn build_job_editor(state: &UiState, wake_supported: bool) -> El {
             ))
             .child(sched_btn(
                 "sched-delete",
-                "Delete".to_string(),
+                "Delete…".to_string(),
                 t.status_error.alpha(0.20),
                 t.hover,
                 t.status_error,
-                move |ui: &mut UiState| ui.delete_scheduled_job(&j_del),
+                move |ui: &mut UiState| {
+                    ui.open_confirm_dialog(ConfirmDialog::DeleteJob {
+                        id: j_del.clone(),
+                        name: j_del_name.clone(),
+                    });
+                },
             ));
     }
 
@@ -388,6 +394,64 @@ fn build_job_editor(state: &UiState, wake_supported: bool) -> El {
         }
     });
 
+    let desc_input = text_input(&state.job_desc_edit, TextStyle::new(12.0, 400.0))
+        .key("sched-desc-input")
+        .label("Job description")
+        .w_full()
+        .single_line()
+        .placeholder("Short note shown in the job list (optional)", t.text_muted)
+        .color(t.text_primary)
+        .caret(t.accent, t.selected)
+        .on_edit(|ui: &mut UiState| &mut ui.job_desc_edit)
+        .on_input_change(|ui: &mut UiState, _| {
+            let txt = ui.job_desc_edit.text.clone();
+            if let Some(d) = &mut ui.app.scheduled.draft {
+                d.description = txt;
+            }
+        });
+
+    // Harness picker row.
+    let harnesses = state
+        .app
+        .snapshot
+        .as_ref()
+        .and_then(|s| s.harnesses.as_deref())
+        .unwrap_or(&[]);
+    let mut harness_row = row().w_full().flex_wrap().gap(5.0).child(sched_choice_pill(
+        "sched-har-default",
+        "Default",
+        draft.harness_id.is_none(),
+        t,
+        |ui| {
+            if let Some(d) = &mut ui.app.scheduled.draft {
+                d.harness_id = None;
+            }
+        },
+    ));
+    for (idx, h) in harnesses.iter().enumerate() {
+        if h.kind == "terminal" {
+            continue;
+        }
+        let hid = h.id.clone();
+        let active = draft.harness_id.as_deref() == Some(hid.as_str());
+        let lbl = if h.title.is_empty() {
+            h.name.as_str()
+        } else {
+            h.title.as_str()
+        };
+        harness_row = harness_row.child(sched_choice_pill(
+            format!("sched-har-{idx}"),
+            lbl,
+            active,
+            t,
+            move |ui| {
+                if let Some(d) = &mut ui.app.scheduled.draft {
+                    d.harness_id = Some(hid.clone());
+                }
+            },
+        ));
+    }
+
     let mut form_scroll = col()
         .key("sched-form")
         .w_full()
@@ -397,7 +461,19 @@ fn build_job_editor(state: &UiState, wake_supported: bool) -> El {
         .gap(12.0)
         .scroll(ScrollSpec::default())
         .child(field_box("Name", name_input, t))
+        .child(field_box("Description", desc_input, t))
         .child(field_box("Folder", cwd_input, t))
+        .child(
+            col()
+                .w_full()
+                .gap(5.0)
+                .child(
+                    text("Harness")
+                        .font(TextStyle::new(11.0, 600.0))
+                        .color(t.text_secondary),
+                )
+                .child(harness_row),
+        )
         .child(
             col()
                 .w_full()
@@ -421,19 +497,193 @@ fn build_job_editor(state: &UiState, wake_supported: bool) -> El {
                 .child(kind_row),
         );
 
-    if matches!(
-        draft.schedule_kind,
-        ScheduleKind::Custom | ScheduleKind::Once
-    ) {
-        form_scroll = form_scroll.child(field_box(
-            if draft.schedule_kind == ScheduleKind::Once {
-                "Run date/time (ISO-8601)"
+    // Visual recurrence parameter controls (every / time / week_days / month_days).
+    match draft.schedule_kind {
+        ScheduleKind::Minutes | ScheduleKind::Hours => {
+            let unit = if draft.schedule_kind == ScheduleKind::Minutes {
+                "minutes"
             } else {
-                "Cron expression"
-            },
-            cron_input,
-            t,
-        ));
+                "hours"
+            };
+            form_scroll = form_scroll.child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(6.0)
+                    .child(
+                        text(format!("Every {} {unit}", draft.every.max(1)))
+                            .font(TextStyle::new(11.5, 550.0))
+                            .color(t.text_primary),
+                    )
+                    .child(sched_btn(
+                        "sched-every-dec",
+                        "−".to_string(),
+                        t.surface,
+                        t.hover,
+                        t.text_primary,
+                        |ui| {
+                            if let Some(d) = &mut ui.app.scheduled.draft {
+                                d.every = (d.every - 1).max(1);
+                            }
+                        },
+                    ))
+                    .child(sched_btn(
+                        "sched-every-inc",
+                        "+".to_string(),
+                        t.surface,
+                        t.hover,
+                        t.text_primary,
+                        |ui| {
+                            if let Some(d) = &mut ui.app.scheduled.draft {
+                                d.every = (d.every + 1).min(1440);
+                            }
+                        },
+                    )),
+            );
+        }
+        ScheduleKind::Daily
+        | ScheduleKind::Weekdays
+        | ScheduleKind::Weekly
+        | ScheduleKind::Monthly => {
+            let mut time_row = row()
+                .w_full()
+                .center_y()
+                .gap(6.0)
+                .child(
+                    text(format!("At {:02}:{:02}", draft.hour, draft.minute))
+                        .font(TextStyle::new(11.5, 600.0).family(Family::Mono))
+                        .color(t.text_primary),
+                )
+                .child(sched_btn(
+                    "sched-hr-dec",
+                    "−1h".to_string(),
+                    t.surface,
+                    t.hover,
+                    t.text_secondary,
+                    |ui| {
+                        if let Some(d) = &mut ui.app.scheduled.draft {
+                            d.hour = (d.hour + 23) % 24;
+                        }
+                    },
+                ))
+                .child(sched_btn(
+                    "sched-hr-inc",
+                    "+1h".to_string(),
+                    t.surface,
+                    t.hover,
+                    t.text_secondary,
+                    |ui| {
+                        if let Some(d) = &mut ui.app.scheduled.draft {
+                            d.hour = (d.hour + 1) % 24;
+                        }
+                    },
+                ))
+                .child(sched_btn(
+                    "sched-min-dec",
+                    "−5m".to_string(),
+                    t.surface,
+                    t.hover,
+                    t.text_secondary,
+                    |ui| {
+                        if let Some(d) = &mut ui.app.scheduled.draft {
+                            d.minute = (d.minute + 55) % 60;
+                        }
+                    },
+                ))
+                .child(sched_btn(
+                    "sched-min-inc",
+                    "+5m".to_string(),
+                    t.surface,
+                    t.hover,
+                    t.text_secondary,
+                    |ui| {
+                        if let Some(d) = &mut ui.app.scheduled.draft {
+                            d.minute = (d.minute + 5) % 60;
+                        }
+                    },
+                ));
+            if draft.schedule_kind == ScheduleKind::Monthly {
+                let day = draft.month_days.first().copied().unwrap_or(1);
+                time_row = time_row
+                    .child(
+                        text(format!("Day {day}"))
+                            .font(TextStyle::new(11.5, 550.0))
+                            .color(t.text_secondary),
+                    )
+                    .child(sched_btn(
+                        "sched-mday-dec",
+                        "−".to_string(),
+                        t.surface,
+                        t.hover,
+                        t.text_secondary,
+                        |ui| {
+                            if let Some(d) = &mut ui.app.scheduled.draft {
+                                let cur = d.month_days.first().copied().unwrap_or(1);
+                                d.month_days = vec![(cur - 1).clamp(1, 31)];
+                            }
+                        },
+                    ))
+                    .child(sched_btn(
+                        "sched-mday-inc",
+                        "+".to_string(),
+                        t.surface,
+                        t.hover,
+                        t.text_secondary,
+                        |ui| {
+                            if let Some(d) = &mut ui.app.scheduled.draft {
+                                let cur = d.month_days.first().copied().unwrap_or(1);
+                                d.month_days = vec![(cur + 1).clamp(1, 31)];
+                            }
+                        },
+                    ));
+            }
+            form_scroll = form_scroll.child(time_row);
+
+            if draft.schedule_kind == ScheduleKind::Weekly {
+                let mut wd_row = row().w_full().flex_wrap().gap(5.0);
+                for (day_num, label) in [
+                    (0_i64, "Sun"),
+                    (1, "Mon"),
+                    (2, "Tue"),
+                    (3, "Wed"),
+                    (4, "Thu"),
+                    (5, "Fri"),
+                    (6, "Sat"),
+                ] {
+                    let active = draft.week_days.contains(&day_num);
+                    wd_row = wd_row.child(sched_choice_pill(
+                        format!("sched-wd-{day_num}"),
+                        label,
+                        active,
+                        t,
+                        move |ui| {
+                            if let Some(d) = &mut ui.app.scheduled.draft {
+                                if let Some(pos) = d.week_days.iter().position(|&v| v == day_num) {
+                                    if d.week_days.len() > 1 {
+                                        d.week_days.remove(pos);
+                                    }
+                                } else {
+                                    d.week_days.push(day_num);
+                                    d.week_days.sort_unstable();
+                                }
+                            }
+                        },
+                    ));
+                }
+                form_scroll = form_scroll.child(wd_row);
+            }
+        }
+        ScheduleKind::Custom | ScheduleKind::Once => {
+            form_scroll = form_scroll.child(field_box(
+                if draft.schedule_kind == ScheduleKind::Once {
+                    "Run date/time (ISO-8601)"
+                } else {
+                    "Cron expression"
+                },
+                cron_input,
+                t,
+            ));
+        }
     }
 
     if let Some(check) = &state.app.scheduled.check {
@@ -567,7 +817,7 @@ fn build_job_editor(state: &UiState, wake_supported: bool) -> El {
                 .child(spacer());
             if let Some(sid) = run.session_id.clone() {
                 r = r.child(sched_btn(
-                    "sched-run-open",
+                    format!("sched-run-open-{idx}"),
                     "Open Session".to_string(),
                     t.elevated,
                     t.hover,
@@ -646,11 +896,33 @@ fn build_prompt_section(state: &UiState, draft: &acmd_core::JobDraft) -> El {
                 d.prompt_file = txt;
             }
         });
-        return col().w_full().gap(6.0).child(source_bar).child(field_box(
-            "External prompt file",
-            file_input,
-            t,
-        ));
+        return col().w_full().gap(6.0).child(source_bar).child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(6.0)
+                .child(el().grow(1.0).min_w(0.0).child(field_box(
+                    "External prompt file",
+                    file_input,
+                    t,
+                )))
+                .child(sched_btn(
+                    "sched-prompt-read",
+                    "Load File".to_string(),
+                    t.surface,
+                    t.hover,
+                    t.text_secondary,
+                    |ui: &mut UiState| ui.load_job_prompt_file(),
+                ))
+                .child(sched_btn(
+                    "sched-prompt-write",
+                    "Save File".to_string(),
+                    t.surface,
+                    t.hover,
+                    t.text_secondary,
+                    |ui: &mut UiState| ui.save_job_prompt_file(),
+                )),
+        );
     }
 
     let toolbar = markdown_toolbar::<UiState>(
@@ -758,15 +1030,48 @@ fn toggle_pill(
         )
 }
 
+fn sched_choice_pill(
+    key: impl Into<String>,
+    label: &str,
+    active: bool,
+    t: crate::theme::UiTheme,
+    on_press: impl Fn(&mut UiState) + 'static,
+) -> El {
+    let lbl = label.to_string();
+    el().key(key.into())
+        .role("button")
+        .label(lbl.clone())
+        .px(8.0)
+        .py(4.0)
+        .radius(5.0)
+        .fill(if active {
+            t.accent.alpha(0.24)
+        } else {
+            t.surface
+        })
+        .hover(t.hover)
+        .cursor(Cursor::Pointer)
+        .on_press(on_press)
+        .child(
+            text(lbl)
+                .font(TextStyle::new(11.0, 550.0))
+                .color(if active {
+                    t.text_primary
+                } else {
+                    t.text_secondary
+                }),
+        )
+}
+
 fn sched_btn(
-    key: &'static str,
+    key: impl Into<String>,
     label: String,
     fill: rune::Color,
     hover: rune::Color,
     color: rune::Color,
     on_press: impl Fn(&mut UiState) + 'static,
 ) -> El {
-    el().key(key)
+    el().key(key.into())
         .role("button")
         .label(label.clone())
         .px(8.0)

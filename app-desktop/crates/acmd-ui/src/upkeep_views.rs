@@ -1,121 +1,71 @@
-//! Upkeep modals and banners: Health Warnings bar, First-Launch Onboarding (`setup.offer`),
-//! Release Notes auto-popup, and Bug Report / Feature Request modal (`report.details` / `report.page`).
+//! Upkeep modals: First-Launch Onboarding (`setup.offer`), Release Notes auto-popup,
+//! and Bug Report / Feature Request modal (`report.details` / `report.page`).
 
-use acmd_core::{ReportKind, visible_health_warnings};
+use acmd_core::{HEALTH_SETUP_OFFER, ReportKind};
 use rune::tok::{Family, TextStyle};
 use rune::{Cursor, El, ScrollSpec, col, el, row, spacer, text, text_input};
 
 use crate::state::UiState;
-
-/// Builds the dismissible Health Warnings strip shown above the workspace when warnings exist.
-#[must_use]
-pub fn build_health_banner(state: &UiState) -> Option<El> {
-    let snap = state.app.snapshot.as_ref()?;
-    let health = snap.health.as_deref().unwrap_or(&[]);
-    let dismissed = snap.dismissed.as_deref().unwrap_or(&[]);
-    let warnings = visible_health_warnings(health, dismissed, &state.app.upgrade);
-    let first = warnings.first()?;
-    let t = state.ui_theme;
-
-    let is_err = first.severity == "error";
-    let accent = if is_err {
-        t.status_error
-    } else {
-        t.status_waiting
-    };
-    let hid_dismiss = first.id.clone();
-
-    let mut bar = row()
-        .key("health-banner")
-        .role("status")
-        .label("Health warning")
-        .w_full()
-        .px(12.0)
-        .py(6.0)
-        .center_y()
-        .gap(10.0)
-        .fill(accent.alpha(0.14))
-        .border_sides([0.0, 0.0, 1.0, 0.0], accent.alpha(0.4))
-        .child(
-            text(format!(
-                "{}{}",
-                first.title,
-                first.detail.as_deref().map_or(String::new(), |d| format!(
-                    " — {}",
-                    d.lines().next().unwrap_or(d)
-                ))
-            ))
-            .font(TextStyle::new(11.5, 550.0))
-            .color(t.text_primary)
-            .truncate()
-            .shrink(),
-        )
-        .child(spacer());
-
-    if let Some(fix) = &first.fix
-        && (fix.op.is_some() || fix.command.is_some())
-    {
-        let fix_clone = fix.clone();
-        let label = fix.title.as_deref().unwrap_or("Fix").to_string();
-        bar = bar.child(
-            el().key("health-fix-btn")
-                .role("button")
-                .label(label.clone())
-                .px(9.0)
-                .py(3.0)
-                .radius(4.0)
-                .fill(accent.alpha(0.28))
-                .hover(accent.alpha(0.4))
-                .cursor(Cursor::Pointer)
-                .on_press(move |ui: &mut UiState| ui.run_health_fix(&fix_clone))
-                .child(
-                    text(label)
-                        .font(TextStyle::new(11.0, 650.0))
-                        .color(t.text_primary),
-                ),
-        );
-    }
-
-    bar = bar.child(
-        el().key("health-dismiss-btn")
-            .role("button")
-            .label("Dismiss health warning")
-            .px(8.0)
-            .py(3.0)
-            .radius(4.0)
-            .fill(t.elevated)
-            .hover(t.hover)
-            .cursor(Cursor::Pointer)
-            .on_press(move |ui: &mut UiState| ui.dismiss_health_warning(&hid_dismiss))
-            .child(
-                text("Dismiss")
-                    .font(TextStyle::new(11.0, 500.0))
-                    .color(t.text_secondary),
-            ),
-    );
-
-    Some(bar)
-}
 
 /// Builds the First-Launch Onboarding modal (`setup.offer` -> `init`).
 #[must_use]
 pub fn build_onboarding_modal(state: &UiState) -> El {
     let t = state.ui_theme;
     let ob = &state.app.onboarding;
+    let offer = state
+        .app
+        .snapshot
+        .as_ref()
+        .and_then(|s| s.health.as_ref())
+        .and_then(|list| list.iter().find(|h| h.id == HEALTH_SETUP_OFFER));
+    let title = offer
+        .map(|h| h.title.as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Welcome to Agent Command");
+    let detail = offer
+        .and_then(|h| h.detail.as_deref())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Run first-time setup to install the background daemon service and configure agent hooks on this machine.");
 
     let mut body = col()
         .w_full()
         .gap(12.0)
         .child(
-            text("Welcome to Agent Command")
+            text(title)
                 .font(TextStyle::new(16.0, 700.0))
                 .color(t.text_primary),
         )
         .child(
-            text("Run first-time setup to install the background daemon service and configure agent hooks on this machine.")
+            text(detail)
                 .font(TextStyle::new(12.5, 450.0))
-                .color(t.text_secondary),
+                .color(t.text_secondary)
+                .wrap(),
         );
+
+    if let Some(wake) = state.app.snapshot.as_ref().and_then(|s| s.wake.as_ref()) {
+        let next_wake = !wake.allowed;
+        body = body.child(
+            el().key("onboard-wake")
+                .role("button")
+                .label("Allow scheduled jobs to wake this Mac")
+                .px(10.0)
+                .py(6.0)
+                .radius(6.0)
+                .fill(t.surface)
+                .hover(t.hover)
+                .cursor(Cursor::Pointer)
+                .on_press(move |ui: &mut UiState| ui.set_wake_allowed(next_wake))
+                .child(
+                    text(if wake.allowed {
+                        "☑ Allow scheduled jobs to wake this Mac"
+                    } else {
+                        "☐ Allow scheduled jobs to wake this Mac"
+                    })
+                    .font(TextStyle::new(11.5, 500.0))
+                    .color(t.text_primary),
+                ),
+        );
+    }
 
     if !ob.output.is_empty() {
         body = body.child(
@@ -195,7 +145,7 @@ pub fn build_onboarding_modal(state: &UiState) -> El {
                         text(if ob.running {
                             "Setting up…"
                         } else {
-                            "Set Up Now"
+                            "Set Up"
                         })
                         .font(TextStyle::new(12.0, 650.0))
                         .color(t.text_primary),
@@ -274,85 +224,38 @@ pub fn build_release_notes_modal(state: &UiState) -> El {
         .gap(14.0)
         .scroll(ScrollSpec::default());
 
-    let shown: Vec<&acmd_core::ReleaseEntry> = if !rn.new_releases.is_empty() {
-        rn.new_releases.iter().chain(rn.older_releases()).collect()
-    } else {
-        rn.releases.iter().collect()
-    };
-
-    if shown.is_empty() {
+    if rn.releases.is_empty() && rn.new_releases.is_empty() {
         list = list.child(
             text("No bundled release notes in this development build.")
                 .font(TextStyle::new(12.0, 450.0))
                 .color(t.text_muted),
         );
     } else {
-        for rel in shown {
-            let mut block = col()
-                .key(format!("rn-ver-{}", rel.version))
-                .w_full()
-                .padding(12.0)
-                .radius(8.0)
-                .fill(t.sidebar_bg)
-                .border(1.0, t.border_subtle)
-                .gap(8.0)
-                .child(
-                    row()
-                        .w_full()
-                        .center_y()
-                        .gap(8.0)
-                        .child(
-                            text(format!("v{}", rel.version))
-                                .font(TextStyle::new(13.5, 700.0))
-                                .color(t.text_primary),
-                        )
-                        .child(
-                            text(&rel.date)
-                                .font(TextStyle::new(11.0, 450.0))
-                                .color(t.text_muted),
-                        ),
-                );
-
-            if !rel.breaking.is_empty() {
-                let mut brk = col()
-                    .w_full()
-                    .padding(8.0)
-                    .radius(6.0)
-                    .fill(t.status_error.alpha(0.14))
-                    .gap(4.0)
-                    .child(
-                        text("Breaking Changes")
-                            .font(TextStyle::new(11.5, 700.0))
-                            .color(t.status_error),
-                    );
-                for ch in &rel.breaking {
-                    brk = brk.child(
-                        text(format!("• {}", ch.text))
-                            .font(TextStyle::new(11.5, 500.0))
-                            .color(t.text_primary),
-                    );
-                }
-                block = block.child(brk);
+        let new_rels: Vec<&acmd_core::ReleaseEntry> = rn.new_releases.iter().collect();
+        let older_rels: Vec<&acmd_core::ReleaseEntry> = if !new_rels.is_empty() {
+            rn.older_releases()
+        } else {
+            rn.releases.iter().collect()
+        };
+        if !new_rels.is_empty() {
+            list = list.child(
+                text("NEW IN THIS VERSION")
+                    .font(TextStyle::new(10.5, 700.0))
+                    .color(t.accent),
+            );
+            for rel in new_rels {
+                list = list.child(render_release_block(rel, t));
             }
-
-            for (sec_title, items) in rel.sections() {
-                let mut sec = col().w_full().gap(4.0).child(
-                    text(sec_title)
-                        .font(TextStyle::new(11.5, 650.0))
-                        .color(t.accent),
+            if !older_rels.is_empty() {
+                list = list.child(
+                    text("EARLIER VERSIONS")
+                        .font(TextStyle::new(10.5, 700.0))
+                        .color(t.text_muted),
                 );
-                for ch in items {
-                    let suffix = ch.link_title().map_or(String::new(), |l| format!(" ({l})"));
-                    sec = sec.child(
-                        text(format!("• {}{suffix}", ch.text))
-                            .font(TextStyle::new(12.0, 450.0))
-                            .color(t.text_secondary),
-                    );
-                }
-                block = block.child(sec);
             }
-
-            list = list.child(block);
+        }
+        for rel in older_rels {
+            list = list.child(render_release_block(rel, t));
         }
     }
 
@@ -577,6 +480,7 @@ pub fn build_report_modal(state: &UiState) -> El {
                                 .label("Report description")
                                 .w_full()
                                 .h_full()
+                                .return_inserts_newline(true)
                                 .placeholder("Steps to reproduce or motivation…", t.text_muted)
                                 .color(t.text_primary)
                                 .caret(t.accent, t.selected)
@@ -604,9 +508,9 @@ pub fn build_report_modal(state: &UiState) -> El {
                 })
                 .child(
                     text(if draft.include_log {
-                        "☑ Include recent daemon log (scrubbed)"
+                        "☑ Include the last 200 lines of the daemon log"
                     } else {
-                        "☐ Include recent daemon log (scrubbed)"
+                        "☐ Include the last 200 lines of the daemon log"
                     })
                     .font(TextStyle::new(11.5, 500.0))
                     .color(t.text_primary),
@@ -681,11 +585,33 @@ pub fn build_report_modal(state: &UiState) -> El {
         .center_y()
         .gap(8.0)
         .border_sides([1.0, 0.0, 0.0, 0.0], t.border_subtle)
+        .child(
+            text("Only the details shown above are sent to GitHub.")
+                .font(TextStyle::new(10.5, 450.0))
+                .color(t.text_muted),
+        )
         .child(spacer())
+        .child(
+            el().key("rep-cancel")
+                .role("button")
+                .label("Cancel")
+                .px(12.0)
+                .py(7.0)
+                .radius(6.0)
+                .fill(t.surface)
+                .hover(t.hover)
+                .cursor(Cursor::Pointer)
+                .on_press(|ui: &mut UiState| ui.close_overlay())
+                .child(
+                    text("Cancel")
+                        .font(TextStyle::new(12.0, 550.0))
+                        .color(t.text_secondary),
+                ),
+        )
         .child(
             el().key("rep-submit")
                 .role("button")
-                .label("Open on GitHub")
+                .label("Continue on GitHub")
                 .px(14.0)
                 .py(7.0)
                 .radius(6.0)
@@ -701,7 +627,7 @@ pub fn build_report_modal(state: &UiState) -> El {
                     text(if draft.opening {
                         "Preparing…"
                     } else {
-                        "Open on GitHub"
+                        "Continue on GitHub"
                     })
                     .font(TextStyle::new(12.0, 650.0))
                     .color(if can_send {
@@ -731,4 +657,113 @@ pub fn build_report_modal(state: &UiState) -> El {
         .center()
         .fill(t.scrim)
         .child(card)
+}
+
+fn render_release_block(rel: &acmd_core::ReleaseEntry, t: crate::theme::UiTheme) -> El {
+    let mut hdr = row()
+        .w_full()
+        .center_y()
+        .gap(8.0)
+        .child(
+            text(format!("v{}", rel.version))
+                .font(TextStyle::new(13.5, 700.0))
+                .color(t.text_primary),
+        )
+        .child(
+            text(&rel.date)
+                .font(TextStyle::new(11.0, 450.0))
+                .color(t.text_muted),
+        );
+    if !rel.breaking.is_empty() {
+        hdr = hdr.child(
+            el().px(6.0)
+                .py(1.0)
+                .radius(4.0)
+                .fill(t.status_error.alpha(0.22))
+                .child(
+                    text("BREAKING")
+                        .font(TextStyle::new(9.5, 700.0))
+                        .color(t.status_error),
+                ),
+        );
+    }
+
+    let mut block = col()
+        .key(format!("rn-ver-{}", rel.version))
+        .w_full()
+        .padding(12.0)
+        .radius(8.0)
+        .fill(t.sidebar_bg)
+        .border(1.0, t.border_subtle)
+        .gap(8.0)
+        .child(hdr);
+
+    if !rel.breaking.is_empty() {
+        let mut brk = col()
+            .w_full()
+            .padding(8.0)
+            .radius(6.0)
+            .fill(t.status_error.alpha(0.14))
+            .gap(4.0)
+            .child(
+                text("What to expect")
+                    .font(TextStyle::new(11.5, 700.0))
+                    .color(t.status_error),
+            );
+        for ch in &rel.breaking {
+            brk = brk.child(
+                text(format!("• {}", ch.text))
+                    .font(TextStyle::new(11.5, 500.0))
+                    .color(t.text_primary)
+                    .wrap(),
+            );
+        }
+        block = block.child(brk);
+    }
+
+    for (sec_title, items) in rel.sections() {
+        let mut sec = col().w_full().gap(4.0).child(
+            text(sec_title)
+                .font(TextStyle::new(11.5, 650.0))
+                .color(t.accent),
+        );
+        for (c_idx, ch) in items.iter().enumerate() {
+            let scope_prefix = ch
+                .scope
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .map_or(String::new(), |s| format!("{s}: "));
+            let mut item_row = row().w_full().center_y().gap(6.0).child(
+                text(format!("• {scope_prefix}{}", ch.text))
+                    .font(TextStyle::new(12.0, 450.0))
+                    .color(t.text_secondary)
+                    .wrap(),
+            );
+            if let Some(link_lbl) = ch.link_title()
+                && let Some(url) = ch.url.clone()
+            {
+                item_row = item_row.child(
+                    el().key(format!("rn-link-{}-{sec_title}-{c_idx}", rel.version))
+                        .role("button")
+                        .label(format!("Open {link_lbl}"))
+                        .px(5.0)
+                        .py(1.0)
+                        .radius(4.0)
+                        .fill(t.surface)
+                        .hover(t.hover)
+                        .cursor(Cursor::Pointer)
+                        .on_press(move |ui: &mut UiState| ui.open_url(&url))
+                        .child(
+                            text(link_lbl)
+                                .font(TextStyle::new(10.5, 550.0).family(Family::Mono))
+                                .color(t.accent),
+                        ),
+                );
+            }
+            sec = sec.child(item_row);
+        }
+        block = block.child(sec);
+    }
+
+    block
 }

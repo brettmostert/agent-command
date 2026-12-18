@@ -3,8 +3,9 @@
 
 use acmd_platform::{
     AlertUrgency, NotificationOp, NotificationRouter, PendingNotification, TRAY_ACT_INBOX,
-    TRAY_ACT_NEW_SESSION, TRAY_ACT_OPEN, TRAY_ACT_QUIT, TRAY_ACT_REPLY_POPUP,
-    TRAY_ACT_THEME_PICKER, TrayEntry, build_tray_entries, render_tray_icon_rgba,
+    TRAY_ACT_NEW_SESSION, TRAY_ACT_OPEN, TRAY_ACT_QUIT, TRAY_ACT_REPLY_POPUP, TRAY_ACT_SCHEDULED,
+    TRAY_ACT_SETTINGS, TRAY_ACT_SHORTCUTS, TRAY_ACT_THEME_PICKER, TrayEntry, build_tray_entries,
+    render_tray_icon_rgba,
 };
 use acmd_wire::Snapshot;
 use rune::AppHandle;
@@ -45,11 +46,8 @@ impl DesktopBridge {
             }
             h.update(move |ui, _| match action.as_deref() {
                 Some("open_popup") => ui.open_reply_popup(),
-                Some("remote_approve") => {
-                    ui.toast = Some("Review pending Remote client in Settings".to_string());
-                }
-                Some("remote_settings") => {
-                    ui.toast = Some("Remote settings (coming in Phase 5)".to_string());
+                Some("remote_approve") | Some("remote_settings") => {
+                    ui.open_settings(acmd_core::SettingsSection::Remote);
                 }
                 _ => {
                     if let Some(sid) = session_id {
@@ -87,19 +85,34 @@ impl DesktopBridge {
                     handle.open();
                     handle.update(|ui, _| ui.open_inbox());
                 }
+                TRAY_ACT_SCHEDULED => {
+                    handle.open();
+                    handle.update(|ui, _| ui.open_scheduled_jobs());
+                }
                 TRAY_ACT_REPLY_POPUP => {
                     handle.open();
                     handle.update(|ui, _| ui.toggle_reply_popup());
                 }
                 TRAY_ACT_NEW_SESSION => {
                     handle.open();
-                    handle.update(|ui, _| ui.execute_action(acmd_core::KeyAction::NewSession));
+                    handle.update(|ui, _| ui.open_harness_picker());
+                }
+                TRAY_ACT_SETTINGS => {
+                    handle.open();
+                    handle.update(|ui, _| ui.open_settings(acmd_core::SettingsSection::General));
+                }
+                TRAY_ACT_SHORTCUTS => {
+                    handle.open();
+                    handle.update(|ui, _| ui.open_settings(acmd_core::SettingsSection::Keyboard));
                 }
                 TRAY_ACT_THEME_PICKER => {
                     handle.open();
                     handle.update(|ui, _| ui.open_theme_picker());
                 }
-                TRAY_ACT_QUIT => handle.quit(),
+                TRAY_ACT_QUIT => {
+                    handle.update(|ui, _| ui.quit_app());
+                    handle.quit();
+                }
                 _ => {}
             },
             _ => {}

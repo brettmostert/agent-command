@@ -8,10 +8,11 @@
 //! - Draggable right-edge resize handle + `.help(...)` tooltips on every control
 
 use acmd_core::{
-    SidebarRow, SidebarSort, SidebarViewMode, build_sidebar_rows, build_strip_buckets,
+    ConfirmDialog, HostFilter, KeyAction, SidebarRow, SidebarSort, SidebarViewMode,
+    build_sidebar_rows, build_strip_buckets,
 };
-use rune::tok::TextStyle;
-use rune::{Cursor, Drag, El, Phase, ScrollSpec, col, el, row, spacer, text};
+use rune::tok::{Family, TextStyle};
+use rune::{Color, Cursor, Drag, El, Phase, ScrollSpec, col, el, row, spacer, text};
 
 use crate::marks::{abbreviate_home_path, session_mark};
 use crate::state::UiState;
@@ -72,11 +73,30 @@ fn build_collapsed_strip(state: &UiState) -> El {
                 ),
         );
 
+    let mut bucket_list = col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .gap(6.0)
+        .items_center()
+        .scroll(ScrollSpec::default());
+
     for (idx, bucket) in buckets.into_iter().enumerate() {
         let dot_color = if bucket.kind == "terminal" {
             t.accent
         } else {
             t.status_color(&bucket.kind)
+        };
+        let glyph = match bucket.kind.as_str() {
+            "waiting" => "?",
+            "error" => "!",
+            "busy" => "▸",
+            "starting" => "…",
+            "done" => "✓",
+            "paused" => "‖",
+            "finished" => "■",
+            "terminal" => "$",
+            _ => "–",
         };
         let ids = bucket.session_ids;
         let count_text = bucket.count.to_string();
@@ -85,13 +105,13 @@ fn build_collapsed_strip(state: &UiState) -> El {
             "Jump to next {} session ({} total)",
             bucket.kind, count_text
         );
-        strip = strip.child(
+        bucket_list = bucket_list.child(
             col()
                 .key(format!("strip-bucket-{idx}"))
                 .role("button")
                 .label(label)
                 .help(tip)
-                .size(36.0, 36.0)
+                .size(36.0, 38.0)
                 .radius(7.0)
                 .center()
                 .gap(1.0)
@@ -111,12 +131,26 @@ fn build_collapsed_strip(state: &UiState) -> El {
                     let target = next.clone();
                     ui.select_session(&target);
                 })
-                .child(el().size(7.0, 7.0).radius(3.5).fill(dot_color))
+                .child(
+                    text(glyph)
+                        .font(TextStyle::new(11.5, 700.0).family(Family::Mono))
+                        .color(dot_color),
+                )
                 .child(
                     text(count_text)
-                        .font(TextStyle::new(10.0, 600.0))
+                        .font(TextStyle::new(9.5, 600.0))
                         .color(t.text_secondary),
                 ),
+        );
+    }
+
+    strip = strip.child(bucket_list);
+    if matches!(state.app.connection, acmd_core::ConnectionState::Error(_)) {
+        strip = strip.child(
+            text("⚠")
+                .font(TextStyle::new(12.0, 700.0))
+                .color(t.status_error)
+                .help("Daemon connection error"),
         );
     }
 
@@ -200,16 +234,28 @@ fn build_expanded_sidebar(state: &UiState) -> El {
         SidebarSort::Created => "Created",
         SidebarSort::Name => "Name",
         SidebarSort::Activity => "Activity",
-        SidebarSort::Status => "Urgency",
+        SidebarSort::Status => "Status",
         SidebarSort::Folder => "Folder",
     };
+    let sort_dir = if state.app.sidebar.sort_ascending {
+        "↑"
+    } else {
+        "↓"
+    };
+    let has_remote_hosts = state
+        .app
+        .snapshot
+        .as_ref()
+        .and_then(|s| s.remote_hosts.as_ref())
+        .is_some_and(|h| !h.is_empty());
 
-    let controls = row()
+    let mut controls = row()
         .key("sidebar-controls")
         .w_full()
         .px(10.0)
         .py(6.0)
-        .gap(6.0)
+        .gap(5.0)
+        .flex_wrap()
         .center_y()
         .border_sides([0.0, 0.0, 1.0, 0.0], t.border_subtle)
         .child(header_chip(
@@ -227,7 +273,7 @@ fn build_expanded_sidebar(state: &UiState) -> El {
         .child(header_chip(
             "btn-sort-mode",
             sort_label,
-            "Cycle session sort order (Created, Name, Activity, Urgency, Folder)",
+            "Cycle session sort order (Created, Name, Activity, Status, Folder)",
             false,
             t.accent,
             t.surface,
@@ -236,19 +282,66 @@ fn build_expanded_sidebar(state: &UiState) -> El {
             t.text_secondary,
             |ui: &mut UiState| ui.cycle_sidebar_sort(),
         ))
-        .child(spacer())
         .child(header_chip(
-            "btn-new-session",
-            "+ New",
-            "Start a new agent or terminal session",
+            "btn-sort-dir",
+            sort_dir,
+            "Toggle ascending or descending sort order",
             false,
             t.accent,
             t.surface,
             t.hover,
             t.text_primary,
-            t.text_primary,
-            |ui: &mut UiState| ui.open_harness_picker(),
+            t.text_secondary,
+            |ui: &mut UiState| {
+                ui.app.sidebar.sort_ascending = !ui.app.sidebar.sort_ascending;
+            },
         ));
+
+    if has_remote_hosts {
+        let host_lbl = match &state.app.sidebar.host_filter {
+            HostFilter::All => "all ▾".to_string(),
+            HostFilter::Local => "local ▾".to_string(),
+            HostFilter::Remote => "remote ▾".to_string(),
+            HostFilter::Host(h) => format!("{h} ▾"),
+        };
+        controls = controls.child(
+            el().key("btn-host-filter")
+                .role("button")
+                .label(format!("Host filter: {host_lbl}"))
+                .help("Filter sessions by host (all, local, remote, or a specific host)")
+                .px(6.0)
+                .py(3.0)
+                .radius(5.0)
+                .fill(if state.app.sidebar.host_filter != HostFilter::All {
+                    t.accent.alpha(0.20)
+                } else {
+                    t.surface
+                })
+                .hover(t.hover)
+                .cursor(Cursor::Pointer)
+                .on_press(|ui: &mut UiState| ui.cycle_sidebar_host_filter())
+                .child(
+                    text(host_lbl)
+                        .font(TextStyle::new(10.5, 550.0))
+                        .color(t.text_secondary)
+                        .truncate()
+                        .shrink(),
+                ),
+        );
+    }
+
+    controls = controls.child(spacer()).child(header_chip(
+        "btn-new-session",
+        "+ New",
+        "Start a new agent or terminal session",
+        false,
+        t.accent,
+        t.surface,
+        t.hover,
+        t.text_primary,
+        t.text_primary,
+        |ui: &mut UiState| ui.open_harness_picker(),
+    ));
 
     // 4. Scrollable workspaces / groups / sessions tree
     let mut list = col()
@@ -260,7 +353,13 @@ fn build_expanded_sidebar(state: &UiState) -> El {
         .gap(2.0)
         .scroll(ScrollSpec::default());
 
+    let total_active = state.app.active_session_count();
     if rows.is_empty() {
+        let empty_msg = if state.app.sidebar.workspace.is_some() && total_active > 0 {
+            format!("none in this workspace ({total_active} in all workspaces)")
+        } else {
+            "none".to_string()
+        };
         list = list.child(
             col()
                 .key("sidebar-empty")
@@ -268,13 +367,13 @@ fn build_expanded_sidebar(state: &UiState) -> El {
                 .padding(14.0)
                 .gap(4.0)
                 .child(
-                    text("No active sessions")
-                        .font(TextStyle::new(12.0, 500.0))
+                    text(empty_msg)
+                        .font(TextStyle::new(11.5, 500.0))
                         .color(t.text_secondary),
                 )
                 .child(
-                    text("Click + New to start a session.")
-                        .font(TextStyle::new(11.0, 400.0))
+                    text("Press + New or ⌘N to start a session.")
+                        .font(TextStyle::new(10.5, 400.0))
                         .color(t.text_muted),
                 ),
         );
@@ -283,6 +382,38 @@ fn build_expanded_sidebar(state: &UiState) -> El {
             list = list.child(render_sidebar_row(state, item, idx, &focused_id));
         }
     }
+
+    // Sidebar footer matching macOS SidebarView.swift ("commands" + ⇧⌘P).
+    let palette_sc = state
+        .app
+        .keymap
+        .shortcut_label(KeyAction::CommandPalette)
+        .unwrap_or_else(|| "⇧⌘P".to_string());
+    let sidebar_footer = row()
+        .key("sidebar-footer-commands")
+        .role("button")
+        .label("Commands")
+        .help("Open Command Palette")
+        .w_full()
+        .h(28.0)
+        .px(10.0)
+        .center_y()
+        .gap(6.0)
+        .border_sides([1.0, 0.0, 0.0, 0.0], t.border_subtle)
+        .hover(t.hover)
+        .cursor(Cursor::Pointer)
+        .on_press(|ui: &mut UiState| ui.open_command_palette())
+        .child(
+            text("commands")
+                .font(TextStyle::new(11.0, 500.0))
+                .color(t.text_muted),
+        )
+        .child(spacer())
+        .child(
+            text(palette_sc)
+                .font(TextStyle::new(10.0, 500.0).family(Family::Mono))
+                .color(t.text_muted),
+        );
 
     let mut panel = col()
         .key("sidebar-expanded")
@@ -298,7 +429,7 @@ fn build_expanded_sidebar(state: &UiState) -> El {
         panel = panel.child(ws_bar);
     }
 
-    panel = panel.child(controls).child(list);
+    panel = panel.child(controls).child(list).child(sidebar_footer);
 
     // 5. Draggable resize handle on the right edge of the sidebar
     let resize_handle = el()
@@ -369,6 +500,7 @@ fn build_workspaces_bar(state: &UiState) -> Option<El> {
         .px(10.0)
         .py(5.0)
         .gap(5.0)
+        .flex_wrap()
         .center_y()
         .border_sides([0.0, 0.0, 1.0, 0.0], t.border_subtle)
         .child(
@@ -489,6 +621,7 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
             name,
             host,
             path,
+            description,
             session_count,
             urgent_status,
             collapsed,
@@ -499,12 +632,63 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
             } else {
                 format!("{name} · {host}")
             };
+            let is_remote = !host.is_empty();
+            let sub_line = match (
+                path.as_deref()
+                    .filter(|p| !p.is_empty())
+                    .map(|p| abbreviate_home_path(p, is_remote)),
+                description.as_deref().filter(|d| !d.trim().is_empty()),
+            ) {
+                (Some(p), Some(d)) => Some(format!("{p} · {d}")),
+                (Some(p), None) => Some(p),
+                (None, Some(d)) => Some(d.to_string()),
+                (None, None) => None,
+            };
             let tip = match path.as_deref().filter(|p| !p.is_empty()) {
                 Some(p) => format!("Workspace {title} ({p}) — click to collapse or expand"),
                 None => format!("Workspace {title} — click to collapse or expand"),
             };
             let ws_key = key.clone();
-            let mut r = row()
+            let mut top = row()
+                .w_full()
+                .center_y()
+                .gap(5.0)
+                .child(
+                    text(chevron)
+                        .font(TextStyle::new(10.0, 600.0))
+                        .color(t.text_muted),
+                )
+                .child(text("⌘").font(TextStyle::new(10.5, 600.0)).color(t.accent))
+                .child(
+                    text(title.clone())
+                        .font(TextStyle::new(11.5, 700.0))
+                        .color(t.accent)
+                        .truncate()
+                        .shrink(),
+                )
+                .child(spacer());
+
+            if collapsed && let Some(status) = urgent_status {
+                top = top.child(
+                    text(status.clone())
+                        .font(TextStyle::new(10.0, 600.0))
+                        .color(t.status_color(&status)),
+                );
+            } else if let Some(status) = urgent_status {
+                top = top.child(
+                    el().size(6.0, 6.0)
+                        .radius(3.0)
+                        .fill(t.status_color(&status))
+                        .help(format!("Most urgent status: {status}")),
+                );
+            }
+            top = top.child(
+                text(session_count.to_string())
+                    .font(TextStyle::new(10.5, 500.0))
+                    .color(t.text_muted),
+            );
+
+            let mut ws_col = col()
                 .key(format!("ws-{idx}-{key}"))
                 .role("button")
                 .label(format!("Workspace {title}"))
@@ -514,55 +698,39 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
                 .pr(10.0)
                 .py(5.0)
                 .radius(5.0)
-                .center_y()
-                .gap(5.0)
+                .gap(2.0)
                 .hover(t.hover)
                 .cursor(Cursor::Pointer)
                 .on_press(move |ui: &mut UiState| {
+                    ui.selected_workspace_id = Some(ws_key.clone());
                     if !ui.app.sidebar.collapsed_workspaces.remove(&ws_key) {
                         ui.app.sidebar.collapsed_workspaces.insert(ws_key.clone());
                     }
                 })
-                .child(
-                    text(chevron)
-                        .font(TextStyle::new(10.0, 600.0))
-                        .color(t.text_muted),
-                )
-                .child(text("⌘").font(TextStyle::new(10.5, 600.0)).color(t.accent))
-                .child(
-                    text(title)
-                        .font(TextStyle::new(11.5, 700.0))
-                        .color(t.accent)
+                .child(top);
+            if let Some(sub) = sub_line {
+                ws_col = ws_col.child(
+                    text(sub)
+                        .font(TextStyle::new(10.0, 400.0))
+                        .color(t.text_muted)
                         .truncate()
                         .shrink(),
-                )
-                .child(spacer());
-
-            if let Some(status) = urgent_status {
-                r = r.child(
-                    el().size(6.0, 6.0)
-                        .radius(3.0)
-                        .fill(t.status_color(&status))
-                        .help(format!("Most urgent status: {status}")),
                 );
             }
-            r.child(
-                text(session_count.to_string())
-                    .font(TextStyle::new(10.5, 500.0))
-                    .color(t.text_muted),
-            )
+            ws_col
         }
         SidebarRow::GroupHeader {
             key,
+            id,
             name,
             kind,
+            color,
             path,
             depth,
             session_count,
             urgent_status,
             collapsed,
             focused,
-            ..
         } => {
             let chevron = if collapsed { "▸" } else { "▾" };
             let (kind_icon, kind_tip) = match kind.as_str() {
@@ -575,9 +743,81 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
                 "fanout" => ("⑂", "Fan-out group".to_string()),
                 _ => ("▪", "Session group".to_string()),
             };
+            let group_tint = group_color_from_name(color.as_deref());
             let indent = 10.0 + f32::from(depth) * LEVEL_INDENT;
             let gkey = key.clone();
-            let mut r = row()
+            let gid_sel = id.clone();
+            let group_muted = state.app.prefs.muted_groups.contains(&id);
+
+            let mut top = row()
+                .w_full()
+                .center_y()
+                .gap(5.0)
+                .child(
+                    text(chevron)
+                        .font(TextStyle::new(10.0, 600.0))
+                        .color(t.text_muted),
+                )
+                .child(
+                    text(kind_icon)
+                        .font(TextStyle::new(10.5, 550.0))
+                        .color(group_tint.unwrap_or(t.text_muted)),
+                )
+                .child(
+                    text(name.clone())
+                        .font(TextStyle::new(11.5, 650.0))
+                        .color(group_tint.unwrap_or(if focused {
+                            t.text_primary
+                        } else {
+                            t.text_secondary
+                        }))
+                        .truncate()
+                        .shrink(),
+                )
+                .child(spacer());
+
+            if focused {
+                top = top.child(
+                    el().px(5.0)
+                        .py(1.0)
+                        .radius(4.0)
+                        .fill(t.accent.alpha(0.24))
+                        .child(
+                            text("focused")
+                                .font(TextStyle::new(9.5, 600.0))
+                                .color(t.accent),
+                        ),
+                );
+            }
+            if group_muted {
+                top = top.child(
+                    text("⊘")
+                        .font(TextStyle::new(10.0, 600.0))
+                        .color(t.text_muted)
+                        .help("Muted group"),
+                );
+            }
+            if collapsed && let Some(status) = urgent_status {
+                top = top.child(
+                    text(status.clone())
+                        .font(TextStyle::new(10.0, 600.0))
+                        .color(t.status_color(&status)),
+                );
+            } else if let Some(status) = urgent_status {
+                top = top.child(
+                    el().size(6.0, 6.0)
+                        .radius(3.0)
+                        .fill(t.status_color(&status))
+                        .help(format!("Most urgent status: {status}")),
+                );
+            }
+            top = top.child(
+                text(session_count.to_string())
+                    .font(TextStyle::new(10.5, 500.0))
+                    .color(t.text_muted),
+            );
+
+            let mut grp = col()
                 .key(format!("grp-{idx}-{key}"))
                 .role("button")
                 .label(format!("Group {name}"))
@@ -587,66 +827,53 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
                 .pr(10.0)
                 .py(4.0)
                 .radius(5.0)
-                .center_y()
-                .gap(5.0)
+                .gap(1.0)
                 .fill(if focused {
                     t.accent.alpha(0.14)
                 } else {
-                    rune::Color::TRANSPARENT
+                    Color::TRANSPARENT
                 })
                 .hover(t.hover)
                 .cursor(Cursor::Pointer)
                 .on_press(move |ui: &mut UiState| {
+                    ui.selected_group_id = Some(gid_sel.clone());
                     if !ui.app.sidebar.collapsed_groups.remove(&gkey) {
                         ui.app.sidebar.collapsed_groups.insert(gkey.clone());
                     }
                 })
-                .child(
-                    text(chevron)
-                        .font(TextStyle::new(10.0, 600.0))
-                        .color(t.text_muted),
-                )
-                .child(
-                    text(kind_icon)
-                        .font(TextStyle::new(10.5, 500.0))
-                        .color(t.text_muted),
-                )
-                .child(
-                    text(name)
-                        .font(TextStyle::new(11.5, 650.0))
-                        .color(if focused {
-                            t.text_primary
-                        } else {
-                            t.text_secondary
-                        })
+                .child(top);
+            if kind == "folder"
+                && let Some(p) = path.as_deref().filter(|p| !p.is_empty())
+            {
+                grp = grp.child(
+                    text(abbreviate_home_path(p, false))
+                        .font(TextStyle::new(9.5, 400.0))
+                        .color(t.text_muted)
                         .truncate()
                         .shrink(),
-                )
-                .child(spacer());
-
-            if let Some(status) = urgent_status {
-                r = r.child(
-                    el().size(6.0, 6.0)
-                        .radius(3.0)
-                        .fill(t.status_color(&status))
-                        .help(format!("Most urgent status: {status}")),
                 );
             }
-            r.child(
-                text(session_count.to_string())
-                    .font(TextStyle::new(10.5, 500.0))
-                    .color(t.text_muted),
-            )
+            grp
         }
-        SidebarRow::NoGroupHeader { workspace_key } => row()
+        SidebarRow::NoGroupHeader {
+            workspace_key,
+            count,
+        } => row()
             .key(format!("nogrp-{idx}-{workspace_key}"))
             .w_full()
             .pl(26.0)
             .pr(10.0)
             .py(3.0)
+            .center_y()
             .child(
                 text("No group")
                     .font(TextStyle::new(10.5, 500.0))
+                    .color(t.text_muted),
+            )
+            .child(spacer())
+            .child(
+                text(count.to_string())
+                    .font(TextStyle::new(10.0, 500.0))
                     .color(t.text_muted),
             ),
         SidebarRow::Session {
@@ -659,13 +886,21 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
             harness_name,
             host,
             unseen,
+            unread_count,
+            scheduled,
+            remote_shared,
             depth,
+            has_children,
+            children_collapsed,
             set_link,
             subagent_count,
             archived,
             ..
         } => {
             let is_selected = id == focused_id;
+            let is_visible_pane = state.app.panes.shown().sessions().contains(&id);
+            let is_marked = state.sidebar_marked.contains(&id);
+            let is_closed = matches!(status.as_str(), "finished" | "stopped" | "exited");
             let indent = 10.0 + f32::from(depth) * LEVEL_INDENT;
             let status_color = t.status_color(&status);
             let sid = id.clone();
@@ -689,11 +924,37 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
                 format!("{name}\n{cwd}\n{harness_display} · {status_text}")
             };
 
-            // Top line: [Pixel Mark] [Name] ... [mute/unseen] [status]
-            let mut top = row()
-                .w_full()
-                .center_y()
-                .gap(6.0)
+            // Top line: [Child toggle?] [Mark?] [Pixel Mark] [Name] ... [badges] [status]
+            let mut top = row().w_full().center_y().gap(6.0);
+            if has_children {
+                let sid_child = id.clone();
+                top = top.child(
+                    el().key(format!("child-toggle-{id}"))
+                        .role("button")
+                        .label("Toggle child sessions")
+                        .help(if children_collapsed {
+                            "Expand child sessions"
+                        } else {
+                            "Collapse child sessions"
+                        })
+                        .px(2.0)
+                        .cursor(Cursor::Pointer)
+                        .on_press(move |ui: &mut UiState| {
+                            if !ui.app.sidebar.collapsed_parents.remove(&sid_child) {
+                                ui.app.sidebar.collapsed_parents.insert(sid_child.clone());
+                            }
+                        })
+                        .child(
+                            text(if children_collapsed { "▸" } else { "▾" })
+                                .font(TextStyle::new(10.0, 600.0))
+                                .color(t.text_muted),
+                        ),
+                );
+            }
+            if is_marked {
+                top = top.child(text("✓").font(TextStyle::new(10.0, 700.0)).color(t.accent));
+            }
+            top = top
                 .child(session_mark(
                     &harness_kind,
                     &harness_name,
@@ -706,7 +967,7 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
                             12.0,
                             if is_selected { 650.0 } else { 500.0 },
                         ))
-                        .color(if archived {
+                        .color(if archived || is_closed {
                             t.text_muted
                         } else {
                             t.text_primary
@@ -716,6 +977,22 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
                 )
                 .child(spacer());
 
+            if scheduled {
+                top = top.child(
+                    text("◷")
+                        .font(TextStyle::new(10.0, 500.0))
+                        .color(t.text_muted)
+                        .help("Created by a Scheduled Job"),
+                );
+            }
+            if remote_shared {
+                top = top.child(
+                    text("⇄")
+                        .font(TextStyle::new(10.0, 600.0))
+                        .color(t.accent)
+                        .help("Agent Remote Control enabled"),
+                );
+            }
             if state.app.is_session_muted(&id) {
                 top = top.child(
                     text("⊘")
@@ -732,7 +1009,20 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
                         .help("Part of a multi-pane set"),
                 );
             }
-            if unseen {
+            if unread_count > 0 {
+                top = top.child(
+                    el().px(4.5)
+                        .py(0.5)
+                        .radius(8.0)
+                        .fill(t.accent.alpha(0.24))
+                        .help(format!("{unread_count} unread inbox message(s)"))
+                        .child(
+                            text(unread_count.to_string())
+                                .font(TextStyle::new(9.5, 700.0))
+                                .color(t.accent),
+                        ),
+                );
+            } else if unseen {
                 top = top.child(
                     el().size(6.0, 6.0)
                         .radius(3.0)
@@ -775,13 +1065,66 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
                 );
             }
 
-            top = top.child(text(status_text).font(TextStyle::new(10.5, 500.0)).color(
-                if matches!(status.as_str(), "waiting" | "error" | "busy") {
-                    status_color
-                } else {
-                    t.text_muted
-                },
-            ));
+            if archived {
+                let sid_unarch = id.clone();
+                let sid_purge = id.clone();
+                let name_purge = name.clone();
+                top = top
+                    .child(
+                        el().key(format!("arch-un-{id}"))
+                            .role("button")
+                            .label("Unarchive session")
+                            .help("Restore archived session")
+                            .px(4.0)
+                            .py(1.0)
+                            .radius(4.0)
+                            .fill(t.surface)
+                            .hover(t.hover)
+                            .cursor(Cursor::Pointer)
+                            .on_press(move |ui: &mut UiState| {
+                                ui.send_daemon_op(
+                                    "session.unarchive",
+                                    serde_json::json!({ "id": sid_unarch }),
+                                );
+                            })
+                            .child(
+                                text("↺")
+                                    .font(TextStyle::new(10.0, 600.0))
+                                    .color(t.text_secondary),
+                            ),
+                    )
+                    .child(
+                        el().key(format!("arch-del-{id}"))
+                            .role("button")
+                            .label("Delete archived session")
+                            .help("Permanently delete archived session")
+                            .px(4.0)
+                            .py(1.0)
+                            .radius(4.0)
+                            .fill(t.surface)
+                            .hover(t.hover)
+                            .cursor(Cursor::Pointer)
+                            .on_press(move |ui: &mut UiState| {
+                                ui.open_confirm_dialog(ConfirmDialog::PurgeSession {
+                                    id: sid_purge.clone(),
+                                    name: name_purge.clone(),
+                                });
+                            })
+                            .child(
+                                text("×")
+                                    .font(TextStyle::new(10.5, 650.0))
+                                    .color(t.status_error),
+                            ),
+                    );
+            } else {
+                top = top.child(text(status_text).font(TextStyle::new(10.5, 500.0)).color(
+                    if matches!(status.as_str(), "waiting" | "error" | "busy") {
+                        status_color
+                    } else {
+                        t.text_muted
+                    },
+                ));
+            }
 
             // Bottom line: [working folder (left)] ... [harness name (right, under status)]
             let mut bottom = row().w_full().pl(19.0).center_y().gap(6.0);
@@ -822,8 +1165,10 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
                 .gap(6.0)
                 .fill(if is_selected {
                     t.selected
+                } else if is_visible_pane {
+                    t.surface.alpha(0.65)
                 } else {
-                    rune::Color::TRANSPARENT
+                    Color::TRANSPARENT
                 })
                 .hover(if is_selected { t.selected } else { t.hover })
                 .cursor(Cursor::Pointer)
@@ -846,15 +1191,29 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
             depth,
         } => {
             let indent = 10.0 + f32::from(depth) * LEVEL_INDENT;
+            let sid_tr = session_id.clone();
+            let aid_tr = agent_id.clone();
+            let title_tr = prompt.clone();
+            let host_tr = state.session(&session_id).and_then(|s| s.host.clone());
             row()
                 .key(format!("sub-{idx}-{session_id}-{agent_id}"))
+                .role("button")
+                .label(format!("Sub-agent {prompt}"))
                 .w_full()
                 .pl(indent)
                 .pr(10.0)
-                .py(2.0)
+                .py(3.0)
+                .radius(4.0)
                 .center_y()
                 .gap(6.0)
-                .help(format!("Sub-agent ({status}): {prompt}"))
+                .hover(t.hover)
+                .cursor(Cursor::Pointer)
+                .help(format!(
+                    "Sub-agent ({status}): {prompt} — click to open transcript"
+                ))
+                .on_press(move |ui: &mut UiState| {
+                    ui.open_transcript(&sid_tr, &title_tr, Some(aid_tr.clone()), host_tr.clone());
+                })
                 .child(
                     el().size(5.0, 5.0)
                         .radius(2.5)
@@ -870,7 +1229,7 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
         }
         SidebarRow::ArchivedHeader { count, expanded } => {
             let chevron = if expanded { "▾" } else { "▸" };
-            row()
+            let mut hdr = row()
                 .key("sidebar-archive-hdr")
                 .role("button")
                 .label(format!("Archived ({count})"))
@@ -896,12 +1255,50 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
                         .font(TextStyle::new(11.0, 600.0))
                         .color(t.text_muted),
                 )
-                .child(spacer())
-                .child(
-                    text(count.to_string())
-                        .font(TextStyle::new(10.5, 500.0))
-                        .color(t.text_muted),
-                )
+                .child(spacer());
+            if expanded && count > 0 {
+                hdr = hdr.child(
+                    el().key("sidebar-clear-archive")
+                        .role("button")
+                        .label("Clear Archive")
+                        .help("Permanently delete all archived sessions")
+                        .px(5.0)
+                        .py(1.0)
+                        .radius(4.0)
+                        .fill(t.surface)
+                        .hover(t.hover)
+                        .cursor(Cursor::Pointer)
+                        .on_press(move |ui: &mut UiState| {
+                            ui.open_confirm_dialog(ConfirmDialog::ClearArchive {
+                                archived_count: count,
+                            });
+                        })
+                        .child(
+                            text("Clear…")
+                                .font(TextStyle::new(10.0, 550.0))
+                                .color(t.status_error),
+                        ),
+                );
+            }
+            hdr.child(
+                text(count.to_string())
+                    .font(TextStyle::new(10.5, 500.0))
+                    .color(t.text_muted),
+            )
         }
+    }
+}
+
+fn group_color_from_name(name: Option<&str>) -> Option<Color> {
+    match name?.trim().to_ascii_lowercase().as_str() {
+        "red" => Some(Color::srgba_u8(247, 118, 142, 255)),
+        "orange" => Some(Color::srgba_u8(255, 158, 100, 255)),
+        "yellow" => Some(Color::srgba_u8(224, 175, 104, 255)),
+        "green" => Some(Color::srgba_u8(158, 206, 106, 255)),
+        "teal" | "cyan" => Some(Color::srgba_u8(115, 218, 202, 255)),
+        "blue" => Some(Color::srgba_u8(122, 162, 247, 255)),
+        "purple" | "indigo" => Some(Color::srgba_u8(187, 154, 247, 255)),
+        "pink" | "magenta" => Some(Color::srgba_u8(245, 169, 184, 255)),
+        _ => None,
     }
 }

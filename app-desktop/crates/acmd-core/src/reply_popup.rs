@@ -19,6 +19,17 @@ pub enum PopupStyle {
     Overlay,
 }
 
+impl PopupStyle {
+    /// Label matching `app/Sources/AgentCommand/PopupController.swift`.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Window => "Window that can go behind",
+            Self::Overlay => "Always on top, dimmed",
+        }
+    }
+}
+
 /// Auto-open policy synced with daemon `client.profile` (`popup_opens`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -33,6 +44,16 @@ pub enum PopupOpens {
 }
 
 impl PopupOpens {
+    /// Label matching `app/Sources/AgentCommand/PopupController.swift`.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::NeedsYou => "Questions, permissions and errors",
+            Self::Everything => "Everything, including finished turns",
+            Self::Never => "Only when I ask",
+        }
+    }
+
     /// Wire value matching `ClientProfile.popup_opens`.
     #[must_use]
     pub const fn as_wire(self) -> &'static str {
@@ -55,14 +76,30 @@ impl PopupOpens {
 }
 
 /// Headless Reply Popup state.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReplyPopupState {
     pub open: bool,
+    /// Master on/off toggle (`PopupSettings.shared.enabled`), independent of current visibility.
+    pub enabled: bool,
     pub style: PopupStyle,
     pub opens: PopupOpens,
     pub auto_read_aloud: bool,
     pub queue_index: usize,
     seen_item_ids: BTreeSet<i64>,
+}
+
+impl Default for ReplyPopupState {
+    fn default() -> Self {
+        Self {
+            open: false,
+            enabled: true,
+            style: PopupStyle::default(),
+            opens: PopupOpens::default(),
+            auto_read_aloud: false,
+            queue_index: 0,
+            seen_item_ids: BTreeSet::new(),
+        }
+    }
 }
 
 impl ReplyPopupState {
@@ -91,7 +128,7 @@ impl ReplyPopupState {
                 newly_arrived.push(item);
             }
         }
-        if self.opens == PopupOpens::Never || newly_arrived.is_empty() {
+        if !self.enabled || self.opens == PopupOpens::Never || newly_arrived.is_empty() {
             return None;
         }
 
@@ -100,7 +137,11 @@ impl ReplyPopupState {
                 return false;
             }
             match self.opens {
-                PopupOpens::NeedsYou => is_item_open(item) && !item.read,
+                PopupOpens::NeedsYou => {
+                    is_item_open(item)
+                        && !item.read
+                        && matches!(item.kind.as_str(), "question" | "permission" | "error" | "")
+                }
                 PopupOpens::Everything => !item.read,
                 PopupOpens::Never => false,
             }

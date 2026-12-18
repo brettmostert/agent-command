@@ -65,7 +65,7 @@ pub fn build_reply_popup(state: &UiState) -> El {
                     ),
             )
             .child(
-                text(format!("{} / {total}", idx + 1))
+                text(format!("{} of {total}", idx + 1))
                     .font(TextStyle::new(11.0, 500.0))
                     .color(t.text_secondary),
             )
@@ -135,14 +135,39 @@ pub fn build_reply_popup(state: &UiState) -> El {
                 )
                 .child(spacer());
 
-            if state.app.speech.is_supported() {
+            let is_prompt = item.kind == "prompt";
+            let is_speaking_this = state.app.speech.is_speaking_item(item_id);
+            if state.app.speech.is_enabled() && !is_prompt {
                 meta = meta.child(popup_chip(
                     "popup-speak",
-                    "Read Aloud",
+                    if is_speaking_this {
+                        "Stop reading"
+                    } else {
+                        "Read Aloud"
+                    },
+                    if is_speaking_this {
+                        t.accent.alpha(0.24)
+                    } else {
+                        t.surface
+                    },
+                    t.hover,
+                    if is_speaking_this {
+                        t.accent
+                    } else {
+                        t.text_secondary
+                    },
+                    move |ui: &mut UiState| ui.speak_item(item_id, &speak_text),
+                ));
+            }
+
+            if !is_prompt {
+                meta = meta.child(popup_chip(
+                    "popup-dismiss",
+                    "Dismiss",
                     t.surface,
                     t.hover,
                     t.text_secondary,
-                    move |ui: &mut UiState| ui.speak_text(&speak_text),
+                    move |ui: &mut UiState| ui.dismiss_inbox_item(item_id),
                 ));
             }
 
@@ -157,7 +182,7 @@ pub fn build_reply_popup(state: &UiState) -> El {
                 ))
                 .child(popup_chip(
                     "popup-open-session",
-                    "Open Session",
+                    "Go to session",
                     t.accent.alpha(0.20),
                     t.accent.alpha(0.34),
                     t.text_primary,
@@ -210,8 +235,9 @@ pub fn build_reply_popup(state: &UiState) -> El {
                 .key("popup-reply-input")
                 .label("Quick reply")
                 .w_full()
-                .single_line()
-                .placeholder("Write a reply and press Enter…", t.text_muted)
+                .min_h(36.0)
+                .max_h(100.0)
+                .placeholder("Write a reply… (⌘↩ sends)", t.text_muted)
                 .color(t.text_primary)
                 .caret(t.accent, t.selected)
                 .autofocus()
@@ -255,7 +281,7 @@ pub fn build_reply_popup(state: &UiState) -> El {
             .center()
             .gap(4.0)
             .child(
-                text("No waiting messages")
+                text("Nothing to deal with.")
                     .font(TextStyle::new(13.0, 600.0))
                     .color(t.text_primary),
             )
@@ -311,17 +337,88 @@ pub fn build_reply_popup(state: &UiState) -> El {
         |ui: &mut UiState| ui.open_inbox(),
     ));
 
+    let main_content = if total > 1 {
+        let mut q_rail = col()
+            .key("popup-queue-rail")
+            .w(170.0)
+            .max_h(380.0)
+            .px(6.0)
+            .py(6.0)
+            .gap(3.0)
+            .fill(t.window_bg)
+            .border_sides([0.0, 1.0, 0.0, 0.0], t.border_subtle)
+            .scroll(ScrollSpec::default());
+        for (q_idx, q_item) in queue.iter().enumerate() {
+            let is_sel = q_idx == idx;
+            let q_name = state
+                .session(&q_item.session_id)
+                .and_then(|s| {
+                    s.display_name
+                        .as_deref()
+                        .filter(|d| !d.trim().is_empty())
+                        .or_else(|| (!s.name.trim().is_empty()).then_some(s.name.as_str()))
+                })
+                .unwrap_or(&q_item.session_id)
+                .to_string();
+            let q_preview: String = q_item
+                .text
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(40)
+                .collect();
+            q_rail = q_rail.child(
+                col()
+                    .key(format!("popup-q-{q_idx}"))
+                    .role("button")
+                    .label(format!("Queue item {}", q_idx + 1))
+                    .w_full()
+                    .px(7.0)
+                    .py(5.0)
+                    .radius(5.0)
+                    .gap(1.0)
+                    .fill(if is_sel { t.selected } else { t.surface })
+                    .hover(if is_sel { t.selected } else { t.hover })
+                    .cursor(Cursor::Pointer)
+                    .on_press(move |ui: &mut UiState| {
+                        ui.app.popup.queue_index = q_idx;
+                    })
+                    .child(
+                        text(q_name)
+                            .font(TextStyle::new(11.0, if is_sel { 650.0 } else { 500.0 }))
+                            .color(t.text_primary)
+                            .truncate()
+                            .shrink(),
+                    )
+                    .child(
+                        text(q_preview)
+                            .font(TextStyle::new(10.0, 400.0))
+                            .color(t.text_muted)
+                            .truncate()
+                            .shrink(),
+                    ),
+            );
+        }
+        row()
+            .w_full()
+            .child(q_rail)
+            .child(col().grow(1.0).min_w(0.0).child(body))
+    } else {
+        body
+    };
+
     let card = col()
         .key("popup-card")
         .role("dialog")
         .label("Reply Popup")
-        .w(560.0)
+        .w(if total > 1 { 700.0 } else { 560.0 })
         .radius(12.0)
         .fill(t.sidebar_bg)
         .border(1.0, t.border)
         .shadow(16.0, 36.0, rune::Color::srgba_u8(0, 0, 0, 160))
         .child(header)
-        .child(body)
+        .child(main_content)
         .child(footer);
 
     // `Overlay` dims the screen 50% and centers; `Window` floats lightly with a soft dismiss surface.

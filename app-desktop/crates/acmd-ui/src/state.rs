@@ -1,16 +1,18 @@
 //! Top-level UI state, shortcut dispatch, daemon actions, attention flows,
 //! Changes/Transcript/Scheduled/Workflow controllers, and demo seeding.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use acmd_core::{
     AcmdUpgradeState, ActiveOverlay, AppState, ConfirmDialog, ConnectionState, DesktopPrefs,
-    DiffCompare, FocusDirection, HEALTH_ACMD_OLDER, HEALTH_SETUP_REFRESH, InboxFilter, KeyAction,
-    KeyCombo, PaletteCommand, PaletteContext, PaletteItem, PopupOpens, PopupStyle, ReleaseChange,
-    ReleaseEntry, ReportDraft, ReportKind, SettingsSection, SidebarSort, SidebarViewMode,
-    SplitDirection, TranscriptState, filter_palette, next_inbox_selection, visible_inbox_items,
+    DiffCompare, FocusDirection, HEALTH_ACMD_OLDER, HEALTH_SETUP_REFRESH, HostFilter, InboxFilter,
+    KeyAction, KeyCombo, PaletteCommand, PaletteContext, PaletteItem, PopupOpens, PopupStyle,
+    ReleaseChange, ReleaseEntry, ReportDraft, ReportKind, SettingsSection, SidebarSort,
+    SidebarViewMode, SplitDirection, TranscriptState, filter_palette, is_agent_session,
+    next_inbox_selection, visible_inbox_items,
 };
 use acmd_ipc::{DaemonClient, Paths};
 use acmd_platform::{
@@ -19,11 +21,11 @@ use acmd_platform::{
 };
 use acmd_vt::{RenderSnapshot, RenderState, Terminal, ThemePalette};
 use acmd_wire::{
-    ChangedFile, ConfigState, Diff, DiffLine, Entry, Form, Group, Harness, Health, HealthFix, Hunk,
-    InboxItem, InitResult, Job, JobCheck, JobRun, JobRunPage, RemoteBrowse, RemoteClient,
-    RemoteConnection, RemoteHost, RemoteIdentity, RemoteRequest, RemoteStatus, ReportDetails,
-    ReportPage, Session, Snapshot, SpeechState, Subagent, TailscalePeer, TailscaleStatus,
-    Transcript, WakeState, WebStatus, Workspace, is_mutation,
+    ChangedFile, ConfigState, Diff, DiffLine, DoctorReport, Entry, Form, Group, Harness, Health,
+    HealthFix, Hunk, InboxItem, InboxPage, InitResult, Job, JobCheck, JobRun, JobRunPage,
+    RemoteBrowse, RemoteClient, RemoteConnection, RemoteHost, RemoteIdentity, RemoteRequest,
+    RemoteStatus, ReportDetails, ReportPage, Session, SessionPage, Snapshot, SpeechState, Subagent,
+    TailscalePeer, TailscaleStatus, Transcript, WakeState, WebStatus, Workspace, is_mutation,
 };
 use rune::{AppHandle, TextEdit};
 use serde_json::json;
@@ -53,12 +55,15 @@ pub struct UiState {
     pub inbox_reply_edit: TextEdit,
     pub popup_reply_edit: TextEdit,
     pub job_name_edit: TextEdit,
+    pub job_desc_edit: TextEdit,
     pub job_cwd_edit: TextEdit,
     pub job_cron_edit: TextEdit,
     pub job_prompt_edit: TextEdit,
     pub job_prompt_file_edit: TextEdit,
     pub picker_cwd_edit: TextEdit,
+    pub picker_branch_edit: TextEdit,
     pub fanout_name_edit: TextEdit,
+    pub fanout_dir_edit: TextEdit,
     pub fanout_prompt_edit: TextEdit,
     pub resume_search_edit: TextEdit,
     pub resume_uuid_edit: TextEdit,
@@ -67,13 +72,31 @@ pub struct UiState {
     pub settings_wt_setup_edit: TextEdit,
     pub settings_editor_cmd_edit: TextEdit,
     pub settings_host_listen_edit: TextEdit,
+    pub settings_host_port_edit: TextEdit,
     pub settings_web_port_edit: TextEdit,
+    pub harness_name_edit: TextEdit,
+    pub harness_cmd_edit: TextEdit,
+    pub harness_args_edit: TextEdit,
+    pub harness_config_edit: TextEdit,
+    pub editing_harness_id: Option<String>,
+    pub harness_form_open: bool,
     pub remote_host_name_edit: TextEdit,
     pub remote_host_addr_edit: TextEdit,
     pub remote_browser_search_edit: TextEdit,
     pub shortcuts_search_edit: TextEdit,
     pub report_title_edit: TextEdit,
     pub report_desc_edit: TextEdit,
+    pub status_warnings_open: bool,
+    pub status_popup_menu_open: bool,
+    pub sidebar_focused: bool,
+    pub sidebar_marked: BTreeSet<String>,
+    pub selected_group_id: Option<String>,
+    pub selected_workspace_id: Option<String>,
+    pub copied_tag: Option<(String, Instant)>,
+    pub doctor_output: Option<String>,
+    pub doctor_running: bool,
+    pub inbox_history: Vec<InboxItem>,
+    pub inbox_history_cursor: String,
     pub socket_display: String,
     pub toast: Option<String>,
     pub demo_mode: bool,
@@ -126,12 +149,15 @@ impl UiState {
             inbox_reply_edit: TextEdit::default(),
             popup_reply_edit: TextEdit::default(),
             job_name_edit: TextEdit::default(),
+            job_desc_edit: TextEdit::default(),
             job_cwd_edit: TextEdit::default(),
             job_cron_edit: TextEdit::default(),
             job_prompt_edit: TextEdit::default(),
             job_prompt_file_edit: TextEdit::default(),
             picker_cwd_edit: TextEdit::default(),
+            picker_branch_edit: TextEdit::default(),
             fanout_name_edit: TextEdit::default(),
+            fanout_dir_edit: TextEdit::default(),
             fanout_prompt_edit: TextEdit::default(),
             resume_search_edit: TextEdit::default(),
             resume_uuid_edit: TextEdit::default(),
@@ -140,13 +166,31 @@ impl UiState {
             settings_wt_setup_edit: TextEdit::default(),
             settings_editor_cmd_edit: TextEdit::default(),
             settings_host_listen_edit: TextEdit::default(),
+            settings_host_port_edit: TextEdit::default(),
             settings_web_port_edit: TextEdit::default(),
+            harness_name_edit: TextEdit::default(),
+            harness_cmd_edit: TextEdit::default(),
+            harness_args_edit: TextEdit::default(),
+            harness_config_edit: TextEdit::default(),
+            editing_harness_id: None,
+            harness_form_open: false,
             remote_host_name_edit: TextEdit::default(),
             remote_host_addr_edit: TextEdit::default(),
             remote_browser_search_edit: TextEdit::default(),
             shortcuts_search_edit: TextEdit::default(),
             report_title_edit: TextEdit::default(),
             report_desc_edit: TextEdit::default(),
+            status_warnings_open: false,
+            status_popup_menu_open: false,
+            sidebar_focused: false,
+            sidebar_marked: BTreeSet::new(),
+            selected_group_id: None,
+            selected_workspace_id: None,
+            copied_tag: None,
+            doctor_output: None,
+            doctor_running: false,
+            inbox_history: Vec::new(),
+            inbox_history_cursor: String::new(),
             socket_display,
             toast: None,
             demo_mode: false,
@@ -306,13 +350,21 @@ impl UiState {
         }
     }
 
-    /// Selects a session in the active pane tree, updates presence, refreshes Changes if open,
-    /// and attaches its terminal socket.
+    /// Selects a session in the active pane tree, marks it seen, updates presence,
+    /// refreshes Changes if open, and attaches its terminal socket.
     pub fn select_session(&mut self, session_id: &str) {
+        let was_unseen = self
+            .session(session_id)
+            .is_some_and(|s| s.unseen.unwrap_or(false));
+        let host = self.session(session_id).and_then(|s| s.host.clone());
         self.app.select_session(session_id);
+        self.sidebar_focused = false;
         self.presence
             .set_focused_session(Some(session_id.to_string()));
         self.flush_presence_if_due();
+        if was_unseen && !self.demo_mode && !rune::is_headless() {
+            self.send_daemon_op("session.seen", json!({ "id": session_id, "host": host }));
+        }
         self.ensure_visible_terminals_attached();
         if self.app.changes.open {
             self.refresh_changes();
@@ -333,9 +385,12 @@ impl UiState {
 
         let visible_ids = self.app.panes.shown().sessions();
         for sid in visible_ids {
-            let is_stopped = self
-                .session(&sid)
-                .is_some_and(|s| matches!(s.status.as_str(), "finished" | "stopped" | "exited"));
+            let is_stopped = self.session(&sid).is_some_and(|s| {
+                matches!(
+                    s.status.as_str(),
+                    "finished" | "stopped" | "exited" | "paused"
+                )
+            });
             if is_stopped {
                 continue;
             }
@@ -358,12 +413,23 @@ impl UiState {
     }
 
     /// Applies an incoming daemon snapshot, prunes stale terminals, evaluates Reply Popup triggers,
-    /// and syncs tray, badge, and OS notifications.
+    /// auto-installs speech if enabled, and syncs tray, badge, and OS notifications.
     pub fn apply_snapshot(&mut self, snap: Snapshot) {
         let had_snapshot = self.app.snapshot.is_some();
         self.app.apply_snapshot(snap);
 
+        if !had_snapshot
+            && !self.demo_mode
+            && !rune::is_headless()
+            && self.app.speech.is_enabled()
+            && !self.app.speech.state.installed
+            && !self.app.speech.is_installing()
+        {
+            self.send_daemon_op("speech.install", json!({}));
+        }
+
         if had_snapshot
+            && (!self.window_focused || self.demo_mode)
             && let Some(current_snap) = self.app.snapshot.clone()
             && let Some(triggered) = self.app.popup.observe_snapshot(
                 &current_snap,
@@ -376,8 +442,21 @@ impl UiState {
                 self.sync_popup_draft_editor();
             }
             if self.app.popup.auto_read_aloud && self.app.speech.is_ready() {
-                self.speak_text(&triggered.text);
+                self.speak_item(triggered.id, &triggered.text);
             }
+        }
+
+        // Auto-close Reply Popup when its queue becomes empty.
+        if matches!(self.app.overlay, ActiveOverlay::ReplyPopup)
+            && self
+                .app
+                .popup
+                .queue_items(self.app.snapshot.as_ref())
+                .is_empty()
+            && !self.demo_mode
+        {
+            self.app.popup.open = false;
+            self.app.overlay = ActiveOverlay::None;
         }
 
         let live_ids: Vec<String> = self
@@ -455,6 +534,7 @@ impl UiState {
         self.settings_wt_setup_edit = TextEdit::new(&self.app.settings.worktrees_setup_draft);
         self.settings_editor_cmd_edit = TextEdit::new(&self.app.settings.editor_command_draft);
         self.settings_host_listen_edit = TextEdit::new(&self.app.settings.host_listen_draft);
+        self.settings_host_port_edit = TextEdit::new(&self.app.settings.host_port_draft);
         self.settings_web_port_edit = TextEdit::new(&self.app.settings.web_port_draft);
     }
 
@@ -596,6 +676,21 @@ impl UiState {
                     v.notify_on_paused = b;
                 }
             }
+            "notify.done_min_duration" => {
+                if let Some(s) = value.as_str() {
+                    v.notify_done_min_duration = s.to_string();
+                }
+            }
+            "notify.cooldown" => {
+                if let Some(s) = value.as_str() {
+                    v.notify_cooldown = s.to_string();
+                }
+            }
+            "notify.sound" => {
+                if let Some(s) = value.as_str() {
+                    v.notify_sound = s.to_string();
+                }
+            }
             "archive.clear_after" => {
                 if let Some(s) = value.as_str() {
                     v.archive_clear_after = s.to_string();
@@ -609,6 +704,18 @@ impl UiState {
             "worktrees.setup" => {
                 if let Some(s) = value.as_str() {
                     v.worktrees_setup = s.to_string();
+                }
+            }
+            "speech.enabled" => {
+                if let Some(b) = value.as_bool() {
+                    v.speech_enabled = b;
+                    self.app.speech.state.enabled = b;
+                }
+            }
+            "speech.voice" => {
+                if let Some(s) = value.as_str() {
+                    v.speech_voice = s.to_string();
+                    self.app.speech.state.voice = Some(s.to_string());
                 }
             }
             "speech.speed" => {
@@ -625,6 +732,11 @@ impl UiState {
             "editor.run_in" => {
                 if let Some(s) = value.as_str() {
                     v.editor_run_in = s.to_string();
+                }
+            }
+            "editor.target" => {
+                if let Some(s) = value.as_str() {
+                    v.editor_target = s.to_string();
                 }
             }
             "web.enabled" => {
@@ -650,6 +762,16 @@ impl UiState {
             "remote.host.listen" => {
                 if let Some(s) = value.as_str() {
                     v.host_listen = s.to_string();
+                }
+            }
+            "remote.host.port" => {
+                if let Some(n) = value.as_i64() {
+                    v.host_port = n;
+                }
+            }
+            "remote.host.port_fallback" => {
+                if let Some(b) = value.as_bool() {
+                    v.host_port_fallback = b;
                 }
             }
             _ => {}
@@ -684,15 +806,15 @@ impl UiState {
         self.save_prefs();
     }
 
-    /// Adjusts terminal font size by `delta` within 9..=24 pt.
+    /// Adjusts terminal font size by `delta` within 8..=32 pt.
     pub fn adjust_font_size(&mut self, delta: f32) {
-        let next = (self.app.prefs.font_size + delta).clamp(9.0, 24.0);
+        let next = (self.app.prefs.font_size + delta).clamp(8.0, 32.0);
         self.set_font_size(next);
     }
 
     /// Sets terminal font size directly and persists preferences.
     pub fn set_font_size(&mut self, size: f32) {
-        self.app.prefs.font_size = size.clamp(9.0, 24.0);
+        self.app.prefs.font_size = size.clamp(8.0, 32.0);
         self.save_prefs();
     }
 
@@ -1161,6 +1283,12 @@ impl UiState {
                 ui.app.report.opening = false;
                 match res {
                     Ok(page) => {
+                        if page.cut.unwrap_or(false) {
+                            let _ = copy_to_clipboard(&page.body);
+                            ui.toast = Some(
+                                "Full report copied to clipboard (too long for URL)".to_string(),
+                            );
+                        }
                         let _ = open_external_url(&page.page_url).ok();
                         ui.app.report.page = Some(page);
                     }
@@ -1322,9 +1450,190 @@ impl UiState {
 
     // ── Phase 4: Changes (Diff Drawer) ─────────────────────────────────────────
 
+    /// Runs daemon diagnostics (`doctor`) and stores the formatted report for Advanced Settings.
+    pub fn run_doctor(&mut self) {
+        if self.demo_mode || rune::is_headless() {
+            self.doctor_output = Some(
+                "✓ daemon: running (0.28.0-demo)\n✓ hooks: Claude Code, Codex CLI installed\n✓ speech: ready (af_heart)"
+                    .to_string(),
+            );
+            return;
+        }
+        let Some(client) = self.daemon_client.clone() else {
+            return;
+        };
+        let Some(handle) = self.handle.clone() else {
+            return;
+        };
+        self.doctor_running = true;
+        thread::spawn(move || {
+            let res: Result<DoctorReport, _> = client.call("doctor", Some(&json!({})), None);
+            handle.update(move |ui, _| {
+                ui.doctor_running = false;
+                match res {
+                    Ok(report) => {
+                        let mut lines = Vec::new();
+                        for chk in report.checks {
+                            let mark = match chk.status.as_str() {
+                                "ok" | "pass" => "✓",
+                                "warn" | "warning" => "⚠",
+                                _ => "✗",
+                            };
+                            lines.push(format!("{mark} [{}] {}", chk.section, chk.text));
+                            if let Some(fix) = chk.fix
+                                && !fix.is_empty()
+                            {
+                                lines.push(format!("    fix: {fix}"));
+                            }
+                        }
+                        ui.doctor_output = Some(if lines.is_empty() {
+                            "All checks passed.".to_string()
+                        } else {
+                            lines.join("\n")
+                        });
+                    }
+                    Err(e) => {
+                        ui.doctor_output = Some(format!("Doctor failed: {e}"));
+                    }
+                }
+            });
+        });
+    }
+
+    /// Runs `init` repair from Advanced Settings and stores the output.
+    pub fn run_repair_init(&mut self) {
+        if self.demo_mode || rune::is_headless() {
+            self.doctor_output = Some("✓ Repaired daemon hooks and shell integration.".to_string());
+            return;
+        }
+        let Some(client) = self.daemon_client.clone() else {
+            return;
+        };
+        let Some(handle) = self.handle.clone() else {
+            return;
+        };
+        self.doctor_running = true;
+        thread::spawn(move || {
+            let res: Result<InitResult, _> = client.call("init", Some(&json!({})), None);
+            handle.update(move |ui, _| {
+                ui.doctor_running = false;
+                match res {
+                    Ok(out) => ui.doctor_output = Some(out.output),
+                    Err(e) => ui.doctor_output = Some(format!("Repair failed: {e}")),
+                }
+            });
+        });
+    }
+
+    /// Saves a new or edited custom harness via `harness.add` / `harness.update`.
+    pub fn save_harness_form(&mut self) {
+        let name = self.harness_name_edit.text.trim().to_string();
+        let command = self.harness_cmd_edit.text.trim().to_string();
+        if name.is_empty() || command.is_empty() {
+            self.toast = Some("Enter both a harness name and command".to_string());
+            return;
+        }
+        let args = acmd_core::split_shell_words(&self.harness_args_edit.text);
+        let config_dir = self.harness_config_edit.text.trim().to_string();
+        let host = self.app.settings.target_host.clone();
+        if let Some(id) = self.editing_harness_id.clone() {
+            self.send_daemon_op(
+                "harness.update",
+                json!({
+                    "id": id,
+                    "name": name,
+                    "command": command,
+                    "args": args,
+                    "config_dir": (!config_dir.is_empty()).then_some(config_dir),
+                    "host": host,
+                }),
+            );
+        } else {
+            self.send_daemon_op(
+                "harness.add",
+                json!({
+                    "name": name,
+                    "command": command,
+                    "args": args,
+                    "config_dir": (!config_dir.is_empty()).then_some(config_dir),
+                    "host": host,
+                }),
+            );
+        }
+        self.harness_form_open = false;
+        self.editing_harness_id = None;
+        self.harness_name_edit = TextEdit::default();
+        self.harness_cmd_edit = TextEdit::default();
+        self.harness_args_edit = TextEdit::default();
+        self.harness_config_edit = TextEdit::default();
+    }
+
+    /// Removes a custom harness via `harness.remove`.
+    pub fn remove_harness(&mut self, id: &str) {
+        let host = self.app.settings.target_host.clone();
+        self.send_daemon_op("harness.remove", json!({ "id": id, "host": host }));
+    }
+
+    /// Opens the external URL in the system browser.
+    pub fn open_url(&mut self, url: &str) {
+        if let Err(e) = open_external_url(url) {
+            self.toast = Some(format!("Could not open URL: {e}"));
+        }
+    }
+
+    /// Copies text to clipboard and flashes `copied` for `tag` (e.g. pane header ID pill).
+    pub fn copy_text_with_tag(&mut self, tag: &str, label: &str, text: &str) {
+        if copy_to_clipboard(text) {
+            self.copied_tag = Some((tag.to_string(), Instant::now()));
+            self.toast = Some(format!("Copied {label}"));
+        } else {
+            self.toast = Some(format!("{label}: {text}"));
+        }
+    }
+
+    /// True if `tag` was copied within the last 1.5 seconds.
+    #[must_use]
+    pub fn is_tag_recently_copied(&self, tag: &str) -> bool {
+        self.copied_tag
+            .as_ref()
+            .is_some_and(|(t, at)| t == tag && at.elapsed() < Duration::from_millis(1500))
+    }
+
+    /// Opens a local file with the OS default editor/app.
+    pub fn open_local_file(&mut self, path: &str) {
+        if let Err(e) = open_external_url(path) {
+            self.toast = Some(format!("Could not open {path}: {e}"));
+        }
+    }
+
+    /// Reveals a local file in Finder / Explorer / file manager.
+    pub fn reveal_local_file(&mut self, path: &str) {
+        #[cfg(target_os = "macos")]
+        let res = std::process::Command::new("open")
+            .args(["-R", path])
+            .spawn();
+        #[cfg(target_os = "windows")]
+        let res = std::process::Command::new("explorer")
+            .args(["/select,", path])
+            .spawn();
+        #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+        let res = {
+            let parent = std::path::Path::new(path)
+                .parent()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| path.to_string());
+            std::process::Command::new("xdg-open").arg(parent).spawn()
+        };
+        if let Err(e) = res {
+            self.toast = Some(format!("Could not reveal {path}: {e}"));
+        }
+    }
+
     /// Toggles the right-hand Changes drawer and triggers an immediate refresh when opened.
     pub fn toggle_changes_drawer(&mut self) {
         self.app.changes.open = !self.app.changes.open;
+        self.app.prefs.changes_open = self.app.changes.open;
+        self.save_prefs();
         if self.app.changes.open {
             self.refresh_changes();
         }
@@ -1339,7 +1648,21 @@ impl UiState {
         }
     }
 
-    /// Fetches `session.diff` for the focused session.
+    /// Selects a file in the Changes drawer and loads its hunks from the daemon if needed.
+    pub fn select_changes_file(&mut self, path: &str) {
+        self.app.changes.selected_path = Some(path.to_string());
+        self.app.changes.clear_selection();
+        let needs_hunks = self
+            .app
+            .changes
+            .selected_file()
+            .is_some_and(|f| f.hunks.is_none());
+        if needs_hunks {
+            self.fetch_selected_diff_hunks();
+        }
+    }
+
+    /// Fetches `session.diff` file list for the focused session, then loads hunks for the selected file.
     pub fn refresh_changes(&mut self) {
         let Some(sid) = self.focused_session_id().map(str::to_string) else {
             return;
@@ -1363,11 +1686,55 @@ impl UiState {
             let req = json!({ "id": sid, "host": host, "compare": compare });
             let res: Result<Diff, _> = client.call("session.diff", Some(&req), None);
             handle.update(move |ui, _| match res {
-                Ok(diff) => ui.app.changes.apply_diff(diff),
+                Ok(diff) => {
+                    ui.app.changes.apply_diff(diff);
+                    if ui
+                        .app
+                        .changes
+                        .selected_file()
+                        .is_some_and(|f| f.hunks.is_none())
+                    {
+                        ui.fetch_selected_diff_hunks();
+                    }
+                }
                 Err(e) => {
                     ui.app.changes.loading = false;
                     ui.app.changes.error = Some(e.to_string());
                 }
+            });
+        });
+    }
+
+    /// Fetches per-file diff hunks via `session.diff` with `path` for the selected file.
+    pub fn fetch_selected_diff_hunks(&mut self) {
+        if self.demo_mode || rune::is_headless() {
+            return;
+        }
+        let (Some(sid), Some(path)) = (
+            self.app.changes.session_id.clone(),
+            self.app.changes.selected_path.clone(),
+        ) else {
+            return;
+        };
+        let host = self.app.changes.host.clone();
+        let compare = self.app.changes.compare.as_wire().to_string();
+        let Some(client) = self.daemon_client.clone() else {
+            return;
+        };
+        let Some(handle) = self.handle.clone() else {
+            return;
+        };
+        thread::spawn(move || {
+            let req = json!({
+                "id": sid,
+                "host": host,
+                "compare": compare,
+                "path": path,
+            });
+            let res: Result<Diff, _> = client.call("session.diff", Some(&req), None);
+            handle.update(move |ui, _| match res {
+                Ok(diff) => ui.app.changes.merge_file_diff(diff),
+                Err(e) => ui.app.changes.error = Some(e.to_string()),
             });
         });
     }
@@ -1421,12 +1788,15 @@ impl UiState {
             t.session_id == session_id && t.agent_id == agent_id && !t.entries.is_empty()
         });
         if !already_same {
-            self.app.transcript = Some(TranscriptState::open(
-                session_id,
-                session_name,
-                agent_id,
-                host,
-            ));
+            let mut tr = TranscriptState::open(session_id, session_name, agent_id, host);
+            if let Some(hname) = self
+                .session(session_id)
+                .map(|s| s.harness_name.clone())
+                .filter(|n| !n.trim().is_empty())
+            {
+                tr.harness_title = hname;
+            }
+            self.app.transcript = Some(tr);
         }
         self.app.overlay = ActiveOverlay::Transcript;
         self.refresh_transcript();
@@ -1467,7 +1837,7 @@ impl UiState {
                         Ok(page) => tr_mut.apply_transcript(page, false),
                         Err(e) => {
                             tr_mut.loading = false;
-                            ui.toast = Some(format!("Transcript error: {e}"));
+                            tr_mut.problem = Some(e.to_string());
                         }
                     }
                 }
@@ -1679,9 +2049,75 @@ impl UiState {
         });
     }
 
+    /// Loads a scheduled job's prompt file via `job.prompt.read`.
+    pub fn load_job_prompt_file(&mut self) {
+        let Some(path) = self
+            .app
+            .scheduled
+            .draft
+            .as_ref()
+            .map(|d| d.prompt_file.trim().to_string())
+            .filter(|p| !p.is_empty())
+        else {
+            return;
+        };
+        if self.demo_mode || rune::is_headless() {
+            self.toast = Some(format!("Demo: loaded {path}"));
+            return;
+        }
+        let Some(client) = self.daemon_client.clone() else {
+            return;
+        };
+        let Some(handle) = self.handle.clone() else {
+            return;
+        };
+        let cwd = self
+            .app
+            .scheduled
+            .draft
+            .as_ref()
+            .map(|d| d.cwd.clone())
+            .unwrap_or_default();
+        thread::spawn(move || {
+            let res: Result<serde_json::Value, _> = client.call(
+                "job.prompt.read",
+                Some(&json!({ "path": path, "cwd": cwd })),
+                None,
+            );
+            handle.update(move |ui, _| match res {
+                Ok(v) => {
+                    if let Some(text) = v.get("text").and_then(|t| t.as_str()) {
+                        ui.job_prompt_edit = TextEdit::new(text);
+                        if let Some(d) = &mut ui.app.scheduled.draft {
+                            d.prompt = text.to_string();
+                        }
+                        ui.toast = Some("Loaded prompt file".to_string());
+                    }
+                }
+                Err(e) => ui.toast = Some(format!("Could not read prompt file: {e}")),
+            });
+        });
+    }
+
+    /// Saves a scheduled job's prompt text back to `prompt_file` via `job.prompt.write`.
+    pub fn save_job_prompt_file(&mut self) {
+        let Some((path, cwd, text)) = self.app.scheduled.draft.as_ref().and_then(|d| {
+            let p = d.prompt_file.trim().to_string();
+            (!p.is_empty()).then(|| (p, d.cwd.clone(), d.prompt.clone()))
+        }) else {
+            return;
+        };
+        self.send_daemon_op(
+            "job.prompt.write",
+            json!({ "path": path, "cwd": cwd, "text": text }),
+        );
+        self.toast = Some("Saved prompt file".to_string());
+    }
+
     fn sync_job_editors_from_draft(&mut self) {
         if let Some(d) = &self.app.scheduled.draft {
             self.job_name_edit = TextEdit::new(&d.name);
+            self.job_desc_edit = TextEdit::new(&d.description);
             self.job_cwd_edit = TextEdit::new(&d.cwd);
             let sched_txt = if d.schedule_kind == acmd_core::ScheduleKind::Once {
                 &d.once
@@ -1707,6 +2143,7 @@ impl UiState {
             self.app.harness_picker.cwd = cwd;
         }
         self.picker_cwd_edit = TextEdit::new(&self.app.harness_picker.cwd);
+        self.picker_branch_edit = TextEdit::new(&self.app.harness_picker.branch);
         self.app.overlay = ActiveOverlay::HarnessPicker;
     }
 
@@ -1794,17 +2231,18 @@ impl UiState {
         } else {
             "new"
         };
-        self.send_daemon_op(
-            op,
-            json!({
-                "host": p.host,
-                "cwd": p.cwd,
-                "harness_id": p.harness_id,
-                "workspace_id": p.workspace_id,
-                "group_id": p.group_id,
-                "worktree": p.worktree,
-            }),
-        );
+        let mut payload = json!({
+            "host": p.host,
+            "cwd": p.cwd,
+            "harness_id": p.harness_id,
+            "workspace_id": p.workspace_id,
+            "group_id": p.group_id,
+            "worktree": p.worktree,
+        });
+        if !p.branch.trim().is_empty() {
+            payload["branch"] = json!(p.branch.trim());
+        }
+        self.send_daemon_op(op, payload);
         self.close_overlay();
     }
 
@@ -1823,6 +2261,7 @@ impl UiState {
             self.app.fanout.toggle_harness("codex");
         }
         self.fanout_name_edit = TextEdit::new(&self.app.fanout.name);
+        self.fanout_dir_edit = TextEdit::new(&self.app.fanout.dir);
         self.fanout_prompt_edit = TextEdit::new(&self.app.fanout.prompt);
         self.app.overlay = ActiveOverlay::FanOut;
     }
@@ -1841,16 +2280,71 @@ impl UiState {
         self.close_overlay();
     }
 
-    /// Opens the cross-host Resume Browser modal.
+    /// Opens the cross-host Resume Browser modal and queries daemon resumable sessions.
     pub fn open_resume_browser(&mut self) {
         self.resume_search_edit = TextEdit::new(&self.app.resume_browser.query);
         self.resume_uuid_edit = TextEdit::new(&self.app.resume_browser.raw_uuid);
         self.app.overlay = ActiveOverlay::ResumeBrowser;
+        self.refresh_resumable_sessions();
     }
 
-    /// Resumes session `id` via `resume`.
+    /// Queries `session.list` (`resumable: true`) across local and connected Remote hosts.
+    pub fn refresh_resumable_sessions(&mut self) {
+        if self.demo_mode || rune::is_headless() {
+            return;
+        }
+        let Some(client) = self.daemon_client.clone() else {
+            return;
+        };
+        let Some(handle) = self.handle.clone() else {
+            return;
+        };
+        self.app.resume_browser.loading = true;
+        self.app.resume_browser.error = None;
+        thread::spawn(move || {
+            let req = json!({
+                "filter": { "resumable": true },
+                "limit": 100,
+            });
+            let res: Result<SessionPage, _> = client.call("session.list", Some(&req), None);
+            handle.update(move |ui, _| {
+                ui.app.resume_browser.loading = false;
+                match res {
+                    Ok(page) => ui.app.resume_browser.discovered = page.items,
+                    Err(e) => ui.app.resume_browser.error = Some(e.to_string()),
+                }
+            });
+        });
+    }
+
+    /// Resumes a session, prompting for confirmation first when the agent is currently live.
+    pub fn request_resume_session(
+        &mut self,
+        id: &str,
+        name: &str,
+        host: Option<String>,
+        agent_live: bool,
+    ) {
+        if agent_live {
+            self.open_confirm_dialog(ConfirmDialog::ResumeLiveSession {
+                id: id.to_string(),
+                name: name.to_string(),
+                host,
+            });
+        } else {
+            self.resume_session(id, host);
+        }
+    }
+
+    /// Resumes session `id` via `resume` (`targets: [{id, host}]`).
     pub fn resume_session(&mut self, id: &str, host: Option<String>) {
-        self.send_daemon_op("resume", json!({ "id": id, "host": host }));
+        let mut target = json!({ "id": id });
+        if let Some(h) = host
+            && !h.is_empty()
+        {
+            target["host"] = json!(h);
+        }
+        self.send_daemon_op("resume", json!({ "targets": [target] }));
         self.close_overlay();
     }
 
@@ -1860,9 +2354,13 @@ impl UiState {
         if uuid.is_empty() {
             return;
         }
-        let host = self.app.resume_browser.host_filter.clone();
-        self.send_daemon_op("resume", json!({ "id": uuid, "host": host }));
-        self.close_overlay();
+        let host = self
+            .app
+            .resume_browser
+            .host_filter
+            .clone()
+            .filter(|h| !h.starts_with("__"));
+        self.resume_session(&uuid, host);
     }
 
     /// Takes over a live session via `session.takeover`.
@@ -1917,6 +2415,15 @@ impl UiState {
             }
             ConfirmDialog::TakeOver { id, host, .. } => {
                 self.send_daemon_op("session.takeover", json!({ "from": id, "host": host }));
+            }
+            ConfirmDialog::ResumeLiveSession { id, host, .. } => {
+                self.resume_session(&id, host);
+                return;
+            }
+            ConfirmDialog::DeleteJob { id, .. } => {
+                self.delete_scheduled_job(&id);
+                self.app.overlay = ActiveOverlay::Scheduled;
+                return;
             }
         }
         self.close_overlay();
@@ -1999,33 +2506,56 @@ impl UiState {
         self.sync_popup_draft_editor();
     }
 
-    /// Dismisses a single Inbox item.
+    /// Dismisses a single Inbox item using the daemon `items` array mutation contract.
     pub fn dismiss_inbox_item(&mut self, id: i64) {
         let host = self.inbox_item_host(id);
-        self.send_daemon_op("inbox.dismiss", json!({ "id": id, "host": host }));
+        let mut item = json!({ "id": id });
+        if let Some(h) = host
+            && !h.is_empty()
+        {
+            item["host"] = json!(h);
+        }
+        self.send_daemon_op("inbox.dismiss", json!({ "items": [item] }));
         self.mark_demo_item_handled(id);
         self.advance_after_inbox_action(id);
     }
 
-    /// Dismisses every multi-marked Inbox item (`x` selection).
+    /// Dismisses every multi-marked Inbox item (`x` selection) in one batch mutation.
     pub fn dismiss_marked_inbox(&mut self) {
         let ids: Vec<i64> = self.app.inbox.marked_ids.iter().copied().collect();
         self.app.inbox.clear_marks();
+        if ids.is_empty() {
+            return;
+        }
+        let items: Vec<serde_json::Value> = ids
+            .iter()
+            .map(|&id| {
+                let mut item = json!({ "id": id });
+                if let Some(h) = self.inbox_item_host(id)
+                    && !h.is_empty()
+                {
+                    item["host"] = json!(h);
+                }
+                item
+            })
+            .collect();
+        self.send_daemon_op("inbox.dismiss", json!({ "items": items }));
         for id in ids {
-            let host = self.inbox_item_host(id);
-            self.send_daemon_op("inbox.dismiss", json!({ "id": id, "host": host }));
             self.mark_demo_item_handled(id);
         }
         self.sync_inbox_draft_editor();
     }
 
-    /// Toggles read/unread state on an Inbox item.
+    /// Toggles read/unread state on an Inbox item using the daemon `items` + `flag` contract.
     pub fn toggle_inbox_read(&mut self, id: i64, read: bool) {
         let host = self.inbox_item_host(id);
-        self.send_daemon_op(
-            "inbox.read",
-            json!({ "id": id, "read": read, "host": host }),
-        );
+        let mut item = json!({ "id": id });
+        if let Some(h) = host
+            && !h.is_empty()
+        {
+            item["host"] = json!(h);
+        }
+        self.send_daemon_op("inbox.read", json!({ "items": [item], "flag": read }));
         if self.demo_mode
             && let Some(snap) = &mut self.app.snapshot
             && let Some(items) = &mut snap.inbox
@@ -2033,6 +2563,41 @@ impl UiState {
         {
             item.read = read;
         }
+    }
+
+    /// Loads historical Inbox items from the daemon `"inbox"` RPC with pagination.
+    pub fn load_inbox_history(&mut self, more: bool) {
+        if self.demo_mode || rune::is_headless() {
+            return;
+        }
+        let Some(client) = self.daemon_client.clone() else {
+            return;
+        };
+        let Some(handle) = self.handle.clone() else {
+            return;
+        };
+        let cursor = if more && !self.inbox_history_cursor.is_empty() {
+            Some(self.inbox_history_cursor.clone())
+        } else {
+            None
+        };
+        thread::spawn(move || {
+            let mut req = json!({ "limit": 50 });
+            if let Some(c) = cursor {
+                req["cursor"] = json!(c);
+            }
+            let res: Result<InboxPage, _> = client.call("inbox", Some(&req), None);
+            handle.update(move |ui, _| {
+                if let Ok(page) = res {
+                    if more {
+                        ui.inbox_history.extend(page.items);
+                    } else {
+                        ui.inbox_history = page.items;
+                    }
+                    ui.inbox_history_cursor = page.next_cursor;
+                }
+            });
+        });
     }
 
     /// Steps through the Reply Popup queue by `delta` (+1 or -1).
@@ -2084,110 +2649,215 @@ impl UiState {
         self.sync_platform_surfaces();
     }
 
-    /// Speaks `text` via daemon `speech.say` (if supported and installed) or triggers `speech.install`.
-    pub fn speak_text(&mut self, text: &str) {
+    /// Toggles the master Reply Popup enabled setting (`desktop-ui.json`).
+    pub fn toggle_popup_enabled(&mut self) {
+        self.app.popup.enabled = !self.app.popup.enabled;
+        self.app.prefs.popup_enabled = self.app.popup.enabled;
+        self.save_prefs();
+    }
+
+    /// Toggles daemon `speech.enabled` (`config.set`), stopping active speech when turned off
+    /// and auto-installing if turned on while not installed.
+    pub fn toggle_speech_enabled(&mut self) {
+        let next = !self.app.speech.state.enabled;
+        self.app.speech.state.enabled = next;
+        self.set_daemon_setting("speech.enabled", json!(next));
+        if !next {
+            self.stop_speaking();
+        } else if self.app.speech.is_supported()
+            && !self.app.speech.state.installed
+            && !self.app.speech.is_installing()
+        {
+            self.send_daemon_op("speech.install", json!({}));
+        }
+    }
+
+    /// Speaks an Inbox item (or ad-hoc text with `item_id == 0`) via blocking `speech.say`
+    /// with a 300 s timeout, toggling playback off if that item is already being read.
+    pub fn speak_item(&mut self, item_id: i64, text: &str) {
+        if item_id != 0 && self.app.speech.is_speaking_item(item_id) {
+            self.stop_speaking();
+            return;
+        }
         if !self.app.speech.is_supported() {
-            self.toast = Some("Read Aloud is unavailable on this platform".to_string());
+            self.app
+                .speech
+                .fail("Read Aloud is unavailable on this platform");
+            return;
+        }
+        if !self.app.speech.state.enabled {
+            self.app.speech.fail("Read Aloud is turned off");
             return;
         }
         if !self.app.speech.state.installed {
             self.send_daemon_op("speech.install", json!({}));
-            self.toast = Some("Installing Read Aloud engine…".to_string());
+            self.toast = Some("Setting up speech…".to_string());
             return;
         }
-        if text.trim().is_empty() {
+        let body = text.trim().to_string();
+        if body.is_empty() {
             return;
         }
-        self.send_daemon_op("speech.say", json!({ "text": text }));
-        if self.demo_mode {
+        let token = self.app.speech.begin_speaking(item_id);
+        if self.demo_mode || rune::is_headless() {
             self.app.speech.state.speaking = Some(true);
+            return;
         }
+        let Some(client) = self.daemon_client.clone() else {
+            self.app
+                .speech
+                .finish_speaking(token, Some("Daemon not connected".to_string()));
+            return;
+        };
+        let Some(handle) = self.handle.clone() else {
+            return;
+        };
+        thread::spawn(move || {
+            let res = client.call_raw_with_timeout(
+                "speech.say",
+                Some(&json!({ "text": body })),
+                None,
+                Some(Duration::from_secs(300)),
+            );
+            handle.update(move |ui, _| match res {
+                Ok(_) => ui.app.speech.finish_speaking(token, None),
+                Err(e) => ui.app.speech.finish_speaking(token, Some(e.to_string())),
+            });
+        });
     }
 
-    /// Stops active speech playback via `speech.stop`.
+    /// Speaks arbitrary text (such as a Settings voice sample) via `speak_item(0, text)`.
+    pub fn speak_text(&mut self, text: &str) {
+        self.speak_item(0, text);
+    }
+
+    /// Stops active speech playback via `speech.stop` and resets local tracking immediately.
     pub fn stop_speaking(&mut self) {
-        self.send_daemon_op("speech.stop", json!({}));
-        if self.demo_mode {
-            self.app.speech.state.speaking = Some(false);
+        let was_speaking = self.app.speech.stop_local();
+        if was_speaking || self.app.speech.is_supported() {
+            self.send_daemon_op("speech.stop", json!({}));
         }
     }
 
     /// Toggles Read Aloud for the currently viewed Inbox / Reply Popup / focused agent session.
+    ///
+    /// Matches macOS `SessionStore.toggleReadingSelected()`: queries the daemon `"inbox"` RPC
+    /// for the session's newest historical message (even after it has been read/handled), falling
+    /// back to `"session.transcript"` (`"reply"` / `"assistant"`).
     pub fn toggle_read_aloud_current(&mut self) {
         if self.app.speech.is_speaking() {
             self.stop_speaking();
             return;
         }
         if !self.app.speech.is_supported() {
-            self.toast = Some("Read Aloud is unavailable on this platform".to_string());
+            self.app
+                .speech
+                .fail("Read Aloud is unavailable on this platform");
             return;
         }
-        let direct_text = match self.app.overlay {
-            ActiveOverlay::ReplyPopup => self
-                .app
-                .popup
-                .current_item(self.app.snapshot.as_ref())
-                .map(|i| i.text),
-            ActiveOverlay::Inbox => self
-                .app
-                .inbox
-                .selected_id
-                .and_then(|id| self.inbox_item_text(id)),
-            _ => None,
-        };
-        if let Some(body) = direct_text {
-            self.speak_text(&body);
+        if !self.app.speech.state.enabled {
+            self.app.speech.fail("Read Aloud is turned off in Settings");
             return;
+        }
+        match self.app.overlay {
+            ActiveOverlay::ReplyPopup => {
+                if let Some(item) = self.app.popup.current_item(self.app.snapshot.as_ref()) {
+                    self.speak_item(item.id, &item.text);
+                    return;
+                }
+            }
+            ActiveOverlay::Inbox => {
+                if let Some(id) = self.app.inbox.selected_id
+                    && let Some(body) = self.inbox_item_text(id)
+                {
+                    self.speak_item(id, &body);
+                    return;
+                }
+            }
+            _ => {}
         }
 
-        // Look for an open Inbox item belonging to the focused session, else fetch its latest transcript turn.
         if let Some(sid) = self.focused_session_id().map(str::to_string) {
-            if let Some(body) = self
-                .app
-                .snapshot
-                .as_ref()
-                .and_then(|s| s.inbox.as_ref())
-                .and_then(|items| {
-                    items
-                        .iter()
-                        .rev()
-                        .find(|i| i.session_id == sid && !i.text.trim().is_empty())
-                        .map(|i| i.text.clone())
+            let session_name = self
+                .session(&sid)
+                .map(|s| {
+                    s.display_name
+                        .as_deref()
+                        .filter(|d| !d.trim().is_empty())
+                        .unwrap_or(&s.name)
+                        .to_string()
                 })
-            {
-                self.speak_text(&body);
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| sid.clone());
+            let host = self.session(&sid).and_then(|s| s.host.clone());
+
+            if self.demo_mode || rune::is_headless() {
+                if let Some(item) = self
+                    .app
+                    .snapshot
+                    .as_ref()
+                    .and_then(|s| s.inbox.as_ref())
+                    .and_then(|items| {
+                        items
+                            .iter()
+                            .rev()
+                            .find(|i| i.session_id == sid && !i.text.trim().is_empty())
+                            .cloned()
+                    })
+                {
+                    self.speak_item(item.id, &item.text);
+                } else {
+                    self.app
+                        .speech
+                        .fail(format!("{session_name} hasn't sent a message yet."));
+                }
                 return;
             }
-            if !self.demo_mode
-                && !rune::is_headless()
-                && let (Some(client), Some(handle)) =
-                    (self.daemon_client.clone(), self.handle.clone())
+
+            if let (Some(client), Some(handle)) = (self.daemon_client.clone(), self.handle.clone())
             {
-                let host = self.session(&sid).and_then(|s| s.host.clone());
+                let mut inbox_req = json!({ "session_id": sid, "limit": 1 });
+                if let Some(h) = &host
+                    && !h.is_empty()
+                {
+                    inbox_req["host"] = json!(h);
+                }
+                let tr_req = json!({ "id": sid, "host": host, "limit": 20 });
                 thread::spawn(move || {
-                    let req = json!({ "id": sid, "host": host, "limit": 20 });
-                    let res: Result<Transcript, _> =
-                        client.call("session.transcript", Some(&req), None);
-                    handle.update(move |ui, _| match res {
+                    // 1. Primary path (matches macOS SessionStore.swift): query historical inbox for session.
+                    if let Ok(page) = client.call::<_, InboxPage>("inbox", Some(&inbox_req), None)
+                        && let Some(latest) =
+                            page.items.into_iter().find(|i| !i.text.trim().is_empty())
+                    {
+                        handle.update(move |ui, _| {
+                            ui.speak_item(latest.id, &latest.text);
+                        });
+                        return;
+                    }
+                    // 2. Fallback: query session.transcript for newest "reply" or "assistant" entry.
+                    let tr_res: Result<Transcript, _> =
+                        client.call("session.transcript", Some(&tr_req), None);
+                    handle.update(move |ui, _| match tr_res {
                         Ok(tr) => {
                             if let Some(msg) = tr
                                 .entries
                                 .iter()
                                 .rev()
                                 .find(|e| {
-                                    e.kind == "assistant"
+                                    matches!(e.kind.as_str(), "reply" | "assistant" | "text")
                                         && e.text.as_deref().is_some_and(|t| !t.trim().is_empty())
                                 })
                                 .and_then(|e| e.text.as_deref())
                             {
-                                ui.speak_text(msg);
+                                ui.speak_item(0, msg);
                             } else {
-                                ui.toast =
-                                    Some("No assistant message to read aloud yet".to_string());
+                                ui.app
+                                    .speech
+                                    .fail(format!("{session_name} hasn't sent a message yet."));
                             }
                         }
                         Err(e) => {
-                            ui.toast = Some(format!("Read Aloud failed: {e}"));
+                            ui.app.speech.fail(format!("Read Aloud failed: {e}"));
                         }
                     });
                 });
@@ -2195,15 +2865,10 @@ impl UiState {
             }
         }
 
-        if let Some(body) = self
-            .app
-            .popup
-            .current_item(self.app.snapshot.as_ref())
-            .map(|i| i.text)
-        {
-            self.speak_text(&body);
+        if let Some(item) = self.app.popup.current_item(self.app.snapshot.as_ref()) {
+            self.speak_item(item.id, &item.text);
         } else {
-            self.toast = Some("No message to read aloud".to_string());
+            self.app.speech.fail("No message to read aloud.");
         }
     }
 
@@ -2297,7 +2962,9 @@ impl UiState {
             pane_count: self.app.panes.shown().leaves().len(),
             is_side_by_side: self.app.panes.is_side_by_side(),
             speech_supported: self.app.speech.is_supported(),
+            speech_enabled: self.app.speech.state.enabled,
             speech_speaking: self.app.speech.is_speaking(),
+            popup_enabled: self.app.popup.enabled,
             popup_style: self.app.popup.style,
             popup_opens: self.app.popup.opens,
             popup_auto_read: self.app.popup.auto_read_aloud,
@@ -2452,9 +3119,15 @@ impl UiState {
             PaletteCommand::DecreaseFontSize => self.adjust_font_size(-1.0),
             PaletteCommand::ResetFontSize => self.set_font_size(13.0),
             PaletteCommand::ToggleReadAloud => self.toggle_read_aloud_current(),
+            PaletteCommand::ToggleSpeechEnabled => self.toggle_speech_enabled(),
             PaletteCommand::TogglePopupAutoRead => self.toggle_auto_read_aloud(),
             PaletteCommand::OpenInbox => self.open_inbox(),
             PaletteCommand::ToggleReplyPopup => self.toggle_reply_popup(),
+            PaletteCommand::TogglePopupEnabled => self.toggle_popup_enabled(),
+            PaletteCommand::FocusSidebar => {
+                self.sidebar_focused = true;
+                self.app.prefs.sidebar_collapsed = false;
+            }
             PaletteCommand::SetPopupStyle(style) => {
                 self.app.popup.style = style;
                 self.app.prefs.popup_style = style;
@@ -2484,7 +3157,7 @@ impl UiState {
             PaletteCommand::OpenReleaseNotes => self.open_release_notes(),
             PaletteCommand::ReportBug => self.open_report_modal(ReportKind::Bug),
             PaletteCommand::RequestFeature => self.open_report_modal(ReportKind::Feature),
-            PaletteCommand::Quit => std::process::exit(0),
+            PaletteCommand::Quit => self.quit_app(),
         }
     }
 
@@ -2592,6 +3265,9 @@ impl UiState {
             KeyAction::SplitDown => self.split_active_pane(SplitDirection::Vertical),
             KeyAction::ClosePane => {
                 self.app.panes.edit_shown(|tree| tree.close_focused());
+                if self.app.panes.is_side_by_side() && self.app.panes.shown().leaves().len() <= 1 {
+                    self.app.panes.leave_side_by_side();
+                }
             }
             KeyAction::EqualizePanes => {
                 self.app.panes.edit_shown(|tree| tree.equalize());
@@ -2600,29 +3276,27 @@ impl UiState {
             KeyAction::FocusRight => self.focus_pane_dir(FocusDirection::Right),
             KeyAction::FocusUp => self.focus_pane_dir(FocusDirection::Up),
             KeyAction::FocusDown => self.focus_pane_dir(FocusDirection::Down),
+            KeyAction::OpenInEditor => {
+                if let Some(sid) = self.focused_session_id().map(str::to_string) {
+                    self.send_daemon_op("editor.open", json!({ "id": sid }));
+                }
+            }
+            KeyAction::NextWorkspace => self.cycle_workspace(1),
+            KeyAction::PrevWorkspace => self.cycle_workspace(-1),
             KeyAction::SideBySide => {
                 if self.app.panes.is_side_by_side() {
                     self.app.panes.leave_side_by_side();
                     self.toast = Some("Restored previous layout".to_string());
                 } else {
-                    let ids: Vec<String> = self
-                        .app
-                        .snapshot
-                        .as_ref()
-                        .map(|s| {
-                            s.sessions
-                                .iter()
-                                .filter(|sess| sess.archived_at.is_none())
-                                .take(3)
-                                .map(|sess| sess.id.clone())
-                                .collect()
-                        })
-                        .unwrap_or_default();
+                    let ids = self.side_by_side_candidate_ids();
                     if ids.len() >= 2 {
                         let focused = self.focused_session_id().map(str::to_string);
                         self.app.panes.show_side_by_side(&ids, focused.as_deref());
                         self.ensure_visible_terminals_attached();
                         self.toast = Some("Side-by-Side view".to_string());
+                    } else {
+                        self.toast =
+                            Some("Select or open at least 2 sessions for Side-by-Side".to_string());
                     }
                 }
             }
@@ -2683,7 +3357,146 @@ impl UiState {
         }
     }
 
+    /// Stops active speech (best effort) and exits the desktop app cleanly.
+    pub fn quit_app(&mut self) {
+        if self.app.speech.is_speaking()
+            && !self.demo_mode
+            && let Some(client) = &self.daemon_client
+        {
+            let _ = client
+                .call_raw_with_timeout(
+                    "speech.stop",
+                    Some(&json!({})),
+                    None,
+                    Some(Duration::from_millis(400)),
+                )
+                .ok();
+        }
+        std::process::exit(0);
+    }
+
+    /// True if the focused session is an agent session (not a shell terminal).
+    #[must_use]
+    pub fn focused_session_is_agent(&self) -> bool {
+        self.focused_session_id()
+            .and_then(|id| self.session(id))
+            .is_some_and(is_agent_session)
+    }
+
+    fn side_by_side_candidate_ids(&self) -> Vec<String> {
+        if self.sidebar_marked.len() >= 2 {
+            return self.sidebar_marked.iter().cloned().collect();
+        }
+        if let Some(snap) = &self.app.snapshot {
+            let group_id = self
+                .selected_group_id
+                .as_deref()
+                .or(self.app.sidebar.focused_group.as_deref())
+                .or_else(|| {
+                    self.focused_session_id()
+                        .and_then(|id| self.session(id))
+                        .and_then(|s| s.group_id.as_deref())
+                });
+            if let Some(gid) = group_id {
+                let in_group: Vec<String> = snap
+                    .sessions
+                    .iter()
+                    .filter(|s| s.archived_at.is_none() && s.group_id.as_deref() == Some(gid))
+                    .take(4)
+                    .map(|s| s.id.clone())
+                    .collect();
+                if in_group.len() >= 2 {
+                    return in_group;
+                }
+            }
+            return snap
+                .sessions
+                .iter()
+                .filter(|sess| sess.archived_at.is_none())
+                .take(3)
+                .map(|sess| sess.id.clone())
+                .collect();
+        }
+        Vec::new()
+    }
+
+    fn cycle_workspace(&mut self, delta: isize) {
+        let Some(snap) = &self.app.snapshot else {
+            return;
+        };
+        let mut keys: Vec<Option<String>> = vec![None];
+        for ws in snap.workspaces.as_deref().unwrap_or(&[]) {
+            if ws.archived_at.is_none() {
+                let key = match ws.host.as_deref() {
+                    Some(h) if !h.is_empty() => format!("{h}/{}", ws.id),
+                    _ => ws.id.clone(),
+                };
+                keys.push(Some(key));
+            }
+        }
+        if keys.len() <= 1 {
+            return;
+        }
+        let cur_idx = keys
+            .iter()
+            .position(|k| *k == self.app.sidebar.workspace)
+            .unwrap_or(0);
+        let len = keys.len() as isize;
+        let next = ((cur_idx as isize + delta).rem_euclid(len)) as usize;
+        self.app.sidebar.workspace = keys[next].clone();
+    }
+
+    /// Cycles the sidebar host filter (`All` -> `Local` -> `Remote` -> each host).
+    pub fn cycle_sidebar_host_filter(&mut self) {
+        let mut hosts: Vec<HostFilter> =
+            vec![HostFilter::All, HostFilter::Local, HostFilter::Remote];
+        if let Some(snap) = &self.app.snapshot {
+            for h in snap.remote_hosts.as_deref().unwrap_or(&[]) {
+                hosts.push(HostFilter::Host(h.name.clone()));
+            }
+        }
+        let idx = hosts
+            .iter()
+            .position(|f| f == &self.app.sidebar.host_filter)
+            .unwrap_or(0);
+        self.app.sidebar.host_filter = hosts[(idx + 1) % hosts.len()].clone();
+    }
+
     fn split_active_pane(&mut self, dir: SplitDirection) {
+        if !self.demo_mode
+            && !rune::is_headless()
+            && self.daemon_client.is_some()
+            && let Some(focused_sid) = self.focused_session_id().map(str::to_string)
+        {
+            let (cwd, host, group_id, workspace_id) = self
+                .session(&focused_sid)
+                .map(|s| {
+                    (
+                        s.cwd.clone(),
+                        s.host.clone(),
+                        s.group_id.clone(),
+                        s.workspace_id.clone(),
+                    )
+                })
+                .unwrap_or_default();
+            let op = if host.as_deref().is_some_and(|h| !h.is_empty()) {
+                "remote.new"
+            } else {
+                "new"
+            };
+            self.send_daemon_op(
+                op,
+                json!({
+                    "cwd": cwd,
+                    "host": host,
+                    "group_id": group_id,
+                    "workspace_id": workspace_id,
+                    "set_with": focused_sid,
+                    "harness_kind": "terminal",
+                }),
+            );
+            return;
+        }
         let Some(sid) = self.pick_split_session_id() else {
             return;
         };
@@ -3280,7 +4093,36 @@ fn render_demo_vt(cols: u16, rows: u16, ansi: &str) -> RenderSnapshot {
     }
 }
 
-fn copy_to_clipboard(text: &str) -> bool {
+/// Reads plain text from the OS clipboard (used for terminal `⌘V` / `Ctrl+Shift+V` paste).
+#[must_use]
+pub fn read_from_clipboard() -> Option<String> {
+    use std::process::Command;
+
+    #[cfg(target_os = "macos")]
+    let out = Command::new("pbpaste").output().ok()?;
+    #[cfg(target_os = "windows")]
+    let out = Command::new("powershell")
+        .args(["-NoProfile", "-Command", "Get-Clipboard"])
+        .output()
+        .ok()?;
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    let out = {
+        if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+            Command::new("wl-paste").arg("--no-newline").output().ok()?
+        } else {
+            Command::new("xclip")
+                .args(["-selection", "clipboard", "-o"])
+                .output()
+                .ok()?
+        }
+    };
+    if !out.status.success() {
+        return None;
+    }
+    String::from_utf8(out.stdout).ok()
+}
+
+pub(crate) fn copy_to_clipboard(text: &str) -> bool {
     use std::io::Write;
     use std::process::{Command, Stdio};
 

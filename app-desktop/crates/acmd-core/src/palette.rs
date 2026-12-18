@@ -21,7 +21,9 @@ pub struct PaletteContext<'a> {
     pub pane_count: usize,
     pub is_side_by_side: bool,
     pub speech_supported: bool,
+    pub speech_enabled: bool,
     pub speech_speaking: bool,
+    pub popup_enabled: bool,
     pub popup_style: PopupStyle,
     pub popup_opens: PopupOpens,
     pub popup_auto_read: bool,
@@ -89,10 +91,12 @@ pub enum PaletteCommand {
     DecreaseFontSize,
     ResetFontSize,
     // Speech / Read Aloud
+    ToggleSpeechEnabled,
     ToggleReadAloud,
     TogglePopupAutoRead,
     // Reply Popup & Inbox
     OpenInbox,
+    TogglePopupEnabled,
     ToggleReplyPopup,
     SetPopupStyle(PopupStyle),
     SetPopupOpens(PopupOpens),
@@ -105,6 +109,7 @@ pub enum PaletteCommand {
     OpenThemePicker,
     OpenSettings,
     OpenShortcuts,
+    FocusSidebar,
     ToggleSidebar,
     OpenReleaseNotes,
     ReportBug,
@@ -178,7 +183,7 @@ pub fn filter_palette(ctx: &PaletteContext<'_>, keymap: &Keymap, query: &str) ->
             command: PaletteCommand::OpenChanges,
         });
 
-        // Open Transcript & Read Aloud for agent sessions
+        // Open Transcript for agent sessions
         if is_agent_session(sess) {
             items.push(PaletteItem {
                 id: "sess:transcript".to_string(),
@@ -189,21 +194,6 @@ pub fn filter_palette(ctx: &PaletteContext<'_>, keymap: &Keymap, query: &str) ->
                 keywords: "conversation log history".to_string(),
                 command: PaletteCommand::OpenTranscript(sess.id.clone()),
             });
-            if ctx.speech_supported || ctx.speech_speaking {
-                items.push(PaletteItem {
-                    id: "sess:read_aloud".to_string(),
-                    group: section.clone(),
-                    title: if ctx.speech_speaking {
-                        "Stop reading".to_string()
-                    } else {
-                        "Read the latest message aloud".to_string()
-                    },
-                    subtitle: Some(disp.clone()),
-                    shortcut: keymap.shortcut_label(KeyAction::ReadAloud),
-                    keywords: "read aloud speech speak voice tts".to_string(),
-                    command: PaletteCommand::ToggleReadAloud,
-                });
-            }
             items.push(PaletteItem {
                 id: "sess:takeover".to_string(),
                 group: section.clone(),
@@ -724,7 +714,7 @@ pub fn filter_palette(ctx: &PaletteContext<'_>, keymap: &Keymap, query: &str) ->
         );
     }
 
-    // 8. App, Speech, Popup, Remote & Help
+    // 8. App, Speech, Popup, Remote & Help (matching Palette.swift lines 307-343)
     push(
         "app:inbox",
         "App",
@@ -741,19 +731,33 @@ pub fn filter_palette(ctx: &PaletteContext<'_>, keymap: &Keymap, query: &str) ->
         "cron timer automation",
         PaletteCommand::OpenScheduled,
     );
-    if ctx.speech_supported || ctx.speech_speaking {
+    if ctx.speech_supported {
         push(
-            "app:read_aloud",
+            "app:speech_toggle",
             "App",
-            if ctx.speech_speaking {
-                "Stop reading"
+            if ctx.speech_enabled {
+                "Turn speech off"
             } else {
-                "Read the latest message aloud"
+                "Turn speech on"
             },
-            Some(KeyAction::ReadAloud),
-            "read aloud speech speak voice tts",
-            PaletteCommand::ToggleReadAloud,
+            None,
+            "speech read aloud voice tts enable disable",
+            PaletteCommand::ToggleSpeechEnabled,
         );
+        if (ctx.speech_enabled && current.is_some_and(is_agent_session)) || ctx.speech_speaking {
+            push(
+                "app:read_aloud",
+                "App",
+                if ctx.speech_speaking {
+                    "Stop reading"
+                } else {
+                    "Read the latest message aloud"
+                },
+                Some(KeyAction::ReadAloud),
+                "read aloud speech speak voice tts last message",
+                PaletteCommand::ToggleReadAloud,
+            );
+        }
         push(
             "app:popup_read",
             "App",
@@ -768,27 +772,37 @@ pub fn filter_palette(ctx: &PaletteContext<'_>, keymap: &Keymap, query: &str) ->
         );
     }
     push(
-        "app:popup",
+        "app:popup_enabled",
         "App",
-        "Toggle Reply Popup",
+        if ctx.popup_enabled {
+            "Turn popup off"
+        } else {
+            "Turn popup on"
+        },
         Some(KeyAction::ToggleReplyPopup),
+        "reply popup auto enable disable",
+        PaletteCommand::TogglePopupEnabled,
+    );
+    push(
+        "app:popup_open",
+        "App",
+        "Open Reply Popup",
+        Some(KeyAction::GlobalReplyPopup),
         "quick reply overlay",
         PaletteCommand::ToggleReplyPopup,
     );
     for style in [PopupStyle::Window, PopupStyle::Overlay] {
         if style != ctx.popup_style {
-            let label = match style {
-                PopupStyle::Window => "Popup style: Floating window",
-                PopupStyle::Overlay => "Popup style: Dimmed overlay",
+            let id = if style == PopupStyle::Window {
+                "app:popup_win"
+            } else {
+                "app:popup_ovr"
             };
+            let title = format!("Popup style: {}", style.label());
             push(
-                if style == PopupStyle::Window {
-                    "app:popup_win"
-                } else {
-                    "app:popup_ovr"
-                },
+                id,
                 "App",
-                label,
+                &title,
                 None,
                 "reply popup",
                 PaletteCommand::SetPopupStyle(style),
@@ -801,15 +815,16 @@ pub fn filter_palette(ctx: &PaletteContext<'_>, keymap: &Keymap, query: &str) ->
         PopupOpens::Never,
     ] {
         if opens != ctx.popup_opens {
-            let (id, label) = match opens {
-                PopupOpens::NeedsYou => ("app:po_needs", "Popup opens for: When needing you"),
-                PopupOpens::Everything => ("app:po_all", "Popup opens for: Everything"),
-                PopupOpens::Never => ("app:po_never", "Popup opens for: Never"),
+            let id = match opens {
+                PopupOpens::NeedsYou => "app:po_needs",
+                PopupOpens::Everything => "app:po_all",
+                PopupOpens::Never => "app:po_never",
             };
+            let title = format!("Popup opens for: {}", opens.label());
             push(
                 id,
                 "App",
-                label,
+                &title,
                 None,
                 "reply popup policy",
                 PaletteCommand::SetPopupOpens(opens),
@@ -820,9 +835,9 @@ pub fn filter_palette(ctx: &PaletteContext<'_>, keymap: &Keymap, query: &str) ->
         "sess:arc",
         "Sessions",
         if ctx.agent_remote_control {
-            "Turn Agent Remote Control off"
+            "Turn Agent Remote Control off for new sessions"
         } else {
-            "Turn Agent Remote Control on"
+            "Turn Agent Remote Control on for new sessions"
         },
         None,
         "remote control claude antigravity",
@@ -832,12 +847,12 @@ pub fn filter_palette(ctx: &PaletteContext<'_>, keymap: &Keymap, query: &str) ->
         "rem:hosting",
         "Remote",
         if ctx.hosting_enabled {
-            "Stop hosting Remote sessions"
+            "Turn Hosting off"
         } else {
-            "Start hosting Remote sessions"
+            "Turn Hosting on"
         },
         None,
-        "mtls host server",
+        "mtls host server remote",
         PaletteCommand::ToggleHosting,
     );
     push(
@@ -858,10 +873,10 @@ pub fn filter_palette(ctx: &PaletteContext<'_>, keymap: &Keymap, query: &str) ->
     );
     push(
         "app:theme",
-        "Appearance",
+        "App",
         "Change theme…",
         Some(KeyAction::ThemePicker),
-        "colors ghostty dark light",
+        "colors ghostty dark light appearance",
         PaletteCommand::OpenThemePicker,
     );
     push(
@@ -881,45 +896,58 @@ pub fn filter_palette(ctx: &PaletteContext<'_>, keymap: &Keymap, query: &str) ->
         PaletteCommand::OpenShortcuts,
     );
     push(
+        "app:focus_sidebar",
+        "App",
+        "Focus sidebar",
+        Some(KeyAction::FocusSidebar),
+        "sessions list keyboard",
+        PaletteCommand::FocusSidebar,
+    );
+    push(
         "app:sidebar",
-        "View",
+        "App",
         "Collapse or expand sidebar",
         Some(KeyAction::ToggleSidebar),
-        "panel strip",
+        "panel strip view",
         PaletteCommand::ToggleSidebar,
     );
     push(
         "help:rn",
-        "Help",
+        "App",
         "Release notes",
         None,
-        "changelog updates",
+        "changelog updates help",
         PaletteCommand::OpenReleaseNotes,
     );
     push(
         "help:bug",
-        "Help",
+        "App",
         "Report a bug…",
         None,
-        "issue feedback",
+        "issue feedback help",
         PaletteCommand::ReportBug,
     );
     push(
         "help:feat",
-        "Help",
+        "App",
         "Request a feature…",
         None,
-        "suggestion feedback",
+        "suggestion feedback help",
         PaletteCommand::RequestFeature,
     );
-    push(
-        "app:quit",
-        "App",
-        "Quit Agent Command",
-        None,
-        "exit close",
-        PaletteCommand::Quit,
-    );
+    items.push(PaletteItem {
+        id: "app:quit".to_string(),
+        group: "App".to_string(),
+        title: "Quit".to_string(),
+        subtitle: None,
+        shortcut: Some(if keymap.is_macos() {
+            "⌘Q".to_string()
+        } else {
+            "Ctrl+Q".to_string()
+        }),
+        keywords: "exit close".to_string(),
+        command: PaletteCommand::Quit,
+    });
 
     let q = query.trim().to_ascii_lowercase();
     if q.is_empty() {
@@ -1051,6 +1079,8 @@ mod tests {
             focused_session_id: Some("s1"),
             pane_count: 2,
             speech_supported: true,
+            speech_enabled: true,
+            popup_enabled: true,
             ..PaletteContext::default()
         };
 

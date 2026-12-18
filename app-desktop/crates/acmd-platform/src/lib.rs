@@ -21,7 +21,8 @@ pub use notifications::{
 pub use presence::{HEARTBEAT_INTERVAL, IDLE_THRESHOLD, PresenceTracker};
 pub use tray::{
     TRAY_ACT_INBOX, TRAY_ACT_NEW_SESSION, TRAY_ACT_OPEN, TRAY_ACT_QUIT, TRAY_ACT_REPLY_POPUP,
-    TRAY_ACT_THEME_PICKER, TrayEntry, build_tray_entries, render_tray_icon_rgba,
+    TRAY_ACT_SCHEDULED, TRAY_ACT_SETTINGS, TRAY_ACT_SHORTCUTS, TRAY_ACT_THEME_PICKER, TrayEntry,
+    build_tray_entries, render_tray_icon_rgba,
 };
 pub use upgrade::{
     HOMEBREW_ACMD, HOMEBREW_BIN, HOMEBREW_FORMULA, UpgradePlan, detect_upgrade_plan,

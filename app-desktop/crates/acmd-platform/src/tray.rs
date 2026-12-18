@@ -3,8 +3,11 @@
 /// Action IDs emitted when the user selects a tray menu item.
 pub const TRAY_ACT_OPEN: &str = "tray.open";
 pub const TRAY_ACT_INBOX: &str = "tray.inbox";
+pub const TRAY_ACT_SCHEDULED: &str = "tray.scheduled";
 pub const TRAY_ACT_NEW_SESSION: &str = "tray.new_session";
 pub const TRAY_ACT_REPLY_POPUP: &str = "tray.reply_popup";
+pub const TRAY_ACT_SETTINGS: &str = "tray.settings";
+pub const TRAY_ACT_SHORTCUTS: &str = "tray.shortcuts";
 pub const TRAY_ACT_THEME_PICKER: &str = "tray.theme_picker";
 pub const TRAY_ACT_QUIT: &str = "tray.quit";
 
@@ -46,6 +49,11 @@ pub fn build_tray_entries(waiting_count: usize, popup_open: bool) -> Vec<TrayEnt
             enabled: true,
         },
         TrayEntry::Action {
+            id: TRAY_ACT_SCHEDULED,
+            label: "Scheduled Jobs".to_string(),
+            enabled: true,
+        },
+        TrayEntry::Action {
             id: TRAY_ACT_REPLY_POPUP,
             label: popup_label,
             enabled: true,
@@ -53,7 +61,17 @@ pub fn build_tray_entries(waiting_count: usize, popup_open: bool) -> Vec<TrayEnt
         TrayEntry::Separator,
         TrayEntry::Action {
             id: TRAY_ACT_NEW_SESSION,
-            label: "New Session".to_string(),
+            label: "New Session…".to_string(),
+            enabled: true,
+        },
+        TrayEntry::Action {
+            id: TRAY_ACT_SETTINGS,
+            label: "Settings…".to_string(),
+            enabled: true,
+        },
+        TrayEntry::Action {
+            id: TRAY_ACT_SHORTCUTS,
+            label: "Keyboard Shortcuts".to_string(),
             enabled: true,
         },
         TrayEntry::Action {

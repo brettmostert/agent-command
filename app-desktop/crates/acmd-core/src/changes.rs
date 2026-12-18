@@ -62,6 +62,25 @@ impl ChangesState {
         self.error = None;
     }
 
+    /// Merges per-file hunks fetched via `session.diff` with `path` into the active file list.
+    pub fn merge_file_diff(&mut self, file_diff: Diff) {
+        if let Some(current) = &mut self.diff {
+            for incoming in file_diff.files {
+                if let Some(slot) = current.files.iter_mut().find(|f| f.path == incoming.path) {
+                    slot.hunks = incoming.hunks;
+                    slot.binary = incoming.binary;
+                    slot.truncated = incoming.truncated;
+                } else {
+                    current.files.push(incoming);
+                }
+            }
+        } else {
+            self.apply_diff(file_diff);
+        }
+        self.loading = false;
+        self.error = None;
+    }
+
     /// Toggles between `Uncommitted` and `Branch` comparison modes.
     pub fn toggle_compare(&mut self) {
         self.compare = match self.compare {
@@ -195,7 +214,7 @@ pub fn diff_status_badge(file: &ChangedFile) -> &'static str {
         "added" | "A" => "A",
         "deleted" | "D" => "D",
         "renamed" | "R" => "R",
-        "conflict" | "U" | "!" => "!",
+        "conflicted" | "conflict" | "U" | "!" => "!",
         _ => "M",
     }
 }
