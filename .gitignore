@@ -49,6 +49,9 @@ go.work.sum
 /app-linux/zig-out/
 /app-linux/zig-pkg/
 
+# Cross-platform Rust desktop UI build output
+/app-desktop/target/
+
 # Swift speech engine build output
 /helpers/acmd-speech/.build/
 /helpers/acmd-speech/.swiftpm/

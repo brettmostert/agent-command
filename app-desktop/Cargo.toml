@@ -1,0 +1,100 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/acmd-wire",
+    "crates/acmd-ipc",
+    "crates/acmd-vt",
+    "crates/acmd-core",
+    "crates/acmd-platform",
+    "crates/acmd-ui",
+]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+version = "0.1.0"
+
+[workspace.dependencies]
+# Pinned Rune workspace crates (keep every rev identical; checked by scripts/check-rune-pins.sh).
+rune = { git = "https://github.com/anomalyco/rune", rev = "d1bc8097ac0fc9231a1e20c6ba032f9107046232", default-features = false }
+rune-core = { git = "https://github.com/anomalyco/rune", rev = "d1bc8097ac0fc9231a1e20c6ba032f9107046232", default-features = false }
+rune-text = { git = "https://github.com/anomalyco/rune", rev = "d1bc8097ac0fc9231a1e20c6ba032f9107046232", default-features = false }
+rune-kit = { package = "rune-kit-core", git = "https://github.com/anomalyco/rune", rev = "d1bc8097ac0fc9231a1e20c6ba032f9107046232" }
+rune-fx = { git = "https://github.com/anomalyco/rune", rev = "d1bc8097ac0fc9231a1e20c6ba032f9107046232" }
+rune-mac = { git = "https://github.com/anomalyco/rune", rev = "d1bc8097ac0fc9231a1e20c6ba032f9107046232" }
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "d1bc8097ac0fc9231a1e20c6ba032f9107046232" }
+
+# Workspace internal crates
+acmd-wire = { path = "crates/acmd-wire" }
+acmd-ipc = { path = "crates/acmd-ipc" }
+acmd-vt = { path = "crates/acmd-vt" }
+acmd-core = { path = "crates/acmd-core" }
+acmd-platform = { path = "crates/acmd-platform" }
+
+# Shared dependencies
+libc = "0.2"
+parking_lot = "0.12"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
+thiserror = "2"
+uuid = { version = "1", features = ["v4"] }
+
+[patch.crates-io]
+# Keep every patch rev equal to the rune rev above (checked by scripts/check-rune-pins.sh).
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "d1bc8097ac0fc9231a1e20c6ba032f9107046232" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "d1bc8097ac0fc9231a1e20c6ba032f9107046232" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "d1bc8097ac0fc9231a1e20c6ba032f9107046232" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "d1bc8097ac0fc9231a1e20c6ba032f9107046232" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "d1bc8097ac0fc9231a1e20c6ba032f9107046232" }
+
+# Use opt-level = 2 for dev dependencies (avoids a rustc 1.99.1 aarch64 miscompile at opt-level = 1).
+# Keep -O3 on frame-hot text and rendering crates.
+[profile.dev.package."*"]
+debug = false
+opt-level = 2
+
+[profile.dev.package.rune]
+opt-level = 3
+[profile.dev.package.rune-paint]
+opt-level = 3
+[profile.dev.package.rune-text]
+opt-level = 3
+[profile.dev.package.rune-image]
+opt-level = 3
+[profile.dev.package.parley_engine]
+opt-level = 3
+[profile.dev.package.memchr]
+opt-level = 3
+
+[profile.dev-fast]
+inherits = "dev"
+debug = 0
+codegen-units = 64
+
+[profile.dev-fast.package.rune]
+opt-level = 2
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+incremental = false
+
+[profile.release-thin]
+inherits = "release"
+lto = "thin"
+codegen-units = 16
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+unsafe_code = "warn"
+
+[workspace.lints.clippy]
+await_holding_lock = "deny"
+await_holding_refcell_ref = "deny"
+dbg_macro = "deny"
+expect_used = "warn"
+todo = "warn"
+unwrap_used = "warn"
+let_underscore_must_use = "warn"
+undocumented_unsafe_blocks = "warn"

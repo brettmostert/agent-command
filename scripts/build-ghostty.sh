@@ -4,10 +4,12 @@
 #   libghostty-vt           the hosts' screen state
 # Output goes to build/ghostty (git-ignored). Needs Xcode and the Zig version
 # the release asks for.
-#   build-ghostty.sh              build from the pinned source, or reuse an earlier build
-#   build-ghostty.sh --prebuilt   macOS: install the prebuilt libraries pinned in
-#                                 scripts/ghostty-prebuilt.pin, checked by SHA-256
-#   build-ghostty.sh --pack FILE  macOS: pack what is in build/ghostty as that archive
+#   build-ghostty.sh                   build from the pinned source, or reuse an earlier build
+#   build-ghostty.sh --prebuilt        macOS: install the prebuilt libraries pinned in
+#                                      scripts/ghostty-prebuilt.pin, checked by SHA-256
+#   build-ghostty.sh --pack FILE       macOS: pack what is in build/ghostty as that archive
+#   build-ghostty.sh --vt-only TARGET  build only libghostty-vt for a Zig target triple
+#                                      (e.g. x86_64-windows-msvc, aarch64-windows-msvc)
 # A release ships the prebuilt libraries, so nothing it ships comes from a cache.
 # .github/workflows/ghostty-archive.yml builds and publishes them. After changing
 # TAG or COMMIT, or how the libraries are built, run it and update the pin file.
@@ -139,6 +141,7 @@ pack() {
 	echo "build-ghostty: packed $TAG ($COMMIT) as $file"
 }
 
+vt_only_target=""
 case "${1:-}" in
 "") ;;
 --prebuilt)
@@ -146,12 +149,16 @@ case "${1:-}" in
 	exit 0
 	;;
 --pack)
-	[[ $# -eq 2 ]] || { sed -n '2,13p' "$0" >&2; exit 2; }
+	[[ $# -eq 2 ]] || { sed -n '2,15p' "$0" >&2; exit 2; }
 	pack "$2"
 	exit 0
 	;;
+--vt-only)
+	[[ $# -eq 2 ]] || { sed -n '2,15p' "$0" >&2; exit 2; }
+	vt_only_target="$2"
+	;;
 *)
-	sed -n '2,13p' "$0" >&2
+	sed -n '2,15p' "$0" >&2
 	exit 2
 	;;
 esac
@@ -160,7 +167,9 @@ esac
 # is kept between builds. CI checkouts start clean, and this takes minutes.
 script_hash="$(sha256_of "$0" | cut -c1-12)"
 cache_root="${ACMD_GHOSTTY_CACHE:-$HOME/.cache/agent-command/ghostty}"
-if [[ "$OS" == "Darwin" ]]; then
+if [[ -n "$vt_only_target" ]]; then
+	platform_key="vt-$vt_only_target"
+elif [[ "$OS" == "Darwin" ]]; then
 	platform_key="sdk$(xcrun --show-sdk-version)"
 else
 	platform_key="$OS-$(uname -m)"
@@ -195,23 +204,30 @@ if [[ "$actual" != "$COMMIT" ]]; then
 fi
 
 cd "$src"
-if [[ "$OS" == "Darwin" ]]; then
-	zig build -Doptimize=ReleaseFast \
-		-Demit-macos-app=false -Demit-xcframework=true -Dxcframework-target=native
+if [[ -n "$vt_only_target" ]]; then
+	zig build -Doptimize=ReleaseFast -Demit-lib-vt=true \
+		-Dtarget="$vt_only_target" -Dcpu=baseline --prefix "$out/vt"
 else
-	zig build -Doptimize=ReleaseFast -Dapp-runtime=none --prefix "$out/app"
+	if [[ "$OS" == "Darwin" ]]; then
+		zig build -Doptimize=ReleaseFast \
+			-Demit-macos-app=false -Demit-xcframework=true -Dxcframework-target=native
+	else
+		zig build -Doptimize=ReleaseFast -Dapp-runtime=none --prefix "$out/app"
+	fi
+	# For the CPU every runner has, not the one that built it: the cache is shared, and
+	# a library built for a runner with AVX-512 crashes (SIGILL) on one without.
+	cpu=()
+	[[ "$OS" == "Linux" ]] && cpu=(-Dcpu=baseline)
+	zig build -Doptimize=ReleaseFast -Demit-lib-vt=true ${cpu[@]+"${cpu[@]}"} --prefix "$out/vt"
 fi
-# For the CPU every runner has, not the one that built it: the cache is shared, and
-# a library built for a runner with AVX-512 crashes (SIGILL) on one without.
-cpu=()
-[[ "$OS" == "Linux" ]] && cpu=(-Dcpu=baseline)
-zig build -Doptimize=ReleaseFast -Demit-lib-vt=true ${cpu[@]+"${cpu[@]}"} --prefix "$out/vt"
 
 # Built in a private folder and renamed into place, so runners working at the same
 # time never see a partial cache. If another got there first, its copy stays.
 mkdir -p "$cache_root"
 partial="$(mktemp -d "$cache_root/partial.XXXXXX")"
-if [[ "$OS" == "Darwin" ]]; then
+if [[ -n "$vt_only_target" ]]; then
+	: # only vt/ is packed below
+elif [[ "$OS" == "Darwin" ]]; then
 	cp -R macos/GhosttyKit.xcframework "$partial/GhosttyKit.xcframework"
 	mkdir -p "$partial/ghostty-resources"
 	cp -R zig-out/share/ghostty/themes "$partial/ghostty-resources/themes"

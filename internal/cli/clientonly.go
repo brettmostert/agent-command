@@ -3,6 +3,7 @@ package cli
 import (
 	"runtime"
 
+	"github.com/brettmostert/agent-command/internal/config"
 	"github.com/brettmostert/agent-command/internal/paths"
 )
 
@@ -10,6 +11,13 @@ import (
 // known hosts, connects to them and passes on their sessions (Windows,
 // daemon.Config.ClientOnly). Hosting sessions there isn't planned.
 var clientOnly = runtime.GOOS == "windows"
+
+// isClientOnly reports whether this machine runs in client-only mode, either
+// because the OS requires it (Windows) or because config.toml opted into
+// [daemon] client_only = true.
+func isClientOnly(cfg config.Config) bool {
+	return clientOnly || cfg.Daemon.ClientOnly
+}
 
 // othersCanUse is how doctor tells whether others can use acmd's files: by
 // their access lists on Windows, where the mode bits say nothing; nil reads

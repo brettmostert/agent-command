@@ -282,6 +282,32 @@ linux-ui: ## Build ./dist/agent-command-ui (needs GTK4, libadwaita, vte4)
 	mkdir -p $(DIST)
 	CGO_ENABLED=1 go build -trimpath -ldflags '$(LDFLAGS)' -o $(DIST)/agent-command-ui ./cmd/agent-command-ui
 
+# Cross-platform Rust desktop UI (app-desktop/, parallel build using Rune and libghostty-vt).
+DESKTOP := $(CURDIR)/app-desktop
+CARGO_ENV := PATH="$(HOME)/.cargo/bin:$(PATH)"
+
+.PHONY: desktop-wire
+desktop-wire: ## Regenerate app-desktop/crates/acmd-wire/src/wire_gen.rs from the op catalog schema
+	go run ./scripts/gen-rust-wire
+
+.PHONY: lint-desktop
+lint-desktop: ## Check Rune pins, wire codegen drift, rustfmt and clippy for app-desktop
+	scripts/check-rune-pins.sh
+	go run ./scripts/gen-rust-wire --check
+	cd $(DESKTOP) && $(CARGO_ENV) cargo fmt --all -- --check
+	cd $(DESKTOP) && $(CARGO_ENV) cargo clippy --workspace --all-targets -- -D warnings
+
+.PHONY: test-desktop
+test-desktop: ## Run Rust unit, wire fixture and libghostty-vt tests for app-desktop
+	go run ./scripts/gen-rust-wire --check
+	cd $(DESKTOP) && $(CARGO_ENV) cargo test --workspace --exclude acmd-ui
+
+.PHONY: desktop
+desktop: ## Build the cross-platform Rune desktop UI binary into ./dist/agent-command-ui
+	mkdir -p $(DIST)
+	cd $(DESKTOP) && $(CARGO_ENV) cargo build --profile release-thin -p acmd-ui
+	install -m 0755 $(DESKTOP)/target/release-thin/agent-command-ui $(DIST)/agent-command-ui
+
 .PHONY: build
 build: $(BUILD_WEB) ## Build ./dist/agent-command (+ acmd symlink, + acmd-speech on macOS) for this machine
 	mkdir -p $(DIST)

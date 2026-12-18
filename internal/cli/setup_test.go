@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/brettmostert/agent-command/internal/config"
 	"github.com/brettmostert/agent-command/internal/paths"
 	"github.com/brettmostert/agent-command/internal/setup"
 )
@@ -157,6 +158,40 @@ func TestInitOnAClientOnlyMachine(t *testing.T) {
 	}
 	if strings.Contains(out, "hooks") || strings.Contains(out, "claude") {
 		t.Errorf("init talks of the agents:\n%s", out)
+	}
+}
+
+func TestInitClientOnlyFlagWritesConfigAndSkipsHooks(t *testing.T) {
+	s := newSandbox(t)
+	was := clientOnly
+	clientOnly = false
+	t.Cleanup(func() { clientOnly = was })
+	captureLoginEnv = func(context.Context, string) (setup.LoginEnv, error) {
+		t.Error("captured the login shell's environment")
+		return nil, nil
+	}
+	out, _, err := execute(t, "", "init", "--client-only")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(s.settings); !bytes.Equal(b, s.userJSON) {
+		t.Errorf("Claude's settings changed: %s", b)
+	}
+	cfg, err := config.Load(s.paths.Config())
+	if err != nil {
+		t.Fatalf("load config.toml: %v", err)
+	}
+	if !cfg.Daemon.ClientOnly {
+		t.Errorf("config.Daemon.ClientOnly = false, want true")
+	}
+	if !isClientOnly(cfg) {
+		t.Errorf("isClientOnly(cfg) = false, want true")
+	}
+	if _, err := os.Stat(s.paths.Env()); !os.IsNotExist(err) {
+		t.Errorf("env.json: %v, want none", err)
+	}
+	if strings.Contains(out, "hooks") || strings.Contains(out, "claude") {
+		t.Errorf("init --client-only talks of the agents:\n%s", out)
 	}
 }
 

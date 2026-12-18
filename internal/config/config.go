@@ -38,6 +38,14 @@ type Config struct {
 	Archive        Archive   `toml:"archive"`
 	Worktrees      Worktrees `toml:"worktrees"`
 	Web            Web       `toml:"web"`
+	Daemon         Daemon    `toml:"daemon"`
+}
+
+// Daemon is the [daemon] section.
+type Daemon struct {
+	// ClientOnly runs no local sessions, hooks or Hosting: the daemon connects
+	// to Remote hosts and relays their sessions. Always true on Windows.
+	ClientOnly bool `toml:"client_only"`
 }
 
 // Web is the [web] section: the web UI, which the daemon serves on localhost.

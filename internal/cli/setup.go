@@ -44,6 +44,7 @@ type initOptions struct {
 	refreshEnv bool
 	noWake     bool // don't offer waking the Mac afterwards (nobody's there to answer)
 	inDaemon   bool // the init op, which runs in the daemon
+	clientOnly bool // configure [daemon] client_only = true and skip local hooks
 }
 
 // gather collects everything planning needs.
@@ -57,6 +58,10 @@ type gathered struct {
 }
 
 func gather(ctx context.Context, captureEnv bool) (*gathered, error) {
+	return gatherMode(ctx, captureEnv, false)
+}
+
+func gatherMode(ctx context.Context, captureEnv, forceClientOnly bool) (*gathered, error) {
 	p, err := paths.Default()
 	if err != nil {
 		return nil, err
@@ -75,7 +80,7 @@ func gather(ctx context.Context, captureEnv bool) (*gathered, error) {
 	}
 
 	exe, _ := executable()
-	if clientOnly {
+	if forceClientOnly || isClientOnly(cfg) {
 		// No agents run here, so nothing needs their hooks or a login shell's
 		// environment.
 		g.in = setup.Input{ClientOnly: true, Home: home, ConfigFile: p.Config(), EnvFile: p.Env(),
@@ -138,7 +143,7 @@ func mdfindBundle(id string) bool {
 // runInit plans and (unless dry-run or declined) applies `acmd init`. It reports
 // whether setup is in place afterwards.
 func runInit(ctx context.Context, in io.Reader, out io.Writer, o initOptions) (bool, error) {
-	g, err := gather(ctx, o.refreshEnv)
+	g, err := gatherMode(ctx, o.refreshEnv, o.clientOnly)
 	if err != nil {
 		return false, err
 	}
@@ -168,10 +173,22 @@ func runInit(ctx context.Context, in io.Reader, out io.Writer, o initOptions) (b
 		return false, err
 	}
 	// A running daemon is config.toml's only writer: it makes the change.
-	settings := plan.TakeSettings(daemonRunning(ctx, g.paths))
+	running := daemonRunning(ctx, g.paths)
+	settings := plan.TakeSettings(running)
+	if o.clientOnly && !g.cfg.Daemon.ClientOnly && running {
+		if settings == nil {
+			settings = map[string]any{}
+		}
+		settings["daemon.client_only"] = true
+	}
 	backups, err := plan.Apply(g.paths.Backups(), g.in.Home, time.Now())
 	if err != nil {
 		return false, err
+	}
+	if o.clientOnly && !g.cfg.Daemon.ClientOnly && !running {
+		if _, err := config.OpenFile(g.paths.Config()).Set(map[string]any{"daemon.client_only": true}); err != nil {
+			return false, err
+		}
 	}
 	if len(settings) > 0 {
 		if _, err := setSettings(ctx, settings); err != nil {
@@ -204,7 +221,7 @@ func runInit(ctx context.Context, in io.Reader, out io.Writer, o initOptions) (b
 	if svcErr != nil {
 		fmt.Fprintf(out, "Couldn't start the service (%v). The daemon starts when something needs it; see `acmd service status`.\n", svcErr)
 	}
-	if !o.noWake {
+	if !o.noWake && !g.in.ClientOnly {
 		if err := offerWake(ctx, in, out); err != nil {
 			return true, err
 		}
@@ -227,6 +244,7 @@ func newInitCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&o.dryRun, "dry-run", false, "show the changes without making them")
 	cmd.Flags().BoolVar(&o.refreshEnv, "refresh-env", false, "capture the login-shell environment again")
+	cmd.Flags().BoolVar(&o.clientOnly, "client-only", false, "configure acmd to connect to Remote hosts without local sessions or hooks")
 	return cmd
 }
 
