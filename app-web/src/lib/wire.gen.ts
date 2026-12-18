@@ -165,6 +165,12 @@ export interface Hunk {
   lines: DiffLine[];
 }
 
+export interface Worktree {
+  path: string;
+  branch?: string;
+  current?: boolean;
+}
+
 export interface Setting {
   key: string;
   label: string;
@@ -235,6 +241,7 @@ export interface Diff {
   root: string;
   branch: string;
   base: string;
+  worktrees?: Worktree[];
   files: ChangedFile[];
   truncated?: boolean;
 }
@@ -242,6 +249,7 @@ export interface Diff {
 export interface DiffRequest {
   host?: string;
   id: string;
+  worktree?: string;
   path?: string;
 }
 
@@ -277,6 +285,7 @@ export interface Event {
 export interface ExplainRequest {
   host?: string;
   id: string;
+  worktree?: string;
   path: string;
   lines?: DiffLine[];
 }

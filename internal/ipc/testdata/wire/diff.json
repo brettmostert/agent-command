@@ -3,6 +3,17 @@
   "root": "/w/api",
   "branch": "fix-auth",
   "base": "origin/main",
+  "worktrees": [
+    {
+      "path": "/w/api",
+      "branch": "fix-auth",
+      "current": true
+    },
+    {
+      "path": "/w/api-wt",
+      "branch": "feat-ui"
+    }
+  ],
   "files": [
     {
       "path": "auth/token.go",

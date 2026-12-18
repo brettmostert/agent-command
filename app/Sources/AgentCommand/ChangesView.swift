@@ -47,16 +47,45 @@ struct ChangesPanel: View {
     }
 }
 
-/// The panel's top line: the branch, what it's compared with, and close.
+/// The panel's top line: the branch, worktree switcher (when there is more than one), and close.
 private struct ChangesBar: View {
     let summary: String
+    var worktrees: [DiffWorktree] = []
+    var activeRoot = ""
+    var chooseWorktree: ((String?) -> Void)?
     let close: () -> Void
 
     var body: some View {
         let theme = AppTheme.shared
         HStack(spacing: 10) {
             Text("Changes").fontWeight(.bold).fixedSize()
-            Text(summary).foregroundStyle(theme.dim).lineLimit(1).truncationMode(.middle).help(summary)
+            if worktrees.count > 1, let chooseWorktree {
+                Menu {
+                    ForEach(worktrees) { wt in
+                        Button {
+                            chooseWorktree(wt.current ? nil : wt.path)
+                        } label: {
+                            if wt.path == activeRoot {
+                                Label(wt.label, systemImage: "checkmark")
+                            } else {
+                                Text(wt.label)
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Text(summary).lineLimit(1).truncationMode(.middle)
+                        Text("▾")
+                    }
+                    .foregroundStyle(theme.dim)
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize(horizontal: false, vertical: true)
+                .help("Switch git worktree (\(activeRoot))")
+                .accessibilityLabel("Worktree: \(summary)")
+            } else {
+                Text(summary).foregroundStyle(theme.dim).lineLimit(1).truncationMode(.middle).help(summary)
+            }
             Spacer(minLength: 0)
             Button("✕", action: close).foregroundStyle(theme.dim).accessibilityLabel("Close changes")
         }
@@ -96,7 +125,13 @@ private struct ChangesView: View {
     var body: some View {
         GeometryReader { space in
             VStack(alignment: .leading, spacing: 0) {
-                ChangesBar(summary: model.diff?.summary ?? "", close: actions.close)
+                ChangesBar(
+                    summary: model.diff?.summary ?? "",
+                    worktrees: model.diff?.worktrees ?? [],
+                    activeRoot: model.diff?.root ?? "",
+                    chooseWorktree: { next in Task { await model.setWorktree(next) } },
+                    close: actions.close
+                )
                 if let problem = model.problem { note(problem) }
                 if let diff = model.diff {
                     if diff.files.isEmpty {

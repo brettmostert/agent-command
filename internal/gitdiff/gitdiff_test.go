@@ -379,3 +379,46 @@ add 0 7 eight *`)
 		t.Errorf("undone: %+v", f)
 	}
 }
+
+func TestWorktreesListAndTargetAnotherWorktree(t *testing.T) {
+	dir := repo(t, "a.txt", "main\n")
+	// Single worktree omits Worktrees.
+	if d := list1(t, dir); len(d.Worktrees) != 0 {
+		t.Fatalf("single worktree listed: %+v", d.Worktrees)
+	}
+
+	wtDir := filepath.Join(t.TempDir(), "wt-feat")
+	run(t, dir, "worktree", "add", "-b", "feat-wt", wtDir)
+	write(t, wtDir, "a.txt", "committed\n")
+	commit(t, wtDir)
+	write(t, wtDir, "b.txt", "wip\n")
+
+	// Asking from the main worktree lists both with main first (Current: true).
+	d := list1(t, dir)
+	if len(d.Worktrees) != 2 || !d.Worktrees[0].Current || d.Worktrees[0].Branch != "main" || d.Worktrees[1].Branch != "feat-wt" {
+		t.Fatalf("worktrees: %+v", d.Worktrees)
+	}
+
+	// Targeting the sibling worktree compares feat-wt against main and marks b.txt uncommitted.
+	other, err := FilesAt(context.Background(), dir, wtDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if other.Branch != "feat-wt" || other.Base != "main" || len(other.Worktrees) != 2 || !other.Worktrees[0].Current {
+		t.Fatalf("other diff header: branch=%q base=%q wts=%+v", other.Branch, other.Base, other.Worktrees)
+	}
+	same(t, "other files", summary(other), "modified a.txt +1 -1\nadded b.txt +1 -0 new *")
+
+	oneFile, err := OneAt(context.Background(), dir, wtDir, "a.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(oneFile.Files) != 1 || body(oneFile.Files[0]) != "delete 1 0 main\nadd 0 1 committed" {
+		t.Fatalf("other file hunks: %+v", oneFile.Files)
+	}
+
+	// Rejects paths that aren't a worktree of this repo.
+	if _, err := FilesAt(context.Background(), dir, t.TempDir()); !errors.Is(err, ErrNoWorktree) {
+		t.Errorf("non-worktree: got %v, want ErrNoWorktree", err)
+	}
+}

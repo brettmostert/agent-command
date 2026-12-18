@@ -149,7 +149,12 @@ test("it's read again and again, only while it shows", async () => {
 });
 
 test("files as the daemon sends them", () => {
-  const files = (wireList as Diff).files;
+  const diff = wireList as Diff;
+  expect(diff.worktrees).toEqual([
+    { path: "/w/api", branch: "fix-auth", current: true },
+    { path: "/w/api-wt", branch: "feat-ui" },
+  ]);
+  const files = diff.files;
   expect(files.map(markOf)).toEqual(["M", "R", "?", "="]);
   expect(files.map(statusOf)).toEqual(["modified", "renamed from docs/old.md", "new, not in git yet", "reverted"]);
   expect(files.slice(1).map(whyEmpty)).toEqual(["Renamed from docs/old.md, with no other changes.", "A binary file: its changes can't be shown.", "As it was again: what isn't committed undoes what the commits did."]);
@@ -189,4 +194,21 @@ test("explain asks the session's agent on its host, and says why it can't", asyn
   daemon.on("session.explain", fail("a is waiting for your answer: answer it first"));
   await app.explain(a, "a.go");
   expect(app.problem).toBe("Couldn't ask a to explain it: A is waiting for your answer: answer it first");
+});
+
+test("switching worktrees sends worktree in diff and explain, and falls back when invalid", async () => {
+  const r = repo([file("a", { hunks: hunks("1") })]);
+  const c = new Changes(r.fetch, { id: "s" });
+  await c.read();
+  c.setWorktree("/w-other");
+  await settled();
+  expect(c.worktree).toBe("/w-other");
+  expect(r.asked.at(-1)).toEqual({ id: "s", worktree: "/w-other", path: "a" });
+  r.error = new OpError("isn't a worktree", "invalid");
+  await c.read();
+  expect(c.worktree).toBe("");
+
+  const { app, daemon } = await open({ sessions: [a] });
+  await app.explain(a, "a.go", undefined, "/w-other");
+  expect(daemon.got("session.explain")).toEqual([{ id: "a", path: "a.go", worktree: "/w-other" }]);
 });

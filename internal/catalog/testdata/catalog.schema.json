@@ -2680,6 +2680,23 @@
         "lines"
       ]
     },
+    "gitdiff.Worktree": {
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "current": {
+          "type": "boolean"
+        }
+      },
+      "type": "object",
+      "required": [
+        "path"
+      ]
+    },
     "harness.Setting": {
       "properties": {
         "key": {
@@ -2918,6 +2935,12 @@
         "base": {
           "type": "string"
         },
+        "worktrees": {
+          "items": {
+            "$ref": "#/$defs/gitdiff.Worktree"
+          },
+          "type": "array"
+        },
         "files": {
           "items": {
             "$ref": "#/$defs/gitdiff.ChangedFile"
@@ -2943,6 +2966,9 @@
           "type": "string"
         },
         "id": {
+          "type": "string"
+        },
+        "worktree": {
           "type": "string"
         },
         "path": {
@@ -3044,6 +3070,9 @@
           "type": "string"
         },
         "id": {
+          "type": "string"
+        },
+        "worktree": {
           "type": "string"
         },
         "path": {

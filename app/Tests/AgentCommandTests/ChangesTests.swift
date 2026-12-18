@@ -92,6 +92,21 @@ struct ChangesModelTests {
         #expect(m.explaining("a", [line]) == ExplainRequest(host: nil, id: "s1", path: "a", lines: [line]))
     }
 
+    @Test func itSwitchesWorktreesAndFallsBackWhenGone() async {
+        let repo = FakeRepo([file("a", "1")])
+        let m = model(repo)
+        await m.read()
+        await m.setWorktree("/w-other")
+        #expect(m.worktree == "/w-other")
+        #expect(repo.asked.last == DiffRequest(host: nil, id: "s1", worktree: "/w-other", path: "a"))
+        #expect(m.explaining("a") == ExplainRequest(host: nil, id: "s1", worktree: "/w-other", path: "a", lines: nil))
+
+        // Invalid worktree falls back cleanly to the session's own worktree.
+        repo.failure = DaemonError(message: "isn't a worktree", code: "invalid")
+        await m.read()
+        #expect(m.worktree == nil)
+    }
+
     @Test func byFolderTheArrowsCloseOpenAndGoThroughThem() async {
         let paths = ["app/Sources/Main/a.swift", "app/Sources/Main/b.swift", "app/z.swift", "docs/deep/er/x.md", "top.swift"]
         let repo = FakeRepo(paths.map { ChangedFile(path: $0, uncommitted: $0.hasSuffix("b.swift")) })

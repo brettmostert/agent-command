@@ -22,7 +22,7 @@ import (
 // selection needs its modifier key (Shift, or Option on macOS).
 
 const (
-	changesHelp = "↑↓ file · → its diff · e explain the file · t folders/flat · ● ▌ not committed · enter attach · esc back"
+	changesHelp = "↑↓ file · → its diff · e explain the file · t folders/flat · w worktree · ● ▌ not committed · enter attach · esc back"
 	diffHelp    = "↑↓ line · n/N block · v select · e explain the selection, or the block · E the file · </> sideways · enter attach · ← files"
 )
 
@@ -34,14 +34,15 @@ const changesEvery = 2 * time.Second
 
 // changes is the changes screen's state.
 type changes struct {
-	s       *core.Session
-	diff    *ipc.Diff
-	path    string // the chosen file's
-	folder  string // the folder the files' cursor is on, if not the chosen file
-	closed  map[string]bool
-	file    *ipc.DiffFile
-	rows    []diffRow
-	problem string
+	s        *core.Session
+	worktree string // chosen worktree path; "" for the session's own worktree
+	diff     *ipc.Diff
+	path     string // the chosen file's
+	folder   string // the folder the files' cursor is on, if not the chosen file
+	closed   map[string]bool
+	file     *ipc.DiffFile
+	rows     []diffRow
+	problem  string
 
 	inDiff     bool // the keys are for the diff, not the files
 	cur, off   int  // the diff's line the cursor is on, and the first one shown
@@ -89,7 +90,7 @@ func (m Model) readChanges() tea.Cmd {
 	c, call := m.ch, m.o.Daemon.Call
 	return func() tea.Msg {
 		out := changesMsg{gen: c.gen, path: c.path}
-		ask := ipc.DiffRequest{Host: c.s.Host, ID: c.s.ID}
+		ask := ipc.DiffRequest{Host: c.s.Host, ID: c.s.ID, Worktree: c.worktree}
 		var d ipc.Diff
 		if out.err = call(ipc.OpSessionDiff, ask, &d); out.err != nil {
 			return out
@@ -283,6 +284,8 @@ func (m Model) changesKey(key string) (tea.Model, tea.Cmd) {
 	case "t":
 		m.folders, c.folder = !m.folders, ""
 		return m, nil
+	case "w":
+		return m.nextWorktree()
 	case "r":
 		return m, m.readChanges()
 	case "E":
@@ -428,8 +431,31 @@ func (m Model) explain(lines []ipc.DiffLine) (tea.Model, tea.Cmd) {
 	}
 	c.mark = -1
 	m.status = "Asking…"
-	return m, m.call(ipc.OpSessionExplain, ipc.ExplainRequest{Host: c.s.Host, ID: c.s.ID, Path: c.path, Lines: lines},
+	return m, m.call(ipc.OpSessionExplain, ipc.ExplainRequest{Host: c.s.Host, ID: c.s.ID, Worktree: c.worktree, Path: c.path, Lines: lines},
 		"Asked "+sessionName(c.s)+" to explain "+what+": enter attaches to read it")
+}
+
+// nextWorktree cycles through the repository's live worktrees when there is
+// more than one.
+func (m Model) nextWorktree() (Model, tea.Cmd) {
+	c := &m.ch
+	if c.diff == nil || len(c.diff.Worktrees) < 2 {
+		return m, nil
+	}
+	wts := c.diff.Worktrees
+	cur := cmp.Or(c.worktree, c.diff.Root)
+	at := slices.IndexFunc(wts, func(w ipc.DiffWorktree) bool { return w.Path == cur })
+	next := wts[(at+1)%len(wts)]
+	if next.Current {
+		c.worktree = ""
+	} else {
+		c.worktree = next.Path
+	}
+	c.path, c.folder, c.file, c.rows = "", "", nil, nil
+	c.closed = map[string]bool{}
+	c.cur, c.off, c.side, c.mark, c.inDiff = 0, 0, 0, -1, false
+	c.gen++
+	return m, m.readChanges()
 }
 
 // changesMouse is the mouse on the changes screen: a click chooses, a drag

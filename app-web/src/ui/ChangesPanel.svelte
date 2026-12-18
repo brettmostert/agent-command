@@ -40,7 +40,18 @@
     });
   });
   const against = $derived(diff ? (diff.branch || "detached") + sinceOf(diff) : "");
+  const worktrees = $derived(diff?.worktrees ?? []);
   const uncommitted = $derived((diff?.files ?? []).filter((f) => f.uncommitted).length);
+  const worktreeLabel = (w: { path: string; branch?: string; current?: boolean }): string => {
+    const folder = w.path.split(/[\\/]/).filter(Boolean).at(-1) ?? "";
+    const base = w.branch || "detached";
+    return `${base}${folder ? ` (${folder})` : ""}${w.current ? " · this session" : ""}`;
+  };
+  function chooseWorktree(e: Event): void {
+    const path = (e.currentTarget as HTMLSelectElement).value;
+    const picked = worktrees.find((w) => w.path === path);
+    changes.setWorktree(picked?.current ? "" : path);
+  }
 
   function setFolders(folders: boolean): void {
     app.changes.value = { ...app.changes.value, folders };
@@ -51,7 +62,7 @@
     app.toggleChanges();
   }
   const explain = (path: string, from?: number, to?: number): void =>
-    void app.explain(session, path, from === undefined || !file ? undefined : linesBetween(file, from, to ?? from));
+    void app.explain(session, path, from === undefined || !file ? undefined : linesBetween(file, from, to ?? from), changes.worktree || undefined);
 
   function keydown(e: KeyboardEvent): void {
     const a = app.actionFor(e, ["list.down", "list.up", "list.left", "list.right", "list.back", "list.menu"]);
@@ -117,7 +128,16 @@
 <section class="panel col" aria-label="Changes in {nameOf(session)}" data-changes={key(session)}>
   <div class="bar line small">
     <span class="bold none">Changes</span>
-    <span class="dim cut grow" title={diff?.root}>{against}</span>
+    {#if worktrees.length > 1}
+      <select class="wt dim cut" aria-label="Worktree" title="Switch git worktree ({diff?.root})" value={diff?.root ?? ""} onchange={chooseWorktree}>
+        {#each worktrees as w (w.path)}
+          <option value={w.path}>{worktreeLabel(w)}</option>
+        {/each}
+      </select>
+      <span class="dim cut grow" title={diff?.root}>{diff ? sinceOf(diff).trim() : ""}</span>
+    {:else}
+      <span class="dim cut grow" title={diff?.root}>{against}</span>
+    {/if}
     <button class="dim none" aria-label="Close changes" title={app.tip("Close changes", "app.changes")} onclick={close}>✕</button>
   </div>
   {#if changes.problem}<p class="note dim" role="status">{changes.problem}</p>{/if}
@@ -181,6 +201,8 @@
 <style>
   .panel { height: 100%; width: 100%; overflow: hidden; background: var(--bg); }
   .bar { height: 22px; padding: 0 8px; border-bottom: 1px solid var(--line); flex: none; gap: 10px; }
+  .wt { background: transparent; border: none; font: inherit; max-width: 55%; cursor: pointer; }
+  .wt:focus-visible { outline: 1px solid var(--accent, var(--yellow)); border-radius: 3px; }
   .on { color: var(--yellow); }
   .sum { padding: 3px 8px; flex: none; }
   .note { padding: 8px; }
