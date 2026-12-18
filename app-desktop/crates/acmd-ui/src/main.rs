@@ -3,6 +3,7 @@
 mod changes_view;
 mod inbox_view;
 mod markdown_view;
+mod marks;
 mod overlays;
 mod pane_view;
 mod platform_bridge;

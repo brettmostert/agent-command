@@ -123,8 +123,10 @@ pub enum SidebarRow {
     Session {
         id: String,
         name: String,
+        cwd: String,
         status: String,
         status_detail: Option<String>,
+        harness_kind: String,
         harness_name: String,
         host: Option<String>,
         unseen: bool,
@@ -179,16 +181,31 @@ pub fn build_sidebar_rows(snap: &Snapshot, opts: &SidebarOptions) -> Vec<Sidebar
         emit_session_tree(&sorted, snap, opts, 0, &mut rows, false);
     } else {
         let workspaces = snap.workspaces.as_deref().unwrap_or(&[]);
-        let active_ws: Vec<&Workspace> = workspaces
+        let mut active_ws: Vec<&Workspace> = workspaces
             .iter()
             .filter(|w| w.archived_at.is_none())
             .collect();
+        active_ws.sort_by(|a, b| {
+            let ah = host_norm(a.host.as_deref());
+            let bh = host_norm(b.host.as_deref());
+            match (ah.is_empty(), bh.is_empty()) {
+                (true, false) => std::cmp::Ordering::Less,
+                (false, true) => std::cmp::Ordering::Greater,
+                _ => ah
+                    .cmp(bh)
+                    .then_with(|| a.order.unwrap_or(0).cmp(&b.order.unwrap_or(0)))
+                    .then_with(|| a.id.cmp(&b.id)),
+            }
+        });
 
         if active_ws.is_empty() {
             // Fallback when daemon snapshot has no explicit workspace list.
-            emit_workspace_body(None, &active, &snap.groups, snap, opts, &mut rows);
+            emit_workspace_body(None, &active, &snap.groups, snap, opts, 0, &mut rows);
         } else {
-            let show_headers = opts.workspace.is_none() && active_ws.len() > 1;
+            let show_headers = opts.workspace.is_none();
+            let mut matched_sessions: BTreeSet<String> = BTreeSet::new();
+            let mut matched_groups: BTreeSet<String> = BTreeSet::new();
+
             for ws in &active_ws {
                 let ws_key = entity_key(ws.host.as_deref(), &ws.id);
                 if let Some(selected) = &opts.workspace
@@ -202,6 +219,18 @@ pub fn build_sidebar_rows(snap: &Snapshot, opts: &SidebarOptions) -> Vec<Sidebar
                     .copied()
                     .filter(|s| session_in_workspace(s, ws))
                     .collect();
+                for s in &ws_sessions {
+                    matched_sessions.insert(entity_key(s.host.as_deref(), &s.id));
+                }
+                let ws_groups: Vec<Group> = snap
+                    .groups
+                    .iter()
+                    .filter(|g| g.archived_at.is_none() && group_in_workspace(g, ws))
+                    .cloned()
+                    .collect();
+                for g in &ws_groups {
+                    matched_groups.insert(entity_key(g.host.as_deref(), &g.id));
+                }
                 let collapsed = show_headers && opts.collapsed_workspaces.contains(&ws_key);
                 if show_headers {
                     rows.push(SidebarRow::WorkspaceHeader {
@@ -215,18 +244,42 @@ pub fn build_sidebar_rows(snap: &Snapshot, opts: &SidebarOptions) -> Vec<Sidebar
                     });
                 }
                 if !collapsed {
-                    let ws_groups: Vec<Group> = snap
-                        .groups
-                        .iter()
-                        .filter(|g| g.archived_at.is_none() && group_in_workspace(g, ws))
-                        .cloned()
-                        .collect();
+                    let base_depth = u8::from(show_headers);
                     emit_workspace_body(
                         Some(&ws_key),
                         &ws_sessions,
                         &ws_groups,
                         snap,
                         opts,
+                        base_depth,
+                        &mut rows,
+                    );
+                }
+            }
+
+            if show_headers {
+                let rest_sessions: Vec<&Session> = active
+                    .iter()
+                    .copied()
+                    .filter(|s| !matched_sessions.contains(&entity_key(s.host.as_deref(), &s.id)))
+                    .collect();
+                let rest_groups: Vec<Group> = snap
+                    .groups
+                    .iter()
+                    .filter(|g| {
+                        g.archived_at.is_none()
+                            && !matched_groups.contains(&entity_key(g.host.as_deref(), &g.id))
+                    })
+                    .cloned()
+                    .collect();
+                if !rest_sessions.is_empty() || !rest_groups.is_empty() {
+                    emit_workspace_body(
+                        None,
+                        &rest_sessions,
+                        &rest_groups,
+                        snap,
+                        opts,
+                        0,
                         &mut rows,
                     );
                 }
@@ -308,6 +361,7 @@ fn emit_workspace_body(
     groups: &[Group],
     snap: &Snapshot,
     opts: &SidebarOptions,
+    base_depth: u8,
     rows: &mut Vec<SidebarRow>,
 ) {
     let mut top_groups: Vec<&Group> = groups
@@ -317,7 +371,7 @@ fn emit_workspace_body(
     top_groups.sort_by_key(|g| (g.order.unwrap_or(0), g.name.to_lowercase()));
 
     for g in &top_groups {
-        emit_group_subtree(g, groups, sessions, snap, opts, 0, rows);
+        emit_group_subtree(g, groups, sessions, snap, opts, base_depth, 0, rows);
     }
 
     let mut ungrouped: Vec<&Session> = sessions
@@ -332,10 +386,11 @@ fn emit_workspace_body(
             });
         }
         sort_sessions(&mut ungrouped, opts.sort, opts.sort_ascending);
-        emit_session_tree(&ungrouped, snap, opts, 0, rows, false);
+        emit_session_tree(&ungrouped, snap, opts, base_depth, rows, false);
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn emit_group_subtree(
     group: &Group,
     all_groups: &[Group],
@@ -343,6 +398,7 @@ fn emit_group_subtree(
     snap: &Snapshot,
     opts: &SidebarOptions,
     depth: u8,
+    group_level: u8,
     rows: &mut Vec<SidebarRow>,
 ) {
     let key = entity_key(group.host.as_deref(), &group.id);
@@ -350,14 +406,17 @@ fn emit_group_subtree(
     let mut direct: Vec<&Session> = all_sessions
         .iter()
         .copied()
-        .filter(|s| s.group_id.as_deref() == Some(group.id.as_str()) && s.host == group.host)
+        .filter(|s| {
+            s.group_id.as_deref() == Some(group.id.as_str())
+                && host_norm(s.host.as_deref()) == host_norm(group.host.as_deref())
+        })
         .collect();
     let mut children: Vec<&Group> = all_groups
         .iter()
         .filter(|g| {
             g.archived_at.is_none()
                 && g.parent.as_deref() == Some(group.id.as_str())
-                && g.host == group.host
+                && host_norm(g.host.as_deref()) == host_norm(group.host.as_deref())
         })
         .collect();
     children.sort_by_key(|g| (g.order.unwrap_or(0), g.name.to_lowercase()));
@@ -365,7 +424,9 @@ fn emit_group_subtree(
     let mut total_sessions = direct.clone();
     for c in &children {
         for s in all_sessions {
-            if s.group_id.as_deref() == Some(c.id.as_str()) && s.host == c.host {
+            if s.group_id.as_deref() == Some(c.id.as_str())
+                && host_norm(s.host.as_deref()) == host_norm(c.host.as_deref())
+            {
                 total_sessions.push(*s);
             }
         }
@@ -392,9 +453,18 @@ fn emit_group_subtree(
     sort_sessions(&mut direct, opts.sort, opts.sort_ascending);
     emit_session_tree(&direct, snap, opts, depth + 1, rows, false);
 
-    if depth < 1 {
+    if group_level < 1 {
         for c in children {
-            emit_group_subtree(c, all_groups, all_sessions, snap, opts, depth + 1, rows);
+            emit_group_subtree(
+                c,
+                all_groups,
+                all_sessions,
+                snap,
+                opts,
+                depth + 1,
+                group_level + 1,
+                rows,
+            );
         }
     }
 }
@@ -459,11 +529,31 @@ fn emit_one_session(
     let subagents = s.subagents.as_deref().unwrap_or(&[]);
     let subagent_running = subagents.iter().filter(|a| a.status == "running").count();
 
+    let resolved_name = s
+        .display_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .or_else(|| {
+            let trimmed = s.name.trim();
+            (!trimmed.is_empty()).then_some(trimmed)
+        })
+        .or_else(|| {
+            std::path::Path::new(&s.cwd)
+                .file_name()
+                .and_then(|f| f.to_str())
+                .filter(|v| !v.is_empty())
+        })
+        .unwrap_or(&s.id)
+        .to_string();
+
     rows.push(SidebarRow::Session {
         id: s.id.clone(),
-        name: s.name.clone(),
+        name: resolved_name,
+        cwd: s.cwd.clone(),
         status: s.status.clone(),
         status_detail: s.status_detail.clone(),
+        harness_kind: s.harness_kind.clone(),
         harness_name: s.harness_name.clone(),
         host: s.host.clone(),
         unseen: s.unseen.unwrap_or(false),
@@ -531,12 +621,28 @@ fn matches_host(s: &Session, filter: &HostFilter) -> bool {
     }
 }
 
+fn host_norm(host: Option<&str>) -> &str {
+    host.unwrap_or("")
+}
+
 fn session_in_workspace(s: &Session, ws: &Workspace) -> bool {
-    s.host == ws.host && s.workspace_id.as_deref() == Some(ws.id.as_str())
+    if host_norm(s.host.as_deref()) != host_norm(ws.host.as_deref()) {
+        return false;
+    }
+    match s.workspace_id.as_deref().filter(|v| !v.is_empty()) {
+        Some(wid) => wid == ws.id,
+        None => ws.default.unwrap_or(false),
+    }
 }
 
 fn group_in_workspace(g: &Group, ws: &Workspace) -> bool {
-    g.host == ws.host && g.workspace_id.as_deref() == Some(ws.id.as_str())
+    if host_norm(g.host.as_deref()) != host_norm(ws.host.as_deref()) {
+        return false;
+    }
+    match g.workspace_id.as_deref().filter(|v| !v.is_empty()) {
+        Some(wid) => wid == ws.id,
+        None => ws.default.unwrap_or(false),
+    }
 }
 
 fn entity_key(host: Option<&str>, id: &str) -> String {

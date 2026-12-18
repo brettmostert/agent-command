@@ -1,10 +1,11 @@
 //! Recursive split-pane terminal layout (`PaneTree`), pane headers, and host connection overlays.
 
-use acmd_core::{PaneNode, SplitDirection, status_symbol};
+use acmd_core::{PaneNode, SplitDirection};
 use rune::tok::{Family, TextStyle};
 use rune::{Cursor, Drag, El, ImePurpose, Phase, col, el, row, spacer, text};
 use serde_json::json;
 
+use crate::marks::session_mark;
 use crate::state::UiState;
 use crate::terminal_host::TermConnection;
 use crate::terminal_view::{CellMetrics, build_terminal_grid, encode_rune_key_for_terminal};
@@ -252,13 +253,13 @@ fn render_pane_leaf(
         .map_or_else(|| short_id(session_id), ToString::to_string);
     let status = sess.map_or("idle", |s| s.status.as_str());
     let detail = sess.and_then(|s| s.status_detail.as_deref()).unwrap_or("");
+    let harness_kind = sess.map_or("", |s| s.harness_kind.as_str());
     let harness = sess.map_or("", |s| s.harness_name.as_str());
     let cwd = sess.map_or("", |s| s.cwd.as_str());
     let host = sess.and_then(|s| s.host.as_deref()).unwrap_or("");
 
     let short_sid = short_id(session_id);
     let status_color = t.status_color(status);
-    let sym = status_symbol(status);
 
     let pid_hdr = pane_id.to_string();
     let mut header = row()
@@ -282,11 +283,7 @@ fn render_pane_leaf(
                 tree.focus(&pid_hdr);
             });
         })
-        .child(
-            text(sym)
-                .font(TextStyle::new(11.5, 700.0))
-                .color(status_color),
-        )
+        .child(session_mark(harness_kind, harness, status, status_color))
         .child(
             text(&display_name)
                 .font(TextStyle::new(12.0, 650.0))
@@ -336,6 +333,7 @@ fn render_pane_leaf(
             text(abbreviate_path(cwd))
                 .font(TextStyle::new(10.5, 400.0).family(Family::Mono))
                 .color(t.text_muted)
+                .help(cwd.to_string())
                 .truncate()
                 .shrink()
                 .max_w(140.0),
@@ -362,6 +360,7 @@ fn render_pane_leaf(
             el().key(format!("pane-id-{pane_id}"))
                 .role("button")
                 .label(format!("Session ID {short_sid}"))
+                .help(format!("acmd session ID: {session_id} — click to inspect"))
                 .px(5.0)
                 .py(1.0)
                 .radius(4.0)
@@ -439,6 +438,7 @@ fn pane_btn(
     el().key(key)
         .role("button")
         .label(label)
+        .help(label)
         .size(22.0, 20.0)
         .radius(4.0)
         .center()
