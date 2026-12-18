@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.130.0](https://github.com/brettmostert/agent-command/compare/v0.129.0...v0.130.0) (2026-12-18)
+
+
+### Features
+
+* switch between git worktrees in the changes panel ([#335](https://github.com/brettmostert/agent-command/issues/335)) ([92f9bf0](https://github.com/brettmostert/agent-command/commit/92f9bf0da2a76ae85276af6b01bafa7d16017374))
+
 ## [0.129.0](https://github.com/brettmostert/agent-command/compare/v0.128.0...v0.129.0) (2026-12-11)
 
 
