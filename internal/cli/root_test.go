@@ -129,7 +129,9 @@ func TestChooseUI(t *testing.T) {
 		{"Linux with a desktop and the UI", uiEnv{goos: "linux", terminal: true, hasApp: true, display: true}, uiApp, ""},
 		{"Linux with the UI and no desktop", uiEnv{goos: "linux", terminal: true, hasApp: true}, uiTerminal, ""},
 		{"a headless Linux box", uiEnv{goos: "linux", terminal: true}, uiTerminal, ""},
-		{"Windows", uiEnv{goos: "windows", terminal: true}, uiTerminal, ""},
+		{"Windows without the app", uiEnv{goos: "windows", terminal: true}, uiTerminal, ""},
+		{"Windows with the app", uiEnv{goos: "windows", terminal: true, hasApp: true}, uiApp, ""},
+		{"Windows over SSH", uiEnv{goos: "windows", terminal: true, hasApp: true, ssh: true}, uiTerminal, ""},
 		{"no terminal", uiEnv{goos: "darwin", hasApp: true}, uiHelp, ""},
 		{"--terminal on a Mac", uiEnv{goos: "darwin", terminal: true, hasApp: true, inTerm: true}, uiTerminal, ""},
 		{"--terminal with no terminal", uiEnv{goos: "linux", inTerm: true}, "", "needs a terminal"},
@@ -165,5 +167,17 @@ func TestOpenArgs(t *testing.T) {
 		if got := strings.Join(openArgs(c.acmd, c.new), "|"); got != c.want {
 			t.Errorf("openArgs(%q, %v) = %q, want %q", c.acmd, c.new, got, c.want)
 		}
+	}
+}
+
+func TestDesktopUIName(t *testing.T) {
+	if got := desktopUIName("windows"); got != "agent-command-ui.exe" {
+		t.Errorf("windows desktopUIName = %q, want agent-command-ui.exe", got)
+	}
+	if got := desktopUIName("linux"); got != "agent-command-ui" {
+		t.Errorf("linux desktopUIName = %q, want agent-command-ui", got)
+	}
+	if got := desktopUIName("darwin"); got != "agent-command-ui" {
+		t.Errorf("darwin desktopUIName = %q, want agent-command-ui", got)
 	}
 }

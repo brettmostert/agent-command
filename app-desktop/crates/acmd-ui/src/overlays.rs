@@ -5,10 +5,13 @@ use rune::tok::{Family, TextStyle};
 use rune::{Cursor, El, ScrollSpec, col, el, row, spacer, text, text_input};
 
 use crate::inbox_view::build_inbox_view;
+use crate::remote_browser_view::build_remote_browser_view;
 use crate::reply_popup_view::build_reply_popup;
 use crate::scheduled_view::build_scheduled_view;
+use crate::settings_view::build_settings_view;
 use crate::state::UiState;
 use crate::transcript_view::build_transcript_view;
+use crate::upkeep_views::{build_onboarding_modal, build_release_notes_modal, build_report_modal};
 use crate::workflows_view::{
     build_confirm_dialog, build_fanout_modal, build_harness_picker, build_resume_browser,
 };
@@ -29,6 +32,11 @@ pub fn build_overlay(state: &UiState) -> Option<El> {
         ActiveOverlay::HarnessPicker => Some(build_harness_picker(state)),
         ActiveOverlay::FanOut => Some(build_fanout_modal(state)),
         ActiveOverlay::ResumeBrowser => Some(build_resume_browser(state)),
+        ActiveOverlay::Settings => Some(build_settings_view(state)),
+        ActiveOverlay::RemoteBrowser => Some(build_remote_browser_view(state)),
+        ActiveOverlay::Onboarding => Some(build_onboarding_modal(state)),
+        ActiveOverlay::ReleaseNotes => Some(build_release_notes_modal(state)),
+        ActiveOverlay::Report => Some(build_report_modal(state)),
         ActiveOverlay::Confirm(dlg) => Some(build_confirm_dialog(state, dlg)),
     }
 }

@@ -19,7 +19,17 @@ pub enum PaletteCommand {
     NextNeedsYou,
     OpenInbox,
     OpenScheduled,
+    OpenChanges,
+    OpenTranscript,
+    OpenNewSession,
+    OpenFanOut,
+    OpenResume,
+    OpenRemoteHosts,
     OpenSettings,
+    OpenShortcuts,
+    OpenReleaseNotes,
+    ReportBug,
+    RequestFeature,
     Quit,
 }
 
@@ -150,11 +160,81 @@ pub fn filter_palette(
         PaletteCommand::OpenScheduled,
     );
     push_action(
+        "act:changes",
+        "Views",
+        "Toggle Changes drawer",
+        Some(KeyAction::ToggleChanges),
+        PaletteCommand::OpenChanges,
+    );
+    push_action(
+        "act:transcript",
+        "Views",
+        "Open Transcript",
+        Some(KeyAction::OpenTranscript),
+        PaletteCommand::OpenTranscript,
+    );
+    push_action(
+        "act:new_session",
+        "Sessions",
+        "New session…",
+        Some(KeyAction::NewSessionPick),
+        PaletteCommand::OpenNewSession,
+    );
+    push_action(
+        "act:fanout",
+        "Sessions",
+        "New fan-out…",
+        Some(KeyAction::NewFanOut),
+        PaletteCommand::OpenFanOut,
+    );
+    push_action(
+        "act:resume",
+        "Sessions",
+        "Resume session…",
+        Some(KeyAction::ResumeSession),
+        PaletteCommand::OpenResume,
+    );
+    push_action(
+        "act:remote_hosts",
+        "Remote",
+        "Remote hosts browser",
+        Some(KeyAction::OpenRemoteHosts),
+        PaletteCommand::OpenRemoteHosts,
+    );
+    push_action(
         "act:settings",
         "App",
         "Settings…",
         Some(KeyAction::OpenSettings),
         PaletteCommand::OpenSettings,
+    );
+    push_action(
+        "act:shortcuts",
+        "App",
+        "Keyboard shortcuts…",
+        Some(KeyAction::OpenShortcuts),
+        PaletteCommand::OpenShortcuts,
+    );
+    push_action(
+        "act:release_notes",
+        "Help",
+        "Release notes",
+        None,
+        PaletteCommand::OpenReleaseNotes,
+    );
+    push_action(
+        "act:report_bug",
+        "Help",
+        "Report a bug…",
+        None,
+        PaletteCommand::ReportBug,
+    );
+    push_action(
+        "act:request_feature",
+        "Help",
+        "Request a feature…",
+        None,
+        PaletteCommand::RequestFeature,
     );
     push_action(
         "act:quit",

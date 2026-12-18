@@ -112,6 +112,38 @@ pub fn build_status_bar(state: &UiState) -> El {
 
     bar = bar
         .child(
+            el().key("status-remote-btn")
+                .role("button")
+                .label("Remote Hosts")
+                .px(6.0)
+                .py(1.0)
+                .radius(4.0)
+                .hover(t.hover)
+                .cursor(Cursor::Pointer)
+                .on_press(|ui: &mut UiState| ui.open_remote_browser(None))
+                .child(
+                    text("Remote")
+                        .font(TextStyle::new(10.5, 500.0))
+                        .color(t.text_secondary),
+                ),
+        )
+        .child(
+            el().key("status-settings-btn")
+                .role("button")
+                .label("Open Settings")
+                .px(6.0)
+                .py(1.0)
+                .radius(4.0)
+                .hover(t.hover)
+                .cursor(Cursor::Pointer)
+                .on_press(|ui: &mut UiState| ui.open_settings(acmd_core::SettingsSection::General))
+                .child(
+                    text("Settings")
+                        .font(TextStyle::new(10.5, 500.0))
+                        .color(t.text_secondary),
+                ),
+        )
+        .child(
             el().key("status-changes-btn")
                 .role("button")
                 .label("Toggle Changes panel")

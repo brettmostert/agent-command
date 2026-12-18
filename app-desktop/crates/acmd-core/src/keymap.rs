@@ -21,6 +21,20 @@ pub enum KeySection {
 
 impl KeySection {
     #[must_use]
+    pub const fn all() -> &'static [Self] {
+        &[
+            Self::AnyApp,
+            Self::App,
+            Self::Panes,
+            Self::GoTo,
+            Self::Lists,
+            Self::Inbox,
+            Self::Scheduled,
+            Self::Editing,
+        ]
+    }
+
+    #[must_use]
     pub const fn title(self) -> &'static str {
         match self {
             Self::AnyApp => "From any app",
@@ -35,7 +49,7 @@ impl KeySection {
     }
 }
 
-/// Core remappable keyboard actions.
+/// Core remappable keyboard actions (50+ actions across all 8 sections).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum KeyAction {
     // Global (any app)
@@ -52,14 +66,17 @@ pub enum KeyAction {
     ToggleSidebar,
     FocusSidebar,
     ToggleChanges,
+    OpenTranscript,
     ThemePicker,
     OpenInbox,
     OpenScheduled,
+    OpenRemoteHosts,
     OpenSettings,
     OpenShortcuts,
     OpenInEditor,
     ReadAloud,
     ToggleReplyPopup,
+    ToggleMute,
     Rename,
     Archive,
     // Panes
@@ -85,9 +102,98 @@ pub enum KeyAction {
     Session7,
     Session8,
     Session9,
+    // Lists
+    ListToggleFocus,
+    ListMarkSession,
+    ListClearMarks,
+    // Inbox
+    InboxNext,
+    InboxPrev,
+    InboxDismiss,
+    InboxToggleRead,
+    // Scheduled
+    ScheduledNewJob,
+    ScheduledRunNow,
+    // Editing
+    EditBold,
+    EditItalic,
+    EditCode,
+    EditTogglePreview,
 }
 
 impl KeyAction {
+    /// All actions in display order.
+    #[must_use]
+    pub const fn all() -> &'static [Self] {
+        &[
+            Self::GlobalReplyPopup,
+            Self::GlobalActivateApp,
+            Self::CommandPalette,
+            Self::NewSession,
+            Self::NewSessionPick,
+            Self::NewTerminal,
+            Self::NewFanOut,
+            Self::ResumeSession,
+            Self::TakeOver,
+            Self::ToggleSidebar,
+            Self::FocusSidebar,
+            Self::ToggleChanges,
+            Self::OpenTranscript,
+            Self::ThemePicker,
+            Self::OpenInbox,
+            Self::OpenScheduled,
+            Self::OpenRemoteHosts,
+            Self::OpenSettings,
+            Self::OpenShortcuts,
+            Self::OpenInEditor,
+            Self::ReadAloud,
+            Self::ToggleReplyPopup,
+            Self::ToggleMute,
+            Self::Rename,
+            Self::Archive,
+            Self::SplitRight,
+            Self::SplitDown,
+            Self::ClosePane,
+            Self::FocusLeft,
+            Self::FocusDown,
+            Self::FocusUp,
+            Self::FocusRight,
+            Self::EqualizePanes,
+            Self::SideBySide,
+            Self::NextNeedsYou,
+            Self::NextWorkspace,
+            Self::PrevWorkspace,
+            Self::Session1,
+            Self::Session2,
+            Self::Session3,
+            Self::Session4,
+            Self::Session5,
+            Self::Session6,
+            Self::Session7,
+            Self::Session8,
+            Self::Session9,
+            Self::ListToggleFocus,
+            Self::ListMarkSession,
+            Self::ListClearMarks,
+            Self::InboxNext,
+            Self::InboxPrev,
+            Self::InboxDismiss,
+            Self::InboxToggleRead,
+            Self::ScheduledNewJob,
+            Self::ScheduledRunNow,
+            Self::EditBold,
+            Self::EditItalic,
+            Self::EditCode,
+            Self::EditTogglePreview,
+        ]
+    }
+
+    /// Looks up an action by its wire ID.
+    #[must_use]
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::all().iter().copied().find(|a| a.id() == id)
+    }
+
     /// Stable wire ID matching `acmd keys` (`keys.set`).
     #[must_use]
     pub const fn id(self) -> &'static str {
@@ -104,14 +210,17 @@ impl KeyAction {
             Self::ToggleSidebar => "sidebar.toggle",
             Self::FocusSidebar => "sidebar.focus",
             Self::ToggleChanges => "changes.toggle",
+            Self::OpenTranscript => "transcript.open",
             Self::ThemePicker => "theme.picker",
             Self::OpenInbox => "inbox.open",
             Self::OpenScheduled => "scheduled.open",
+            Self::OpenRemoteHosts => "remote.hosts",
             Self::OpenSettings => "settings.open",
             Self::OpenShortcuts => "shortcuts.open",
             Self::OpenInEditor => "editor.open",
             Self::ReadAloud => "speech.toggle",
             Self::ToggleReplyPopup => "popup.toggle",
+            Self::ToggleMute => "session.mute",
             Self::Rename => "session.rename",
             Self::Archive => "session.archive",
             Self::SplitRight => "pane.split_right",
@@ -135,6 +244,19 @@ impl KeyAction {
             Self::Session7 => "goto.7",
             Self::Session8 => "goto.8",
             Self::Session9 => "goto.9",
+            Self::ListToggleFocus => "list.focus_mode",
+            Self::ListMarkSession => "list.mark",
+            Self::ListClearMarks => "list.clear_marks",
+            Self::InboxNext => "inbox.next",
+            Self::InboxPrev => "inbox.prev",
+            Self::InboxDismiss => "inbox.dismiss",
+            Self::InboxToggleRead => "inbox.read",
+            Self::ScheduledNewJob => "scheduled.new",
+            Self::ScheduledRunNow => "scheduled.run",
+            Self::EditBold => "edit.bold",
+            Self::EditItalic => "edit.italic",
+            Self::EditCode => "edit.code",
+            Self::EditTogglePreview => "edit.preview",
         }
     }
 
@@ -153,14 +275,17 @@ impl KeyAction {
             Self::ToggleSidebar => "Collapse or Expand Sidebar",
             Self::FocusSidebar => "Focus Sidebar",
             Self::ToggleChanges => "Show or Hide Changes",
+            Self::OpenTranscript => "Open Transcript",
             Self::ThemePicker => "Choose Theme…",
             Self::OpenInbox => "Inbox",
             Self::OpenScheduled => "Scheduled Jobs",
+            Self::OpenRemoteHosts => "Remote Hosts",
             Self::OpenSettings => "Settings…",
             Self::OpenShortcuts => "Keyboard Shortcuts",
             Self::OpenInEditor => "Open in Editor",
             Self::ReadAloud => "Read Aloud",
             Self::ToggleReplyPopup => "Toggle Reply Popup",
+            Self::ToggleMute => "Mute or Unmute Session",
             Self::Rename => "Rename",
             Self::Archive => "Archive",
             Self::SplitRight => "Split Right",
@@ -184,6 +309,19 @@ impl KeyAction {
             Self::Session7 => "Go to Session 7",
             Self::Session8 => "Go to Session 8",
             Self::Session9 => "Go to Session 9",
+            Self::ListToggleFocus => "Toggle Focus Mode",
+            Self::ListMarkSession => "Mark or Unmark Session",
+            Self::ListClearMarks => "Clear Marked Sessions",
+            Self::InboxNext => "Next Inbox Item",
+            Self::InboxPrev => "Previous Inbox Item",
+            Self::InboxDismiss => "Dismiss Inbox Item",
+            Self::InboxToggleRead => "Toggle Read",
+            Self::ScheduledNewJob => "New Scheduled Job",
+            Self::ScheduledRunNow => "Run Selected Job Now",
+            Self::EditBold => "Bold",
+            Self::EditItalic => "Italic",
+            Self::EditCode => "Inline Code",
+            Self::EditTogglePreview => "Toggle Write / Preview",
         }
     }
 
@@ -212,6 +350,16 @@ impl KeyAction {
             | Self::Session7
             | Self::Session8
             | Self::Session9 => KeySection::GoTo,
+            Self::ListToggleFocus | Self::ListMarkSession | Self::ListClearMarks => {
+                KeySection::Lists
+            }
+            Self::InboxNext | Self::InboxPrev | Self::InboxDismiss | Self::InboxToggleRead => {
+                KeySection::Inbox
+            }
+            Self::ScheduledNewJob | Self::ScheduledRunNow => KeySection::Scheduled,
+            Self::EditBold | Self::EditItalic | Self::EditCode | Self::EditTogglePreview => {
+                KeySection::Editing
+            }
             _ => KeySection::App,
         }
     }
@@ -292,6 +440,58 @@ impl KeyCombo {
             parts.join("+")
         }
     }
+
+    /// Formats the combo in canonical wire form (`cmd+shift+p` / `ctrl+shift+p`).
+    #[must_use]
+    pub fn wire_string(&self) -> String {
+        let mut parts = Vec::new();
+        if self.ctrl {
+            parts.push("ctrl");
+        }
+        if self.alt {
+            parts.push("alt");
+        }
+        if self.shift {
+            parts.push("shift");
+        }
+        if self.cmd {
+            parts.push("cmd");
+        }
+        let lower = self.key.to_ascii_lowercase();
+        parts.push(&lower);
+        parts.join("+")
+    }
+
+    /// Parses canonical wire notation such as `"cmd+shift+p"` or `"ctrl+alt+r"`.
+    #[must_use]
+    pub fn parse_wire(raw: &str) -> Option<Self> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let mut combo = Self {
+            key: String::new(),
+            cmd: false,
+            ctrl: false,
+            alt: false,
+            shift: false,
+        };
+        for part in trimmed.split('+') {
+            match part.trim().to_ascii_lowercase().as_str() {
+                "cmd" | "command" | "meta" | "super" => combo.cmd = true,
+                "ctrl" | "control" => combo.ctrl = true,
+                "alt" | "opt" | "option" => combo.alt = true,
+                "shift" => combo.shift = true,
+                "" => {}
+                other => combo.key = other.to_string(),
+            }
+        }
+        if combo.key.is_empty() {
+            None
+        } else {
+            Some(combo)
+        }
+    }
 }
 
 /// Complete keymap with defaults and user overrides.
@@ -306,6 +506,16 @@ impl Keymap {
     #[must_use]
     pub fn defaults(macos: bool) -> Self {
         let mut b = BTreeMap::new();
+        b.insert(
+            KeyAction::GlobalReplyPopup,
+            vec![KeyCombo {
+                key: "space".to_string(),
+                cmd: macos,
+                ctrl: !macos,
+                alt: true,
+                shift: false,
+            }],
+        );
         b.insert(
             KeyAction::CommandPalette,
             vec![KeyCombo {
@@ -327,7 +537,31 @@ impl Keymap {
             }],
         );
         b.insert(KeyAction::NewSession, vec![KeyCombo::primary("n", macos)]);
+        b.insert(
+            KeyAction::NewSessionPick,
+            vec![KeyCombo::primary_shift("n", macos)],
+        );
         b.insert(KeyAction::NewTerminal, vec![KeyCombo::primary("t", macos)]);
+        b.insert(
+            KeyAction::NewFanOut,
+            vec![KeyCombo {
+                key: "f".to_string(),
+                cmd: macos,
+                ctrl: !macos,
+                alt: false,
+                shift: true,
+            }],
+        );
+        b.insert(
+            KeyAction::ResumeSession,
+            vec![KeyCombo {
+                key: "r".to_string(),
+                cmd: macos,
+                ctrl: !macos,
+                alt: false,
+                shift: true,
+            }],
+        );
         b.insert(
             KeyAction::ToggleSidebar,
             vec![KeyCombo::primary("b", macos)],
@@ -340,6 +574,16 @@ impl Keymap {
             KeyAction::ToggleChanges,
             vec![KeyCombo {
                 key: "g".to_string(),
+                cmd: macos,
+                ctrl: !macos,
+                alt: false,
+                shift: true,
+            }],
+        );
+        b.insert(
+            KeyAction::OpenTranscript,
+            vec![KeyCombo {
+                key: "l".to_string(),
                 cmd: macos,
                 ctrl: !macos,
                 alt: false,
@@ -366,10 +610,41 @@ impl Keymap {
                 shift: true,
             }],
         );
+        b.insert(
+            KeyAction::OpenRemoteHosts,
+            vec![KeyCombo {
+                key: "h".to_string(),
+                cmd: macos,
+                ctrl: !macos,
+                alt: false,
+                shift: true,
+            }],
+        );
         b.insert(KeyAction::OpenSettings, vec![KeyCombo::primary(",", macos)]);
         b.insert(
             KeyAction::OpenShortcuts,
             vec![KeyCombo::primary("/", macos)],
+        );
+        b.insert(KeyAction::OpenInEditor, vec![KeyCombo::primary("o", macos)]);
+        b.insert(
+            KeyAction::ReadAloud,
+            vec![KeyCombo {
+                key: "s".to_string(),
+                cmd: macos,
+                ctrl: !macos,
+                alt: false,
+                shift: true,
+            }],
+        );
+        b.insert(
+            KeyAction::ToggleMute,
+            vec![KeyCombo {
+                key: "m".to_string(),
+                cmd: macos,
+                ctrl: !macos,
+                alt: false,
+                shift: true,
+            }],
         );
         b.insert(
             KeyAction::SplitRight,
@@ -400,7 +675,35 @@ impl Keymap {
                 shift: true,
             }],
         );
+        for (i, action) in [
+            KeyAction::Session1,
+            KeyAction::Session2,
+            KeyAction::Session3,
+            KeyAction::Session4,
+            KeyAction::Session5,
+            KeyAction::Session6,
+            KeyAction::Session7,
+            KeyAction::Session8,
+            KeyAction::Session9,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            b.insert(action, vec![KeyCombo::primary(&(i + 1).to_string(), macos)]);
+        }
+        b.insert(KeyAction::EditBold, vec![KeyCombo::primary("b", macos)]);
+        b.insert(KeyAction::EditItalic, vec![KeyCombo::primary("i", macos)]);
+        b.insert(KeyAction::EditCode, vec![KeyCombo::primary("e", macos)]);
+        b.insert(
+            KeyAction::EditTogglePreview,
+            vec![KeyCombo::primary_shift("v", macos)],
+        );
         Self { macos, bindings: b }
+    }
+
+    #[must_use]
+    pub const fn is_macos(&self) -> bool {
+        self.macos
     }
 
     /// Resolves a pressed `KeyCombo` to the first matching `KeyAction`.
@@ -422,23 +725,205 @@ impl Keymap {
             .map(|c| c.display(self.macos))
     }
 
-    /// Replaces the bindings for `action` and returns any other actions that now clash.
-    pub fn set_bindings(&mut self, action: KeyAction, combos: Vec<KeyCombo>) -> Vec<KeyAction> {
-        self.bindings.insert(action, combos.clone());
+    /// Returns all combos currently bound to `action`.
+    #[must_use]
+    pub fn bindings_for(&self, action: KeyAction) -> &[KeyCombo] {
+        self.bindings.get(&action).map_or(&[], Vec::as_slice)
+    }
+
+    /// Returns true if `action`'s bindings differ from the platform default.
+    #[must_use]
+    pub fn is_custom(&self, action: KeyAction) -> bool {
+        let defaults = Self::defaults(self.macos);
+        self.bindings_for(action) != defaults.bindings_for(action)
+    }
+
+    /// Returns any other actions currently bound to `combo` (within overlapping scopes).
+    #[must_use]
+    pub fn find_clashes(&self, action: KeyAction, combo: &KeyCombo) -> Vec<KeyAction> {
+        let norm = normalize(combo);
         let mut clashes = Vec::new();
         for (&other, other_combos) in &self.bindings {
             if other == action {
                 continue;
             }
-            if combos
-                .iter()
-                .any(|c| other_combos.iter().any(|oc| normalize(c) == normalize(oc)))
-            {
+            if !sections_can_clash(action.section(), other.section()) {
+                continue;
+            }
+            if other_combos.iter().any(|oc| normalize(oc) == norm) {
                 clashes.push(other);
             }
         }
         clashes
     }
+
+    /// Replaces the bindings for `action` and returns any other actions that now clash.
+    pub fn set_bindings(&mut self, action: KeyAction, combos: Vec<KeyCombo>) -> Vec<KeyAction> {
+        if combos.is_empty() {
+            self.bindings.remove(&action);
+            return Vec::new();
+        }
+        self.bindings.insert(action, combos.clone());
+        let mut clashes = Vec::new();
+        for combo in &combos {
+            for other in self.find_clashes(action, combo) {
+                if !clashes.contains(&other) {
+                    clashes.push(other);
+                }
+            }
+        }
+        clashes
+    }
+
+    /// Clears all bindings for `action`.
+    pub fn clear_action(&mut self, action: KeyAction) {
+        self.bindings.remove(&action);
+    }
+
+    /// Resets `action` back to its platform default.
+    pub fn reset_action(&mut self, action: KeyAction) {
+        let defaults = Self::defaults(self.macos);
+        match defaults.bindings.get(&action) {
+            Some(combos) => {
+                self.bindings.insert(action, combos.clone());
+            }
+            None => {
+                self.bindings.remove(&action);
+            }
+        }
+    }
+
+    /// Resets every action back to platform defaults.
+    pub fn reset_all(&mut self) {
+        *self = Self::defaults(self.macos);
+    }
+
+    /// Serializes the keymap to the wire format accepted by `keys.set`.
+    #[must_use]
+    pub fn to_wire_map(&self) -> serde_json::Value {
+        let mut obj = serde_json::Map::new();
+        for &action in KeyAction::all() {
+            let list: Vec<serde_json::Value> = self
+                .bindings_for(action)
+                .iter()
+                .map(|c| serde_json::Value::String(c.wire_string()))
+                .collect();
+            obj.insert(action.id().to_string(), serde_json::Value::Array(list));
+        }
+        serde_json::Value::Object(obj)
+    }
+
+    /// Applies overrides loaded from the daemon's `keys` op.
+    pub fn apply_wire_map(&mut self, value: &serde_json::Value) {
+        let Some(obj) = value.as_object() else {
+            return;
+        };
+        for (id, raw) in obj {
+            let Some(action) = KeyAction::from_id(id) else {
+                continue;
+            };
+            let Some(arr) = raw.as_array() else {
+                continue;
+            };
+            let combos: Vec<KeyCombo> = arr
+                .iter()
+                .filter_map(|v| v.as_str().and_then(KeyCombo::parse_wire))
+                .collect();
+            if combos.is_empty() {
+                self.bindings.remove(&action);
+            } else {
+                self.bindings.insert(action, combos);
+            }
+        }
+    }
+}
+
+/// State for the Keyboard Shortcuts editor inside Settings.
+#[derive(Debug, Clone, Default)]
+pub struct ShortcutsEditorState {
+    pub query: String,
+    pub recording: Option<KeyAction>,
+    pub clash: Option<ShortcutClash>,
+}
+
+/// Active clash surfaced when recording a shortcut already bound elsewhere.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShortcutClash {
+    pub action: KeyAction,
+    pub combo: KeyCombo,
+    pub others: Vec<KeyAction>,
+}
+
+impl ShortcutsEditorState {
+    /// Records `combo` for the currently recording action, flagging any clashes.
+    /// Returns `true` if the keymap changed immediately (no clash).
+    pub fn record(&mut self, keymap: &mut Keymap, combo: KeyCombo) -> bool {
+        let Some(action) = self.recording else {
+            return false;
+        };
+        let others = keymap.find_clashes(action, &combo);
+        if others.is_empty() {
+            keymap.set_bindings(action, vec![combo]);
+            self.recording = None;
+            self.clash = None;
+            true
+        } else {
+            self.clash = Some(ShortcutClash {
+                action,
+                combo,
+                others,
+            });
+            false
+        }
+    }
+
+    /// Resolves a pending clash by unbinding the clashing actions and applying the new combo.
+    pub fn replace_clash(&mut self, keymap: &mut Keymap) -> bool {
+        let Some(clash) = self.clash.take() else {
+            return false;
+        };
+        for other in clash.others {
+            keymap.clear_action(other);
+        }
+        keymap.set_bindings(clash.action, vec![clash.combo]);
+        self.recording = None;
+        true
+    }
+
+    /// Returns actions matching `self.query` in display order.
+    #[must_use]
+    pub fn filtered_actions(&self, keymap: &Keymap) -> Vec<KeyAction> {
+        let q = self.query.trim().to_ascii_lowercase();
+        KeyAction::all()
+            .iter()
+            .copied()
+            .filter(|&a| {
+                if q.is_empty() {
+                    return true;
+                }
+                a.label().to_ascii_lowercase().contains(&q)
+                    || a.id().to_ascii_lowercase().contains(&q)
+                    || a.section().title().to_ascii_lowercase().contains(&q)
+                    || keymap
+                        .shortcut_label(a)
+                        .is_some_and(|s| s.to_ascii_lowercase().contains(&q))
+            })
+            .collect()
+    }
+}
+
+fn sections_can_clash(a: KeySection, b: KeySection) -> bool {
+    if a == b {
+        return true;
+    }
+    // Editing and modal-specific shortcuts only clash within their own context or with global/app.
+    matches!(
+        (a, b),
+        (
+            KeySection::AnyApp | KeySection::App | KeySection::Panes | KeySection::GoTo,
+            KeySection::AnyApp | KeySection::App | KeySection::Panes | KeySection::GoTo
+        )
+    )
 }
 
 fn normalize(c: &KeyCombo) -> KeyCombo {
@@ -457,6 +942,7 @@ mod tests {
 
     #[test]
     fn resolves_platform_shortcuts_and_detects_clashes() {
+        assert!(KeyAction::all().len() >= 50);
         let mac = Keymap::defaults(true);
         assert_eq!(
             mac.shortcut_label(KeyAction::CommandPalette).as_deref(),
@@ -489,5 +975,48 @@ mod tests {
             }],
         );
         assert_eq!(clashes, vec![KeyAction::CommandPalette]);
+    }
+
+    #[test]
+    fn editor_records_detects_clash_replaces_and_round_trips_wire_map() {
+        let mut map = Keymap::defaults(true);
+        let mut editor = ShortcutsEditorState {
+            recording: Some(KeyAction::ThemePicker),
+            ..Default::default()
+        };
+
+        // Recording a clashing combo keeps the clash pending until confirmed.
+        let clash_combo = KeyCombo {
+            key: "p".to_string(),
+            cmd: true,
+            ctrl: false,
+            alt: false,
+            shift: true,
+        };
+        assert!(!editor.record(&mut map, clash_combo.clone()));
+        assert_eq!(
+            editor.clash.as_ref().map(|c| c.others.clone()),
+            Some(vec![KeyAction::CommandPalette])
+        );
+
+        // Replacing clears CommandPalette and binds ThemePicker.
+        assert!(editor.replace_clash(&mut map));
+        assert!(map.bindings_for(KeyAction::CommandPalette).is_empty());
+        assert_eq!(map.bindings_for(KeyAction::ThemePicker), &[clash_combo]);
+        assert!(map.is_custom(KeyAction::ThemePicker));
+
+        // Wire round-trip preserves customized bindings.
+        let wire = map.to_wire_map();
+        let mut restored = Keymap::defaults(true);
+        restored.apply_wire_map(&wire);
+        assert!(restored.bindings_for(KeyAction::CommandPalette).is_empty());
+        assert_eq!(
+            restored.shortcut_label(KeyAction::ThemePicker).as_deref(),
+            Some("⇧⌘P")
+        );
+
+        // Reset restores defaults.
+        restored.reset_all();
+        assert!(!restored.is_custom(KeyAction::ThemePicker));
     }
 }

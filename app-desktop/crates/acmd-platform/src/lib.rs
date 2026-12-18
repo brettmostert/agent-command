@@ -1,10 +1,20 @@
 //! Thin OS capability metadata and platform abstractions (tray, notifications,
 //! Reply Popup overlay support, presence tracking, global hotkeys, Open at Login).
 
+pub mod app_log;
+pub mod autostart;
 pub mod notifications;
 pub mod presence;
 pub mod tray;
+pub mod upgrade;
 
+pub use app_log::{
+    APP_LOG_KEEP_DAYS, APP_LOG_MAX_BYTES, app_log_path, append_log_line, format_day,
+    remove_old_logs, rotate_app_log, utc_day_number,
+};
+pub use autostart::{
+    format_linux_desktop_entry, linux_autostart_path, set_linux_autostart, set_open_at_login,
+};
 pub use notifications::{
     AlertUrgency, NotificationButton, NotificationOp, NotificationRouter, PendingNotification,
 };
@@ -12,6 +22,10 @@ pub use presence::{HEARTBEAT_INTERVAL, IDLE_THRESHOLD, PresenceTracker};
 pub use tray::{
     TRAY_ACT_INBOX, TRAY_ACT_NEW_SESSION, TRAY_ACT_OPEN, TRAY_ACT_QUIT, TRAY_ACT_REPLY_POPUP,
     TRAY_ACT_THEME_PICKER, TrayEntry, build_tray_entries, render_tray_icon_rgba,
+};
+pub use upgrade::{
+    HOMEBREW_ACMD, HOMEBREW_BIN, HOMEBREW_FORMULA, UpgradePlan, detect_upgrade_plan,
+    execute_upgrade, last_lines,
 };
 
 /// Primary shortcut modifier convention for the current OS.

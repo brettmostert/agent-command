@@ -6,18 +6,24 @@ use std::thread;
 use std::time::Instant;
 
 use acmd_core::{
-    ActiveOverlay, AppState, ConfirmDialog, ConnectionState, DesktopPrefs, DiffCompare,
-    FocusDirection, InboxFilter, KeyAction, PaletteCommand, PopupOpens, PopupStyle, SidebarSort,
-    SidebarViewMode, SplitDirection, TranscriptState, filter_palette, next_inbox_selection,
-    visible_inbox_items,
+    AcmdUpgradeState, ActiveOverlay, AppState, ConfirmDialog, ConnectionState, DesktopPrefs,
+    DiffCompare, FocusDirection, HEALTH_ACMD_OLDER, HEALTH_SETUP_REFRESH, InboxFilter, KeyAction,
+    KeyCombo, PaletteCommand, PopupOpens, PopupStyle, ReleaseChange, ReleaseEntry, ReportDraft,
+    ReportKind, SettingsSection, SidebarSort, SidebarViewMode, SplitDirection, TranscriptState,
+    filter_palette, next_inbox_selection, visible_inbox_items,
 };
 use acmd_ipc::{DaemonClient, Paths};
-use acmd_platform::PresenceTracker;
+use acmd_platform::{
+    HOMEBREW_BIN, PresenceTracker, UpgradePlan, detect_upgrade_plan, execute_upgrade,
+    set_open_at_login,
+};
 use acmd_vt::{RenderSnapshot, RenderState, Terminal, ThemePalette};
 use acmd_wire::{
-    ChangedFile, Diff, DiffLine, Entry, Form, Group, Harness, Hunk, InboxItem, Job, JobCheck,
-    JobRun, JobRunPage, Session, Snapshot, SpeechState, Subagent, Transcript, WakeState, Workspace,
-    is_mutation,
+    ChangedFile, ConfigState, Diff, DiffLine, Entry, Form, Group, Harness, Health, HealthFix, Hunk,
+    InboxItem, InitResult, Job, JobCheck, JobRun, JobRunPage, RemoteBrowse, RemoteClient,
+    RemoteConnection, RemoteHost, RemoteIdentity, RemoteRequest, RemoteStatus, ReportDetails,
+    ReportPage, Session, Snapshot, SpeechState, Subagent, TailscalePeer, TailscaleStatus,
+    Transcript, WakeState, WebStatus, Workspace, is_mutation,
 };
 use rune::{AppHandle, TextEdit};
 use serde_json::json;
@@ -57,6 +63,17 @@ pub struct UiState {
     pub resume_search_edit: TextEdit,
     pub resume_uuid_edit: TextEdit,
     pub rename_edit: TextEdit,
+    pub settings_wt_folder_edit: TextEdit,
+    pub settings_wt_setup_edit: TextEdit,
+    pub settings_editor_cmd_edit: TextEdit,
+    pub settings_host_listen_edit: TextEdit,
+    pub settings_web_port_edit: TextEdit,
+    pub remote_host_name_edit: TextEdit,
+    pub remote_host_addr_edit: TextEdit,
+    pub remote_browser_search_edit: TextEdit,
+    pub shortcuts_search_edit: TextEdit,
+    pub report_title_edit: TextEdit,
+    pub report_desc_edit: TextEdit,
     pub socket_display: String,
     pub toast: Option<String>,
     pub demo_mode: bool,
@@ -119,6 +136,17 @@ impl UiState {
             resume_search_edit: TextEdit::default(),
             resume_uuid_edit: TextEdit::default(),
             rename_edit: TextEdit::default(),
+            settings_wt_folder_edit: TextEdit::default(),
+            settings_wt_setup_edit: TextEdit::default(),
+            settings_editor_cmd_edit: TextEdit::default(),
+            settings_host_listen_edit: TextEdit::default(),
+            settings_web_port_edit: TextEdit::default(),
+            remote_host_name_edit: TextEdit::default(),
+            remote_host_addr_edit: TextEdit::default(),
+            remote_browser_search_edit: TextEdit::default(),
+            shortcuts_search_edit: TextEdit::default(),
+            report_title_edit: TextEdit::default(),
+            report_desc_edit: TextEdit::default(),
             socket_display,
             toast: None,
             demo_mode: false,
@@ -388,6 +416,851 @@ impl UiState {
             muted_groups,
             |sid| popup.suppresses_banner(sid, Some(snap)),
         );
+
+        self.consider_health_background_actions();
+    }
+
+    // ── Phase 5: Settings, Remote, Shortcuts & Upkeep ──────────────────────────
+
+    /// Opens the dedicated Settings overlay at `section` and refreshes daemon config/remote state.
+    pub fn open_settings(&mut self, section: SettingsSection) {
+        self.app.settings.section = section;
+        self.app.overlay = ActiveOverlay::Settings;
+        self.sync_settings_editors();
+        self.refresh_settings();
+        if section == SettingsSection::Remote {
+            self.refresh_remote_settings();
+        }
+    }
+
+    /// Switches the active Settings sidebar section.
+    pub fn select_settings_section(&mut self, section: SettingsSection) {
+        self.app.settings.section = section;
+        if section == SettingsSection::Remote {
+            self.refresh_remote_settings();
+        }
+    }
+
+    /// Targets either this machine (`None`) or a connected Remote host (`Some(name)`).
+    pub fn set_settings_target_host(&mut self, host: Option<String>) {
+        self.app.settings.target_host = host;
+        self.app.settings.error = None;
+        self.app.settings.refused = None;
+        self.refresh_settings();
+    }
+
+    /// Syncs Settings text inputs from `self.app.settings`.
+    pub fn sync_settings_editors(&mut self) {
+        self.settings_wt_folder_edit = TextEdit::new(&self.app.settings.worktrees_folder_draft);
+        self.settings_wt_setup_edit = TextEdit::new(&self.app.settings.worktrees_setup_draft);
+        self.settings_editor_cmd_edit = TextEdit::new(&self.app.settings.editor_command_draft);
+        self.settings_host_listen_edit = TextEdit::new(&self.app.settings.host_listen_draft);
+        self.settings_web_port_edit = TextEdit::new(&self.app.settings.web_port_draft);
+    }
+
+    /// Loads `config.get` (or `remote.config.get`) from the daemon.
+    pub fn refresh_settings(&mut self) {
+        if self.demo_mode || rune::is_headless() {
+            self.app.settings.loaded = true;
+            self.app.settings.sync_drafts();
+            self.sync_settings_editors();
+            return;
+        }
+        let Some(client) = self.daemon_client.clone() else {
+            return;
+        };
+        let Some(handle) = self.handle.clone() else {
+            return;
+        };
+        let target = self.app.settings.target_host.clone();
+        thread::spawn(move || {
+            let res: Result<ConfigState, _> = match target {
+                Some(host) => {
+                    client.call("remote.config.get", Some(&json!({ "host": host })), None)
+                }
+                None => client.call("config.get", Some(&json!({})), None),
+            };
+            handle.update(move |ui, _| match res {
+                Ok(cfg) => {
+                    ui.app.settings.apply_config(cfg);
+                    ui.sync_settings_editors();
+                }
+                Err(e) => {
+                    ui.app.settings.error = Some(e.to_string());
+                }
+            });
+        });
+    }
+
+    /// Saves a single daemon setting with optimistic concurrency conflict detection.
+    pub fn set_daemon_setting(&mut self, key: &str, value: serde_json::Value) {
+        let key_owned = key.to_string();
+        if self.demo_mode {
+            self.apply_demo_setting(&key_owned, &value);
+            self.toast = Some(format!("Demo: saved {key_owned}"));
+            return;
+        }
+        let (op, body) = self
+            .app
+            .settings
+            .build_set_request(key, value.clone(), false);
+        self.dispatch_setting_write(op, body, key_owned, value);
+    }
+
+    /// Retries a version-conflicted setting write using the "Use Mine" override.
+    pub fn retry_setting_use_mine(&mut self) {
+        let Some((op, body)) = self.app.settings.take_use_mine_request() else {
+            return;
+        };
+        let key = self.app.settings.busy_key.clone().unwrap_or_default();
+        if self.demo_mode {
+            self.app.settings.busy_key = None;
+            self.toast = Some(format!("Demo: overrode {key}"));
+            return;
+        }
+        self.dispatch_setting_write(op, body, key, serde_json::Value::Null);
+    }
+
+    fn dispatch_setting_write(
+        &mut self,
+        op: &'static str,
+        body: serde_json::Value,
+        key: String,
+        value: serde_json::Value,
+    ) {
+        let Some(client) = self.daemon_client.clone() else {
+            return;
+        };
+        let Some(handle) = self.handle.clone() else {
+            return;
+        };
+        self.app.settings.busy_key = Some(key.clone());
+        self.app.settings.error = None;
+        self.app.settings.refused = None;
+
+        thread::spawn(move || {
+            let res: Result<ConfigState, _> = client.call(op, Some(&body), None);
+            handle.update(move |ui, _| {
+                ui.app.settings.busy_key = None;
+                match res {
+                    Ok(cfg) => {
+                        ui.app.settings.apply_config(cfg);
+                        ui.sync_settings_editors();
+                        ui.toast = Some(format!("Saved {key}"));
+                    }
+                    Err(e) => {
+                        let msg = e.to_string();
+                        if msg.to_ascii_lowercase().contains("changed")
+                            || msg.to_ascii_lowercase().contains("conflict")
+                        {
+                            ui.app.settings.record_conflict(key, value, msg);
+                        } else {
+                            ui.app.settings.error = Some(msg);
+                        }
+                    }
+                }
+            });
+        });
+    }
+
+    fn apply_demo_setting(&mut self, key: &str, value: &serde_json::Value) {
+        let v = &mut self.app.settings.values;
+        match key {
+            "agent_remote_control" => {
+                if let Some(b) = value.as_bool() {
+                    v.agent_remote_control = b;
+                }
+            }
+            "notify.enabled" => {
+                if let Some(b) = value.as_bool() {
+                    v.notify_enabled = b;
+                }
+            }
+            "notify.on_waiting" => {
+                if let Some(b) = value.as_bool() {
+                    v.notify_on_waiting = b;
+                }
+            }
+            "notify.on_error" => {
+                if let Some(b) = value.as_bool() {
+                    v.notify_on_error = b;
+                }
+            }
+            "notify.on_done" => {
+                if let Some(b) = value.as_bool() {
+                    v.notify_on_done = b;
+                }
+            }
+            "notify.on_paused" => {
+                if let Some(b) = value.as_bool() {
+                    v.notify_on_paused = b;
+                }
+            }
+            "archive.clear_after" => {
+                if let Some(s) = value.as_str() {
+                    v.archive_clear_after = s.to_string();
+                }
+            }
+            "worktrees.folder" => {
+                if let Some(s) = value.as_str() {
+                    v.worktrees_folder = s.to_string();
+                }
+            }
+            "worktrees.setup" => {
+                if let Some(s) = value.as_str() {
+                    v.worktrees_setup = s.to_string();
+                }
+            }
+            "speech.speed" => {
+                if let Some(n) = value.as_f64() {
+                    v.speech_speed = n;
+                    self.app.speech.set_speed(n as f32);
+                }
+            }
+            "editor.preset" => {
+                if let Some(s) = value.as_str() {
+                    v.editor_preset = s.to_string();
+                }
+            }
+            "editor.run_in" => {
+                if let Some(s) = value.as_str() {
+                    v.editor_run_in = s.to_string();
+                }
+            }
+            "web.enabled" => {
+                if let Some(b) = value.as_bool() {
+                    v.web_enabled = b;
+                    if let Some(snap) = &mut self.app.snapshot
+                        && let Some(web) = &mut snap.web
+                    {
+                        web.enabled = b;
+                    }
+                }
+            }
+            "web.port" => {
+                if let Some(n) = value.as_i64() {
+                    v.web_port = n;
+                }
+            }
+            "remote.new_sessions_remote" => {
+                if let Some(b) = value.as_bool() {
+                    v.new_sessions_remote = b;
+                }
+            }
+            "remote.host.listen" => {
+                if let Some(s) = value.as_str() {
+                    v.host_listen = s.to_string();
+                }
+            }
+            _ => {}
+        }
+        self.app.settings.sync_drafts();
+    }
+
+    /// Toggles OS Open at Login and persists the preference.
+    pub fn toggle_open_at_login(&mut self) {
+        let next = !self.app.prefs.open_at_login;
+        if !self.demo_mode
+            && !rune::is_headless()
+            && let Err(e) = set_open_at_login(next)
+        {
+            self.toast = Some(format!("Open at login failed: {e}"));
+            return;
+        }
+        self.app.prefs.open_at_login = next;
+        self.save_prefs();
+    }
+
+    /// Toggles system tray / menu bar visibility preference.
+    pub fn toggle_tray_enabled(&mut self) {
+        self.app.prefs.tray_enabled = !self.app.prefs.tray_enabled;
+        self.save_prefs();
+    }
+
+    /// Toggles automatic Release Notes popup after updates.
+    pub fn toggle_show_release_notes(&mut self) {
+        self.app.prefs.show_release_notes_after_updates =
+            !self.app.prefs.show_release_notes_after_updates;
+        self.save_prefs();
+    }
+
+    /// Adjusts terminal font size by `delta` within 9..=24 pt.
+    pub fn adjust_font_size(&mut self, delta: f32) {
+        let next = (self.app.prefs.font_size + delta).clamp(9.0, 24.0);
+        self.set_font_size(next);
+    }
+
+    /// Sets terminal font size directly and persists preferences.
+    pub fn set_font_size(&mut self, size: f32) {
+        self.app.prefs.font_size = size.clamp(9.0, 24.0);
+        self.save_prefs();
+    }
+
+    /// Restores all dismissed health warnings via `health.restore`.
+    pub fn restore_dismissed_warnings(&mut self) {
+        let cid = self.client_id_string();
+        self.send_daemon_op("health.restore", json!({ "client_id": cid }));
+        if self.demo_mode
+            && let Some(snap) = &mut self.app.snapshot
+        {
+            snap.dismissed = Some(Vec::new());
+        }
+    }
+
+    /// Loads Remote identity, pending pairing requests, authorized clients, and Tailscale peers.
+    pub fn refresh_remote_settings(&mut self) {
+        if self.demo_mode || rune::is_headless() {
+            return;
+        }
+        let Some(client) = self.daemon_client.clone() else {
+            return;
+        };
+        let Some(handle) = self.handle.clone() else {
+            return;
+        };
+        thread::spawn(move || {
+            let id: Option<RemoteIdentity> =
+                client.call("remote.identity", Some(&json!({})), None).ok();
+            let reqs: Vec<RemoteRequest> = client
+                .call("remote.requests", Some(&json!({})), None)
+                .unwrap_or_default();
+            let clients: Vec<RemoteClient> = client
+                .call("remote.clients", Some(&json!({})), None)
+                .unwrap_or_default();
+            let peers: Vec<TailscalePeer> = client
+                .call("remote.tailscale.peers", Some(&json!({})), None)
+                .unwrap_or_default();
+            handle.update(move |ui, _| {
+                if id.is_some() {
+                    ui.app.remote_settings.identity = id;
+                }
+                ui.app.remote_settings.pending_requests = reqs;
+                ui.app.remote_settings.authorized_clients = clients;
+                ui.app.remote_settings.tailscale_peers = peers;
+            });
+        });
+    }
+
+    /// Toggles Remote hosting via `remote.hosting`.
+    pub fn toggle_remote_hosting(&mut self) {
+        let cur = self
+            .app
+            .snapshot
+            .as_ref()
+            .and_then(|s| s.remote.as_ref())
+            .map_or(self.app.settings.values.host_enabled, |r| r.enabled);
+        let next = !cur;
+        self.send_daemon_op("remote.hosting", json!({ "enabled": next }));
+        if self.demo_mode {
+            self.app.settings.values.host_enabled = next;
+            if let Some(snap) = &mut self.app.snapshot
+                && let Some(rem) = &mut snap.remote
+            {
+                rem.enabled = next;
+            }
+        }
+    }
+
+    /// Approves a pending Remote client pairing request.
+    pub fn approve_remote_request(&mut self, id: &str) {
+        self.send_daemon_op("remote.approve", json!({ "id": id, "scope": "act" }));
+        if self.demo_mode
+            && let Some(idx) = self
+                .app
+                .remote_settings
+                .pending_requests
+                .iter()
+                .position(|r| r.id == id)
+        {
+            let req = self.app.remote_settings.pending_requests.remove(idx);
+            self.app
+                .remote_settings
+                .authorized_clients
+                .push(RemoteClient {
+                    name: req.common_name.unwrap_or(req.addr),
+                    fingerprint: req.fingerprint,
+                    scope: Some("act".to_string()),
+                    ..RemoteClient::default()
+                });
+        }
+    }
+
+    /// Denies a pending Remote client pairing request.
+    pub fn deny_remote_request(&mut self, id: &str) {
+        self.send_daemon_op("remote.deny", json!({ "id": id }));
+        if self.demo_mode {
+            self.app
+                .remote_settings
+                .pending_requests
+                .retain(|r| r.id != id);
+        }
+    }
+
+    /// Cycles the authorization scope (`read` / `act` / `admin`) for a Remote client.
+    pub fn set_remote_client_scope(&mut self, fingerprint: &str, scope: &str) {
+        self.send_daemon_op(
+            "remote.scope",
+            json!({ "fingerprint": fingerprint, "scope": scope }),
+        );
+        if self.demo_mode
+            && let Some(c) = self
+                .app
+                .remote_settings
+                .authorized_clients
+                .iter_mut()
+                .find(|c| c.fingerprint == fingerprint)
+        {
+            c.scope = Some(scope.to_string());
+        }
+    }
+
+    /// Revokes an authorized Remote client certificate.
+    pub fn revoke_remote_client(&mut self, fingerprint: &str) {
+        self.send_daemon_op("remote.revoke", json!({ "fingerprint": fingerprint }));
+        if self.demo_mode {
+            self.app
+                .remote_settings
+                .authorized_clients
+                .retain(|c| c.fingerprint != fingerprint);
+        }
+    }
+
+    /// Enables or logs out Tailscale integration.
+    pub fn toggle_tailscale(&mut self) {
+        let enabled = self
+            .app
+            .snapshot
+            .as_ref()
+            .and_then(|s| s.tailscale.as_ref())
+            .is_some_and(|t| t.enabled);
+        if enabled {
+            self.send_daemon_op("remote.tailscale.logout", json!({}));
+        } else {
+            self.send_daemon_op("remote.tailscale.enable", json!({ "enabled": true }));
+        }
+        if self.demo_mode
+            && let Some(snap) = &mut self.app.snapshot
+            && let Some(ts) = &mut snap.tailscale
+        {
+            ts.enabled = !enabled;
+            ts.state = if ts.enabled {
+                "Running".to_string()
+            } else {
+                "Stopped".to_string()
+            };
+        }
+    }
+
+    /// Refreshes Tailscale peer discovery.
+    pub fn refresh_tailscale_peers(&mut self) {
+        self.refresh_remote_settings();
+        self.toast = Some("Refreshed Tailscale peers".to_string());
+    }
+
+    /// Adds a discovered Tailscale peer as a Known Remote Host.
+    pub fn add_tailscale_peer(&mut self, peer: &str, name: &str) {
+        self.send_daemon_op(
+            "remote.tailscale.add",
+            json!({ "peer": peer, "name": name }),
+        );
+        if self.demo_mode
+            && let Some(p) = self
+                .app
+                .remote_settings
+                .tailscale_peers
+                .iter_mut()
+                .find(|p| p.machine == peer)
+        {
+            p.known = Some(name.to_string());
+        }
+    }
+
+    /// Submits the inline Add Remote Host form.
+    pub fn submit_add_remote_host(&mut self) {
+        let name = self.remote_host_name_edit.text.trim().to_string();
+        let addr = self.remote_host_addr_edit.text.trim().to_string();
+        if name.is_empty() || addr.is_empty() {
+            self.toast = Some("Enter both a host name and address".to_string());
+            return;
+        }
+        self.send_daemon_op("remote.hosts.add", json!({ "name": name, "address": addr }));
+        if self.demo_mode
+            && let Some(snap) = &mut self.app.snapshot
+        {
+            snap.remote_hosts
+                .get_or_insert_with(Vec::new)
+                .push(RemoteHost {
+                    name,
+                    address: addr,
+                    state: "connecting".to_string(),
+                    ..RemoteHost::default()
+                });
+        }
+        self.remote_host_name_edit = TextEdit::default();
+        self.remote_host_addr_edit = TextEdit::default();
+        self.app.remote_settings.show_add_host = false;
+    }
+
+    /// Connects or disconnects a Known Remote Host.
+    pub fn toggle_remote_host_connection(&mut self, host: &str, currently_connected: bool) {
+        let op = if currently_connected {
+            "remote.hosts.disconnect"
+        } else {
+            "remote.hosts.connect"
+        };
+        self.send_daemon_op(op, json!({ "host": host }));
+        if self.demo_mode
+            && let Some(snap) = &mut self.app.snapshot
+            && let Some(hosts) = &mut snap.remote_hosts
+            && let Some(h) = hosts.iter_mut().find(|h| h.name == host)
+        {
+            h.state = if currently_connected {
+                "disconnected".to_string()
+            } else {
+                "connected".to_string()
+            };
+        }
+    }
+
+    /// Removes a Known Remote Host.
+    pub fn remove_remote_host(&mut self, host: &str) {
+        self.send_daemon_op("remote.hosts.remove", json!({ "host": host }));
+        if self.demo_mode
+            && let Some(snap) = &mut self.app.snapshot
+            && let Some(hosts) = &mut snap.remote_hosts
+        {
+            hosts.retain(|h| h.name != host);
+        }
+    }
+
+    /// Opens the full-window Remote Hosts Browser, optionally preselecting `host`.
+    pub fn open_remote_browser(&mut self, host: Option<String>) {
+        let target = host.or_else(|| {
+            self.app
+                .snapshot
+                .as_ref()
+                .and_then(|s| s.remote_hosts.as_ref())
+                .and_then(|h| h.first())
+                .map(|h| h.name.clone())
+        });
+        self.app.remote_browser.selected_host = target;
+        self.remote_browser_search_edit = TextEdit::new(&self.app.remote_browser.search);
+        self.app.overlay = ActiveOverlay::RemoteBrowser;
+        self.refresh_remote_browser();
+    }
+
+    /// Selects a host inside the Remote Hosts Browser and loads its sessions.
+    pub fn select_remote_browser_host(&mut self, host: &str) {
+        self.app.remote_browser.selected_host = Some(host.to_string());
+        self.refresh_remote_browser();
+    }
+
+    /// Loads `remote.browse` for the currently selected Remote host.
+    pub fn refresh_remote_browser(&mut self) {
+        let Some(host) = self.app.remote_browser.selected_host.clone() else {
+            return;
+        };
+        if self.demo_mode || rune::is_headless() {
+            return;
+        }
+        let Some(client) = self.daemon_client.clone() else {
+            return;
+        };
+        let Some(handle) = self.handle.clone() else {
+            return;
+        };
+        self.app.remote_browser.loading_host = Some(host.clone());
+        self.app.remote_browser.error = None;
+        thread::spawn(move || {
+            let res: Result<RemoteBrowse, _> =
+                client.call("remote.browse", Some(&json!({ "host": host })), None);
+            handle.update(move |ui, _| {
+                ui.app.remote_browser.loading_host = None;
+                match res {
+                    Ok(page) => {
+                        ui.app
+                            .remote_browser
+                            .sessions_by_host
+                            .insert(page.host, page.sessions);
+                    }
+                    Err(e) => {
+                        ui.app.remote_browser.error = Some(e.to_string());
+                    }
+                }
+            });
+        });
+    }
+
+    /// Opens the Harness Picker pre-targeted at the currently selected Remote browser host.
+    pub fn open_harness_picker_for_remote_browser(&mut self) {
+        let host = self.app.remote_browser.selected_host.clone();
+        self.open_harness_picker();
+        self.app.harness_picker.host = host;
+    }
+
+    /// Records a newly pressed `KeyCombo` in the Keyboard Shortcuts editor.
+    pub fn record_shortcut_combo(&mut self, combo: KeyCombo) {
+        if self.app.shortcuts.record(&mut self.app.keymap, combo) {
+            self.sync_keymap_to_daemon();
+        }
+    }
+
+    /// Confirms replacing a clashing shortcut binding and syncs `keys.set`.
+    pub fn confirm_shortcut_clash_replace(&mut self) {
+        if self.app.shortcuts.replace_clash(&mut self.app.keymap) {
+            self.sync_keymap_to_daemon();
+        }
+    }
+
+    /// Resets a single shortcut back to its OS default and syncs `keys.set`.
+    pub fn reset_shortcut(&mut self, action: KeyAction) {
+        self.app.keymap.reset_action(action);
+        self.sync_keymap_to_daemon();
+    }
+
+    /// Resets every shortcut back to OS defaults and syncs `keys.set`.
+    pub fn reset_all_shortcuts(&mut self) {
+        self.app.keymap.reset_all();
+        self.app.shortcuts.recording = None;
+        self.app.shortcuts.clash = None;
+        self.sync_keymap_to_daemon();
+    }
+
+    fn sync_keymap_to_daemon(&mut self) {
+        let cid = self.client_id_string();
+        let map = self.app.keymap.to_wire_map();
+        self.send_daemon_op("keys.set", json!({ "client_id": cid, "map": map }));
+    }
+
+    /// Opens the First-Launch Onboarding modal.
+    pub fn open_onboarding(&mut self) {
+        self.app.overlay = ActiveOverlay::Onboarding;
+    }
+
+    /// Runs `init` on the daemon from the Onboarding modal.
+    pub fn run_onboarding_setup(&mut self) {
+        if self.app.onboarding.running {
+            return;
+        }
+        if self.demo_mode || rune::is_headless() {
+            self.app.onboarding.done = true;
+            self.app.onboarding.output =
+                "✓ Installed daemon service\n✓ Configured agent hooks\n✓ Agent Command is ready."
+                    .to_string();
+            return;
+        }
+        let Some(client) = self.daemon_client.clone() else {
+            return;
+        };
+        let Some(handle) = self.handle.clone() else {
+            return;
+        };
+        self.app.onboarding.running = true;
+        self.app.onboarding.error = None;
+        thread::spawn(move || {
+            let res: Result<InitResult, _> = client.call("init", Some(&json!({})), None);
+            handle.update(move |ui, _| {
+                ui.app.onboarding.running = false;
+                match res {
+                    Ok(out) => {
+                        ui.app.onboarding.done = out.done;
+                        ui.app.onboarding.output = out.output;
+                    }
+                    Err(e) => {
+                        ui.app.onboarding.error = Some(e.to_string());
+                    }
+                }
+            });
+        });
+    }
+
+    /// Opens the Release Notes modal.
+    pub fn open_release_notes(&mut self) {
+        self.app.overlay = ActiveOverlay::ReleaseNotes;
+    }
+
+    /// Closes the Release Notes modal and marks the current version seen when opted in.
+    pub fn close_release_notes(&mut self) {
+        if self.app.release_notes.after_update && self.app.release_notes.dont_show_again {
+            self.app.prefs.last_release_notes_version = Some(env!("CARGO_PKG_VERSION").to_string());
+            self.save_prefs();
+        }
+        self.app.release_notes.after_update = false;
+        self.app.overlay = ActiveOverlay::None;
+    }
+
+    /// Opens the Bug Report or Feature Request modal and loads `report.details`.
+    pub fn open_report_modal(&mut self, kind: ReportKind) {
+        let keep_title = self.app.report.title.clone();
+        let keep_desc = self.app.report.description.clone();
+        self.app.report = ReportDraft {
+            kind,
+            title: keep_title.clone(),
+            description: keep_desc.clone(),
+            details: if self.demo_mode {
+                self.app.report.details.clone()
+            } else {
+                None
+            },
+            ..ReportDraft::default()
+        };
+        self.report_title_edit = TextEdit::new(&keep_title);
+        self.report_desc_edit = TextEdit::new(&keep_desc);
+        self.app.overlay = ActiveOverlay::Report;
+
+        if self.demo_mode || rune::is_headless() {
+            return;
+        }
+        let Some(client) = self.daemon_client.clone() else {
+            return;
+        };
+        let Some(handle) = self.handle.clone() else {
+            return;
+        };
+        let wire_kind = kind.wire_kind().to_string();
+        thread::spawn(move || {
+            let res: Result<ReportDetails, _> =
+                client.call("report.details", Some(&json!({ "kind": wire_kind })), None);
+            handle.update(move |ui, _| match res {
+                Ok(d) => ui.app.report.details = Some(d.details),
+                Err(e) => ui.app.report.error = Some(e.to_string()),
+            });
+        });
+    }
+
+    /// Builds a GitHub issue link via `report.page` and opens it in the browser.
+    pub fn submit_report(&mut self) {
+        if !self.app.report.can_send() {
+            return;
+        }
+        if self.demo_mode || rune::is_headless() {
+            self.app.report.page = Some(ReportPage {
+                page_url: "https://github.com/brettmostert/agent-command/issues/new".to_string(),
+                body: self.app.report.body(),
+                cut: Some(false),
+            });
+            self.toast = Some("Demo: prepared report page".to_string());
+            return;
+        }
+        let Some(client) = self.daemon_client.clone() else {
+            return;
+        };
+        let Some(handle) = self.handle.clone() else {
+            return;
+        };
+        let req = json!({
+            "kind": self.app.report.kind.wire_kind(),
+            "title": self.app.report.title.trim(),
+            "body": self.app.report.body(),
+        });
+        self.app.report.opening = true;
+        self.app.report.error = None;
+        thread::spawn(move || {
+            let res: Result<ReportPage, _> = client.call("report.page", Some(&req), None);
+            handle.update(move |ui, _| {
+                ui.app.report.opening = false;
+                match res {
+                    Ok(page) => {
+                        let _ = open_external_url(&page.page_url).ok();
+                        ui.app.report.page = Some(page);
+                    }
+                    Err(e) => ui.app.report.error = Some(e.to_string()),
+                }
+            });
+        });
+    }
+
+    /// Dismisses a single health warning via `health.dismiss`.
+    pub fn dismiss_health_warning(&mut self, id: &str) {
+        let cid = self.client_id_string();
+        self.send_daemon_op("health.dismiss", json!({ "client_id": cid, "id": id }));
+        if self.demo_mode
+            && let Some(snap) = &mut self.app.snapshot
+        {
+            snap.dismissed
+                .get_or_insert_with(Vec::new)
+                .push(id.to_string());
+        }
+    }
+
+    /// Runs a health warning's suggested fix op or command.
+    pub fn run_health_fix(&mut self, fix: &HealthFix) {
+        if let Some(op) = &fix.op {
+            let data = fix
+                .data
+                .as_ref()
+                .map(|m| serde_json::to_value(m).unwrap_or_else(|_| json!({})))
+                .unwrap_or_else(|| json!({}));
+            if let Some(meta) = acmd_wire::op_meta(op) {
+                self.send_daemon_op(meta.name, data);
+            } else {
+                self.toast = Some(format!("Unsupported fix op: {op}"));
+            }
+        } else if let Some(cmd) = &fix.command {
+            self.toast = Some(format!("Run in terminal: {}", cmd.join(" ")));
+        }
+    }
+
+    fn consider_health_background_actions(&mut self) {
+        if self.demo_mode || rune::is_headless() {
+            return;
+        }
+        let health = self
+            .app
+            .snapshot
+            .as_ref()
+            .and_then(|s| s.health.as_ref())
+            .cloned()
+            .unwrap_or_default();
+
+        // Quiet background `setup.refresh` once per launch.
+        if health.iter().any(|h| h.id == HEALTH_SETUP_REFRESH)
+            && !self.app.onboarding.quiet_refresh_triggered
+        {
+            self.app.onboarding.quiet_refresh_triggered = true;
+            self.send_daemon_op("init", json!({}));
+        }
+
+        // Automatic / guided `acmd.older_than_app` upgrade once per launch.
+        if self.app.upgrade == AcmdUpgradeState::Idle
+            && health.iter().any(|h| h.id == HEALTH_ACMD_OLDER)
+        {
+            let acmd_path = std::env::var_os("ACMD_BIN")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| std::path::PathBuf::from(acmd_platform::HOMEBREW_ACMD));
+            let brew_exists = std::path::Path::new(HOMEBREW_BIN).exists();
+            let scoop_exists = cfg!(target_os = "windows");
+            let plan =
+                detect_upgrade_plan(&acmd_path, std::env::consts::OS, brew_exists, scoop_exists);
+            match plan {
+                UpgradePlan::Manual { command } => {
+                    self.app.upgrade = AcmdUpgradeState::ManualRequired(command);
+                }
+                auto_plan => {
+                    self.app.upgrade = AcmdUpgradeState::Upgrading;
+                    if let Some(handle) = self.handle.clone() {
+                        thread::spawn(move || {
+                            let res = execute_upgrade(&auto_plan, &acmd_path);
+                            handle.update(move |ui, _| {
+                                ui.app.upgrade = match res {
+                                    Ok(ver) => AcmdUpgradeState::Upgraded(ver),
+                                    Err(err) => AcmdUpgradeState::Failed(err),
+                                };
+                            });
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    fn client_id_string(&self) -> String {
+        self.paths
+            .as_ref()
+            .and_then(|p| std::fs::read_to_string(p.client_id_file()).ok())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "desktop-ui".to_string())
     }
 
     /// Updates OS window focus state and sends a presence update to the daemon if changed.
@@ -1355,7 +2228,24 @@ impl UiState {
             PaletteCommand::NextNeedsYou => self.execute_action(KeyAction::NextNeedsYou),
             PaletteCommand::OpenInbox => self.open_inbox(),
             PaletteCommand::OpenScheduled => self.open_scheduled_jobs(),
-            PaletteCommand::OpenSettings => self.execute_action(KeyAction::OpenSettings),
+            PaletteCommand::OpenChanges => self.toggle_changes_drawer(),
+            PaletteCommand::OpenTranscript => {
+                if let Some(sid) = self.focused_session_id().map(str::to_string) {
+                    let (name, host) = self
+                        .session(&sid)
+                        .map_or_else(|| (sid.clone(), None), |s| (s.name.clone(), s.host.clone()));
+                    self.open_transcript(&sid, &name, None, host);
+                }
+            }
+            PaletteCommand::OpenNewSession => self.open_harness_picker(),
+            PaletteCommand::OpenFanOut => self.open_fanout_modal(),
+            PaletteCommand::OpenResume => self.open_resume_browser(),
+            PaletteCommand::OpenRemoteHosts => self.open_remote_browser(None),
+            PaletteCommand::OpenSettings => self.open_settings(SettingsSection::General),
+            PaletteCommand::OpenShortcuts => self.open_settings(SettingsSection::Keyboard),
+            PaletteCommand::OpenReleaseNotes => self.open_release_notes(),
+            PaletteCommand::ReportBug => self.open_report_modal(ReportKind::Bug),
+            PaletteCommand::RequestFeature => self.open_report_modal(ReportKind::Feature),
             PaletteCommand::Quit => std::process::exit(0),
         }
     }
@@ -1392,6 +2282,22 @@ impl UiState {
                 }
             }
             KeyAction::ToggleChanges => self.toggle_changes_drawer(),
+            KeyAction::OpenTranscript => {
+                if let Some(sid) = self.focused_session_id().map(str::to_string) {
+                    let (name, host) = self
+                        .session(&sid)
+                        .map_or_else(|| (sid.clone(), None), |s| (s.name.clone(), s.host.clone()));
+                    self.open_transcript(&sid, &name, None, host);
+                }
+            }
+            KeyAction::OpenRemoteHosts => self.open_remote_browser(None),
+            KeyAction::OpenSettings => self.open_settings(SettingsSection::General),
+            KeyAction::OpenShortcuts => self.open_settings(SettingsSection::Keyboard),
+            KeyAction::ToggleMute => {
+                if let Some(sid) = self.focused_session_id().map(str::to_string) {
+                    self.toggle_session_mute(&sid);
+                }
+            }
             KeyAction::NewSessionPick => self.open_harness_picker(),
             KeyAction::NewFanOut => self.open_fanout_modal(),
             KeyAction::ResumeSession => self.open_resume_browser(),
@@ -1534,7 +2440,7 @@ impl UiState {
                 }
             }
             other => {
-                self.toast = Some(format!("{} (coming in Phase 5)", other.label()));
+                self.toast = Some(format!("Action: {}", other.label()));
             }
         }
     }
@@ -1936,6 +2842,169 @@ impl UiState {
             ..JobRun::default()
         }];
 
+        // Demo Phase 5: Remote hosts, Tailscale, Pending Requests, Clients, Release Notes & Report.
+        if let Some(snap) = &mut self.app.snapshot {
+            snap.remote = Some(RemoteStatus {
+                enabled: true,
+                listening: true,
+                listen: "0.0.0.0".to_string(),
+                address: Some("mac-studio.ts.net:7433".to_string()),
+                configured_port: 7433,
+                port: Some(7433),
+                fingerprint: Some("SHA256:9f86d081884c7d659a2feaa0c55ad015".to_string()),
+                authorized: 1,
+                connected: 1,
+                pending: 1,
+                ..RemoteStatus::default()
+            });
+            snap.tailscale = Some(TailscaleStatus {
+                enabled: true,
+                state: "Running".to_string(),
+                dns_name: Some("mac-studio.tail1234.ts.net".to_string()),
+                tailnet: Some("tail1234.ts.net".to_string()),
+                ..TailscaleStatus::default()
+            });
+            snap.web = Some(WebStatus {
+                enabled: true,
+                listening: true,
+                port: 7434,
+                url: Some("http://127.0.0.1:7434".to_string()),
+                ..WebStatus::default()
+            });
+            snap.remote_hosts = Some(vec![
+                RemoteHost {
+                    name: "linux-dev".to_string(),
+                    address: "linux-dev.tail1234.ts.net:7433".to_string(),
+                    state: "connected".to_string(),
+                    sessions: 2,
+                    fingerprint: "SHA256:abcdef1234567890abcdef1234567890".to_string(),
+                    ..RemoteHost::default()
+                },
+                RemoteHost {
+                    name: "gpu-runner".to_string(),
+                    address: "gpu-runner.tail1234.ts.net:7433".to_string(),
+                    state: "disconnected".to_string(),
+                    sessions: 0,
+                    ..RemoteHost::default()
+                },
+            ]);
+            snap.health = Some(vec![Health {
+                id: "demo.notice".to_string(),
+                severity: "warning".to_string(),
+                title: "Remote host gpu-runner is offline".to_string(),
+                detail: Some("Reconnect from Remote Hosts when the machine wakes.".to_string()),
+                ..Health::default()
+            }]);
+        }
+        self.app.settings.loaded = true;
+        self.app.settings.config_path = "~/.config/agent-command/config.toml".to_string();
+        self.app.settings.sync_drafts();
+        self.sync_settings_editors();
+
+        self.app.remote_settings.identity = Some(RemoteIdentity {
+            common_name: "mac-studio".to_string(),
+            fingerprint: "SHA256:9f86d081884c7d659a2feaa0c55ad015".to_string(),
+            ..RemoteIdentity::default()
+        });
+        self.app.remote_settings.pending_requests = vec![RemoteRequest {
+            id: "req-1".to_string(),
+            common_name: Some("windows-laptop".to_string()),
+            addr: "100.64.0.12:51420".to_string(),
+            fingerprint: "SHA256:11223344556677889900aabbccddeeff".to_string(),
+            count: 1,
+            ..RemoteRequest::default()
+        }];
+        self.app.remote_settings.authorized_clients = vec![RemoteClient {
+            name: "work-mbp".to_string(),
+            fingerprint: "SHA256:aa11bb22cc33dd44ee55ff6677889900".to_string(),
+            scope: Some("act".to_string()),
+            connections: Some(vec![RemoteConnection {
+                id: "conn-1".to_string(),
+                name: "work-mbp".to_string(),
+                addr: "100.64.0.9:49102".to_string(),
+                ..RemoteConnection::default()
+            }]),
+            ..RemoteClient::default()
+        }];
+        self.app.remote_settings.tailscale_peers = vec![TailscalePeer {
+            machine: "peer-ubuntu".to_string(),
+            name: "ubuntu-ci".to_string(),
+            os: Some("linux".to_string()),
+            online: true,
+            ..TailscalePeer::default()
+        }];
+        self.app.remote_browser.selected_host = Some("linux-dev".to_string());
+        self.app.remote_browser.sessions_by_host.insert(
+            "linux-dev".to_string(),
+            vec![
+                Session {
+                    id: "rem-sess-1".to_string(),
+                    name: "Kernel Build Agent".to_string(),
+                    cwd: "/srv/src/kernel".to_string(),
+                    harness_name: "Claude Code".to_string(),
+                    status: "working".to_string(),
+                    host: Some("linux-dev".to_string()),
+                    ..Session::default()
+                },
+                Session {
+                    id: "rem-sess-2".to_string(),
+                    name: "Integration Tests".to_string(),
+                    cwd: "/srv/src/api".to_string(),
+                    harness_name: "Codex".to_string(),
+                    status: "waiting".to_string(),
+                    host: Some("linux-dev".to_string()),
+                    ..Session::default()
+                },
+            ],
+        );
+        self.app.release_notes.releases = vec![
+            ReleaseEntry {
+                version: "0.105.0".to_string(),
+                date: "2026-12-18".to_string(),
+                changes: vec![
+                    ReleaseChange {
+                        kind: "feature".to_string(),
+                        text: "Cross-platform Rust desktop UI for macOS, Windows, and Linux"
+                            .to_string(),
+                        pr: Some(334),
+                        url: Some(
+                            "https://github.com/brettmostert/agent-command/pull/334".to_string(),
+                        ),
+                        ..ReleaseChange::default()
+                    },
+                    ReleaseChange {
+                        kind: "fix".to_string(),
+                        text: "Preserve terminal scrollback across split pane resizes".to_string(),
+                        pr: Some(331),
+                        url: Some(
+                            "https://github.com/brettmostert/agent-command/pull/331".to_string(),
+                        ),
+                        ..ReleaseChange::default()
+                    },
+                ],
+                ..ReleaseEntry::default()
+            },
+            ReleaseEntry {
+                version: "0.104.0".to_string(),
+                date: "2026-12-10".to_string(),
+                changes: vec![ReleaseChange {
+                    kind: "feature".to_string(),
+                    text: "Client-only daemon mode for Remote-only workstations".to_string(),
+                    pr: Some(330),
+                    url: Some("https://github.com/brettmostert/agent-command/pull/330".to_string()),
+                    ..ReleaseChange::default()
+                }],
+                ..ReleaseEntry::default()
+            },
+        ];
+        self.app.release_notes.new_releases = vec![self.app.release_notes.releases[0].clone()];
+        self.app.release_notes.after_update = true;
+        self.app.release_notes.dont_show_again = true;
+        self.app.report.details = Some(
+            "acmd 0.105.0 (darwin/arm64)\n2026-12-18T14:30:00Z daemon connected to linux-dev"
+                .to_string(),
+        );
+
         self.terminals.insert_snapshot(
             "sess-a1b2c3d4e5f6",
             render_demo_vt(
@@ -1976,6 +3045,24 @@ fn render_demo_vt(cols: u16, rows: u16, ansi: &str) -> RenderSnapshot {
         rows,
         ..RenderSnapshot::default()
     }
+}
+
+fn open_external_url(url: &str) -> std::io::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open").arg(url).spawn()?;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", url])
+            .spawn()?;
+    }
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    {
+        std::process::Command::new("xdg-open").arg(url).spawn()?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -2069,5 +3156,38 @@ mod tests {
 
         ui.open_resume_browser();
         assert_eq!(ui.app.overlay, ActiveOverlay::ResumeBrowser);
+    }
+
+    #[test]
+    fn settings_remote_shortcuts_and_upkeep_flows_work() {
+        let mut ui = UiState::new(None, None, None);
+        ui.seed_demo_state();
+
+        ui.open_settings(SettingsSection::Remote);
+        assert_eq!(ui.app.overlay, ActiveOverlay::Settings);
+        assert_eq!(ui.app.remote_settings.pending_count(), 1);
+        ui.approve_remote_request("req-1");
+        assert_eq!(ui.app.remote_settings.pending_count(), 0);
+        assert_eq!(ui.app.remote_settings.authorized_clients.len(), 2);
+
+        ui.open_remote_browser(Some("linux-dev".to_string()));
+        assert_eq!(ui.app.overlay, ActiveOverlay::RemoteBrowser);
+        assert_eq!(ui.app.remote_browser.visible_sessions().len(), 2);
+
+        ui.open_onboarding();
+        assert_eq!(ui.app.overlay, ActiveOverlay::Onboarding);
+        ui.run_onboarding_setup();
+        assert!(ui.app.onboarding.done);
+
+        ui.open_release_notes();
+        assert_eq!(ui.app.overlay, ActiveOverlay::ReleaseNotes);
+        ui.close_release_notes();
+        assert_eq!(ui.app.overlay, ActiveOverlay::None);
+
+        ui.open_report_modal(ReportKind::Bug);
+        ui.app.report.title = "Test bug".to_string();
+        ui.app.report.description = "Repro steps".to_string();
+        ui.submit_report();
+        assert!(ui.app.report.page.is_some());
     }
 }

@@ -59,7 +59,7 @@ func chooseUI(e uiEnv) (string, error) {
 		return uiHelp, nil
 	case e.ssh || !e.hasApp:
 		return uiTerminal, nil
-	case e.goos == "darwin", e.goos == "linux" && e.display:
+	case e.goos == "darwin", e.goos == "windows", e.goos == "linux" && e.display:
 		return uiApp, nil
 	}
 	return uiTerminal, nil
@@ -72,34 +72,49 @@ var localUIEnv = func(cmd *cobra.Command) uiEnv {
 	e.display = os.Getenv("WAYLAND_DISPLAY") != "" || os.Getenv("DISPLAY") != ""
 	switch runtime.GOOS {
 	case "darwin":
-		e.hasApp = hasBundle(bundleID)
-	case "linux":
-		e.hasApp = linuxUI() != ""
+		e.hasApp = hasBundle(bundleID) || desktopUI() != ""
+	case "linux", "windows":
+		e.hasApp = desktopUI() != ""
 	}
 	return e
 }
 
-// linuxUI is the Linux UI, agent-command-ui, next to acmd or on PATH ("" if
-// there's none).
-func linuxUI() string {
+// desktopUIName returns the desktop UI binary filename for goos.
+func desktopUIName(goos string) string {
+	if goos == "windows" {
+		return "agent-command-ui.exe"
+	}
+	return "agent-command-ui"
+}
+
+// desktopUI returns the desktop UI binary next to acmd or on PATH ("" if absent).
+func desktopUI() string {
+	name := desktopUIName(runtime.GOOS)
 	if exe, err := executable(); err == nil {
-		if p := filepath.Join(filepath.Dir(exe), "agent-command-ui"); isExecutableFile(p) {
+		if p := filepath.Join(filepath.Dir(exe), name); isExecutableFile(p) {
 			return p
 		}
 	}
-	if p, err := exec.LookPath("agent-command-ui"); err == nil {
+	if p, err := exec.LookPath(name); err == nil {
 		return p
 	}
 	return ""
 }
 
-// openLinuxUI starts the Linux UI, on its own.
-func openLinuxUI() error {
-	ui := linuxUI()
+// openDesktopUI starts the desktop UI binary detached.
+func openDesktopUI(newInstance bool) error {
+	ui := desktopUI()
 	if ui == "" {
-		return fmt.Errorf("there's no Linux UI (agent-command-ui) on this machine")
+		return fmt.Errorf("there's no Agent Command desktop UI (%s) on this machine", desktopUIName(runtime.GOOS))
 	}
-	cmd := exec.Command(ui) // #nosec G204 -- the Linux UI next to acmd or on PATH
+	var args []string
+	if newInstance {
+		args = append(args, "--new-instance")
+	}
+	cmd := exec.Command(ui, args...) // #nosec G204 -- desktop UI binary next to acmd or on PATH
+	if acmd := thisBinary(); acmd != "" && acmd != brewAcmd {
+		cmd.Env = append(os.Environ(), "ACMD_BIN="+acmd)
+	}
 	proc.Detach(cmd)
 	if err := cmd.Start(); err != nil {
 		return err

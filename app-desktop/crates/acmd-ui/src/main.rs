@@ -6,8 +6,10 @@ mod markdown_view;
 mod overlays;
 mod pane_view;
 mod platform_bridge;
+mod remote_browser_view;
 mod reply_popup_view;
 mod scheduled_view;
+mod settings_view;
 mod sidebar_view;
 mod state;
 mod status_bar;
@@ -15,15 +17,18 @@ mod terminal_host;
 mod terminal_view;
 mod theme;
 mod transcript_view;
+mod upkeep_views;
 mod workflows_view;
 
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
-use acmd_core::{ActiveOverlay, ConnectionState, KeyCombo, filter_palette};
+use acmd_core::{
+    ActiveOverlay, ConnectionState, KeyCombo, ReportKind, SettingsSection, filter_palette,
+};
 use acmd_ipc::{ClientIdentity, DaemonClient, Paths, SnapshotAssembler};
-use acmd_platform::PlatformCaps;
+use acmd_platform::{PlatformCaps, app_log_path, rotate_app_log};
 use rune::{App, AppSpec, Cx, El, Key, KeyEvent, Tx, col, el, row};
 
 use crate::changes_view::build_changes_drawer;
@@ -34,6 +39,7 @@ use crate::sidebar_view::build_sidebar;
 use crate::state::UiState;
 use crate::status_bar::build_status_bar;
 use crate::theme::JETBRAINS_MONO_TTF;
+use crate::upkeep_views::build_health_banner;
 
 fn view(state: &UiState, _cx: &mut Cx<UiState>) -> El {
     let t = state.ui_theme;
@@ -51,15 +57,19 @@ fn view(state: &UiState, _cx: &mut Cx<UiState>) -> El {
         main_row = main_row.child(drawer);
     }
 
-    let shell = col()
+    let mut shell = col()
         .key("window-column")
         .w_full()
         .h_full()
         .min_w(0.0)
         .min_h(0.0)
-        .fill(t.window_bg)
-        .child(main_row)
-        .child(build_status_bar(state));
+        .fill(t.window_bg);
+
+    if let Some(banner) = build_health_banner(state) {
+        shell = shell.child(banner);
+    }
+
+    shell = shell.child(main_row).child(build_status_bar(state));
 
     let mut root = el()
         .key("root")
@@ -142,6 +152,29 @@ fn handle_key_preview(ui: &mut UiState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
             }
             _ => {}
         },
+        ActiveOverlay::Settings => {
+            if ui.app.shortcuts.recording.is_some() {
+                if matches!(ev.key, Key::Escape) {
+                    ui.app.shortcuts.recording = None;
+                    ui.app.shortcuts.clash = None;
+                    return true;
+                }
+                if let Some(combo) = key_event_to_combo(ev) {
+                    ui.record_shortcut_combo(combo);
+                    return true;
+                }
+            }
+            if matches!(ev.key, Key::Escape) {
+                ui.close_overlay();
+                return true;
+            }
+        }
+        ActiveOverlay::ReleaseNotes => {
+            if matches!(ev.key, Key::Escape) {
+                ui.close_release_notes();
+                return true;
+            }
+        }
         ActiveOverlay::Inbox
         | ActiveOverlay::ReplyPopup
         | ActiveOverlay::Transcript
@@ -149,6 +182,9 @@ fn handle_key_preview(ui: &mut UiState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
         | ActiveOverlay::HarnessPicker
         | ActiveOverlay::FanOut
         | ActiveOverlay::ResumeBrowser
+        | ActiveOverlay::RemoteBrowser
+        | ActiveOverlay::Onboarding
+        | ActiveOverlay::Report
         | ActiveOverlay::Confirm(_) => {
             if matches!(ev.key, Key::Escape) {
                 ui.close_overlay();
@@ -253,6 +289,41 @@ fn seed_fanout_scene(ui: &mut UiState) {
     ui.open_fanout_modal();
 }
 
+fn seed_settings_scene(ui: &mut UiState) {
+    ui.seed_demo_state();
+    ui.open_settings(SettingsSection::General);
+}
+
+fn seed_settings_remote_scene(ui: &mut UiState) {
+    ui.seed_demo_state();
+    ui.open_settings(SettingsSection::Remote);
+}
+
+fn seed_settings_keyboard_scene(ui: &mut UiState) {
+    ui.seed_demo_state();
+    ui.open_settings(SettingsSection::Keyboard);
+}
+
+fn seed_remote_browser_scene(ui: &mut UiState) {
+    ui.seed_demo_state();
+    ui.open_remote_browser(Some("linux-dev".to_string()));
+}
+
+fn seed_onboarding_scene(ui: &mut UiState) {
+    ui.seed_demo_state();
+    ui.open_onboarding();
+}
+
+fn seed_release_notes_scene(ui: &mut UiState) {
+    ui.seed_demo_state();
+    ui.open_release_notes();
+}
+
+fn seed_report_scene(ui: &mut UiState) {
+    ui.seed_demo_state();
+    ui.open_report_modal(ReportKind::Bug);
+}
+
 type SceneEntry = (&'static str, fn(&mut UiState));
 
 static SCENES: &[SceneEntry] = &[
@@ -265,6 +336,13 @@ static SCENES: &[SceneEntry] = &[
     ("transcript", seed_transcript_scene),
     ("scheduled", seed_scheduled_scene),
     ("fanout", seed_fanout_scene),
+    ("settings", seed_settings_scene),
+    ("settings-remote", seed_settings_remote_scene),
+    ("settings-keyboard", seed_settings_keyboard_scene),
+    ("remote-browser", seed_remote_browser_scene),
+    ("onboarding", seed_onboarding_scene),
+    ("release-notes", seed_release_notes_scene),
+    ("report", seed_report_scene),
 ];
 
 fn main() {
@@ -282,6 +360,12 @@ fn main() {
             caps.primary_modifier
         );
         return;
+    }
+
+    // Rotate app.log (3-day retention, 20 MiB cap) on launch.
+    if !rune::is_headless() {
+        let log_file = app_log_path(&paths.state_dir);
+        let _ = rotate_app_log(&log_file, SystemTime::now());
     }
 
     // Register bundled JetBrains Mono alongside Rune's built-in Inter UI font.

@@ -7,12 +7,15 @@ pub mod mute;
 pub mod palette;
 pub mod pane_sets;
 pub mod pane_tree;
+pub mod remote;
 pub mod reply_popup;
 pub mod scheduled;
+pub mod settings;
 pub mod sidebar;
 pub mod speech;
 pub mod status;
 pub mod transcript;
+pub mod upkeep;
 pub mod workflows;
 
 pub use changes::{ChangesState, DiffCompare, diff_status_badge};
@@ -20,7 +23,7 @@ pub use inbox::{
     InboxEntry, InboxFilter, InboxLayout, InboxState, is_item_open, next_inbox_selection,
     visible_inbox_items,
 };
-pub use keymap::{KeyAction, KeyCombo, KeySection, Keymap};
+pub use keymap::{KeyAction, KeyCombo, KeySection, Keymap, ShortcutClash, ShortcutsEditorState};
 pub use mute::{is_group_muted, is_session_muted, toggle_mute_id};
 pub use palette::{PaletteCommand, PaletteItem, filter_palette};
 pub use pane_sets::PaneSets;
@@ -28,8 +31,16 @@ pub use pane_tree::{
     DividerPlacement, FocusDirection, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO, PaneNode, PanePlacement,
     PaneTree, Rect, SplitDirection,
 };
+pub use remote::{
+    RemoteBrowserState, RemoteHostDraft, RemoteSettingsState, remote_host_state_label,
+    remote_scope_label, short_fingerprint,
+};
 pub use reply_popup::{PopupOpens, PopupStyle, ReplyPopupState};
 pub use scheduled::{JobDraft, PromptSource, ScheduleKind, ScheduledState};
+pub use settings::{
+    AcmdSettingsValues, RefusedSettingWrite, SettingsSection, SettingsState,
+    format_clear_after_days, join_shell_words, parse_go_duration_seconds, split_shell_words,
+};
 pub use sidebar::{
     HostFilter, SetLink, SidebarOptions, SidebarRow, SidebarSort, SidebarViewMode, StripBucket,
     build_sidebar_rows, build_strip_buckets,
@@ -38,6 +49,11 @@ pub use speech::SpeechController;
 pub use status::{is_agent_session, status_symbol, status_urgency, summarize_sessions};
 pub use transcript::{
     TRANSCRIPT_FOLD_LINES, TranscriptState, TranscriptTurn, fold_transcript_output,
+};
+pub use upkeep::{
+    AcmdUpgradeState, HEALTH_ACMD_OLDER, HEALTH_SETUP_OFFER, HEALTH_SETUP_REFRESH, OnboardingState,
+    ReleaseChange, ReleaseEntry, ReleaseNotesState, ReportDraft, ReportKind, compare_semver,
+    is_release_version, visible_health_warnings,
 };
 pub use workflows::{
     ConfirmDialog, FanOutDraft, HarnessPickerState, ResumableEntry, ResumeBrowserState,
@@ -84,6 +100,11 @@ pub enum ActiveOverlay {
     HarnessPicker,
     FanOut,
     ResumeBrowser,
+    Settings,
+    RemoteBrowser,
+    Onboarding,
+    ReleaseNotes,
+    Report,
     Confirm(ConfirmDialog),
 }
 
@@ -120,6 +141,8 @@ pub struct DesktopPrefs {
     pub tray_enabled: bool,
     #[serde(default)]
     pub open_at_login: bool,
+    #[serde(default = "default_true")]
+    pub show_release_notes_after_updates: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_release_notes_version: Option<String>,
 }
@@ -161,6 +184,7 @@ impl Default for DesktopPrefs {
             speech_speed: default_speech_speed(),
             tray_enabled: true,
             open_at_login: false,
+            show_release_notes_after_updates: true,
             last_release_notes_version: None,
         }
     }
@@ -207,6 +231,14 @@ pub struct AppState {
     pub harness_picker: HarnessPickerState,
     pub fanout: FanOutDraft,
     pub resume_browser: ResumeBrowserState,
+    pub settings: SettingsState,
+    pub remote_settings: RemoteSettingsState,
+    pub remote_browser: RemoteBrowserState,
+    pub shortcuts: ShortcutsEditorState,
+    pub onboarding: OnboardingState,
+    pub release_notes: ReleaseNotesState,
+    pub report: ReportDraft,
+    pub upgrade: AcmdUpgradeState,
     pub keymap: Keymap,
     pub prefs: DesktopPrefs,
 }
@@ -229,6 +261,14 @@ impl Default for AppState {
             harness_picker: HarnessPickerState::default(),
             fanout: FanOutDraft::default(),
             resume_browser: ResumeBrowserState::default(),
+            settings: SettingsState::default(),
+            remote_settings: RemoteSettingsState::default(),
+            remote_browser: RemoteBrowserState::default(),
+            shortcuts: ShortcutsEditorState::default(),
+            onboarding: OnboardingState::default(),
+            release_notes: ReleaseNotesState::default(),
+            report: ReportDraft::default(),
+            upgrade: AcmdUpgradeState::default(),
             keymap: Keymap::defaults(cfg!(target_os = "macos")),
             prefs: DesktopPrefs::default(),
         }
@@ -282,6 +322,18 @@ impl AppState {
 
         let first_snapshot = self.snapshot.is_none();
         self.speech.apply_state(snap.speech.clone());
+        if let Some(settings_map) = &snap.settings {
+            self.settings.apply_snapshot_settings(settings_map);
+        }
+        if let Some(health) = &snap.health
+            && health.iter().any(|h| h.id == HEALTH_SETUP_OFFER)
+            && !self.onboarding.offered
+        {
+            self.onboarding.offered = true;
+            if matches!(self.overlay, ActiveOverlay::None) {
+                self.overlay = ActiveOverlay::Onboarding;
+            }
+        }
         if first_snapshot {
             self.popup.seed_seen(&snap);
         }

@@ -424,13 +424,20 @@ const bundleID = "com.brettmostert.agent-command"
 
 // openApp brings up the app; swappable in tests.
 var openApp = func(_ io.Writer, newInstance bool) error {
-	if runtime.GOOS == "linux" {
-		return openLinuxUI()
-	}
-	if runtime.GOOS != "darwin" {
+	switch runtime.GOOS {
+	case "linux", "windows":
+		return openDesktopUI(newInstance)
+	case "darwin":
+		if hasBundle(bundleID) {
+			return exec.Command("/usr/bin/open", openArgs(thisBinary(), newInstance)...).Run() // #nosec G204 -- fixed program; argv only
+		}
+		if desktopUI() != "" {
+			return openDesktopUI(newInstance)
+		}
+		return fmt.Errorf("there's no Agent Command app on this Mac: acmd --terminal opens the terminal UI")
+	default:
 		return fmt.Errorf("there's no Agent Command app on %s: acmd --terminal opens the terminal UI", runtime.GOOS)
 	}
-	return exec.Command("/usr/bin/open", openArgs(thisBinary(), newInstance)...).Run() // #nosec G204 -- fixed program; argv only
 }
 
 // brewAcmd is where Homebrew's acmd formula links acmd, which the app runs
