@@ -8,9 +8,9 @@ use std::time::Instant;
 use acmd_core::{
     AcmdUpgradeState, ActiveOverlay, AppState, ConfirmDialog, ConnectionState, DesktopPrefs,
     DiffCompare, FocusDirection, HEALTH_ACMD_OLDER, HEALTH_SETUP_REFRESH, InboxFilter, KeyAction,
-    KeyCombo, PaletteCommand, PopupOpens, PopupStyle, ReleaseChange, ReleaseEntry, ReportDraft,
-    ReportKind, SettingsSection, SidebarSort, SidebarViewMode, SplitDirection, TranscriptState,
-    filter_palette, next_inbox_selection, visible_inbox_items,
+    KeyCombo, PaletteCommand, PaletteContext, PaletteItem, PopupOpens, PopupStyle, ReleaseChange,
+    ReleaseEntry, ReportDraft, ReportKind, SettingsSection, SidebarSort, SidebarViewMode,
+    SplitDirection, TranscriptState, filter_palette, next_inbox_selection, visible_inbox_items,
 };
 use acmd_ipc::{DaemonClient, Paths};
 use acmd_platform::{
@@ -2112,13 +2112,17 @@ impl UiState {
         }
     }
 
-    /// Toggles Read Aloud for the currently viewed Inbox / Reply Popup message.
+    /// Toggles Read Aloud for the currently viewed Inbox / Reply Popup / focused agent session.
     pub fn toggle_read_aloud_current(&mut self) {
         if self.app.speech.is_speaking() {
             self.stop_speaking();
             return;
         }
-        let text = match self.app.overlay {
+        if !self.app.speech.is_supported() {
+            self.toast = Some("Read Aloud is unavailable on this platform".to_string());
+            return;
+        }
+        let direct_text = match self.app.overlay {
             ActiveOverlay::ReplyPopup => self
                 .app
                 .popup
@@ -2129,13 +2133,74 @@ impl UiState {
                 .inbox
                 .selected_id
                 .and_then(|id| self.inbox_item_text(id)),
-            _ => self
-                .app
-                .popup
-                .current_item(self.app.snapshot.as_ref())
-                .map(|i| i.text),
+            _ => None,
         };
-        if let Some(body) = text {
+        if let Some(body) = direct_text {
+            self.speak_text(&body);
+            return;
+        }
+
+        // Look for an open Inbox item belonging to the focused session, else fetch its latest transcript turn.
+        if let Some(sid) = self.focused_session_id().map(str::to_string) {
+            if let Some(body) = self
+                .app
+                .snapshot
+                .as_ref()
+                .and_then(|s| s.inbox.as_ref())
+                .and_then(|items| {
+                    items
+                        .iter()
+                        .rev()
+                        .find(|i| i.session_id == sid && !i.text.trim().is_empty())
+                        .map(|i| i.text.clone())
+                })
+            {
+                self.speak_text(&body);
+                return;
+            }
+            if !self.demo_mode
+                && !rune::is_headless()
+                && let (Some(client), Some(handle)) =
+                    (self.daemon_client.clone(), self.handle.clone())
+            {
+                let host = self.session(&sid).and_then(|s| s.host.clone());
+                thread::spawn(move || {
+                    let req = json!({ "id": sid, "host": host, "limit": 20 });
+                    let res: Result<Transcript, _> =
+                        client.call("session.transcript", Some(&req), None);
+                    handle.update(move |ui, _| match res {
+                        Ok(tr) => {
+                            if let Some(msg) = tr
+                                .entries
+                                .iter()
+                                .rev()
+                                .find(|e| {
+                                    e.kind == "assistant"
+                                        && e.text.as_deref().is_some_and(|t| !t.trim().is_empty())
+                                })
+                                .and_then(|e| e.text.as_deref())
+                            {
+                                ui.speak_text(msg);
+                            } else {
+                                ui.toast =
+                                    Some("No assistant message to read aloud yet".to_string());
+                            }
+                        }
+                        Err(e) => {
+                            ui.toast = Some(format!("Read Aloud failed: {e}"));
+                        }
+                    });
+                });
+                return;
+            }
+        }
+
+        if let Some(body) = self
+            .app
+            .popup
+            .current_item(self.app.snapshot.as_ref())
+            .map(|i| i.text)
+        {
             self.speak_text(&body);
         } else {
             self.toast = Some("No message to read aloud".to_string());
@@ -2213,36 +2278,209 @@ impl UiState {
         self.popup_reply_edit = TextEdit::new(&draft);
     }
 
-    /// Executes a Command Palette item (session jump or command).
+    /// Builds context-aware Command Palette entries for the current UI state and search query.
+    #[must_use]
+    pub fn palette_items(&self, query: &str) -> Vec<PaletteItem> {
+        let hosting_enabled = self
+            .app
+            .snapshot
+            .as_ref()
+            .and_then(|s| s.remote.as_ref())
+            .map_or(self.app.settings.values.host_enabled, |r| r.enabled);
+        let ctx = PaletteContext {
+            snapshot: self.app.snapshot.as_ref(),
+            focused_session_id: self.focused_session_id(),
+            shown_workspace: self.app.sidebar.workspace.as_deref(),
+            focused_group: self.app.sidebar.focused_group.as_deref(),
+            muted_sessions: &self.app.prefs.muted_sessions,
+            muted_groups: &self.app.prefs.muted_groups,
+            pane_count: self.app.panes.shown().leaves().len(),
+            is_side_by_side: self.app.panes.is_side_by_side(),
+            speech_supported: self.app.speech.is_supported(),
+            speech_speaking: self.app.speech.is_speaking(),
+            popup_style: self.app.popup.style,
+            popup_opens: self.app.popup.opens,
+            popup_auto_read: self.app.popup.auto_read_aloud,
+            agent_remote_control: self.app.settings.values.agent_remote_control,
+            hosting_enabled,
+        };
+        filter_palette(&ctx, &self.app.keymap, query)
+    }
+
+    /// Executes a Command Palette item (session jump or context-aware command).
     pub fn execute_palette_command(&mut self, cmd: PaletteCommand) {
         self.app.overlay = ActiveOverlay::None;
         match cmd {
             PaletteCommand::SelectSession(id) => self.select_session(&id),
-            PaletteCommand::ToggleSidebar => self.execute_action(KeyAction::ToggleSidebar),
-            PaletteCommand::OpenThemePicker => self.open_theme_picker(),
+            PaletteCommand::NextNeedsYou => self.execute_action(KeyAction::NextNeedsYou),
+            PaletteCommand::NewSession {
+                harness_kind,
+                harness_id,
+            } => {
+                let cwd = self
+                    .focused_session_id()
+                    .and_then(|id| self.session(id))
+                    .map(|s| s.cwd.clone())
+                    .unwrap_or_default();
+                let mut payload = json!({ "cwd": cwd });
+                if let Some(kind) = harness_kind {
+                    payload["harness_kind"] = json!(kind);
+                }
+                if let Some(hid) = harness_id {
+                    payload["harness_id"] = json!(hid);
+                }
+                self.send_daemon_op("new", payload);
+            }
+            PaletteCommand::NewSessionOnHost(host) => {
+                self.open_harness_picker();
+                self.app.harness_picker.host = Some(host);
+            }
+            PaletteCommand::OpenNewSession => self.open_harness_picker(),
+            PaletteCommand::OpenResume => self.open_resume_browser(),
+            PaletteCommand::OpenTakeOver => self.execute_action(KeyAction::TakeOver),
+            PaletteCommand::OpenFanOut => self.open_fanout_modal(),
+            PaletteCommand::RenameSession(id) => {
+                let current_name = self
+                    .session(&id)
+                    .map_or_else(|| id.clone(), |s| s.name.clone());
+                self.open_confirm_dialog(ConfirmDialog::RenameSession { id, current_name });
+            }
+            PaletteCommand::ArchiveSession(id) => {
+                let name = self
+                    .session(&id)
+                    .map_or_else(|| id.clone(), |s| s.name.clone());
+                self.open_confirm_dialog(ConfirmDialog::ArchiveSession { id, name });
+            }
+            PaletteCommand::ToggleSessionMute(id) => self.toggle_session_mute(&id),
+            PaletteCommand::SetSessionRemote { id, on } => {
+                self.send_daemon_op(
+                    "session.remote",
+                    json!({ "targets": [{ "id": id }], "flag": on }),
+                );
+            }
+            PaletteCommand::MoveSessionToGroup { id, group_id } => {
+                self.send_daemon_op(
+                    "session.move",
+                    json!({ "targets": [{ "id": id }], "group_id": group_id.unwrap_or_default() }),
+                );
+            }
+            PaletteCommand::MoveSessionToWorkspace { id, workspace_id } => {
+                self.send_daemon_op(
+                    "session.move",
+                    json!({ "targets": [{ "id": id }], "workspace_id": workspace_id }),
+                );
+            }
+            PaletteCommand::OpenInEditor(id) => {
+                self.send_daemon_op("editor.open", json!({ "id": id }));
+            }
+            PaletteCommand::OpenChanges => self.toggle_changes_drawer(),
+            PaletteCommand::OpenTranscript(id) => {
+                let (name, host) = self
+                    .session(&id)
+                    .map_or_else(|| (id.clone(), None), |s| (s.name.clone(), s.host.clone()));
+                self.open_transcript(&id, &name, None, host);
+            }
+            PaletteCommand::InboxForSession(id) => {
+                self.open_inbox();
+                if let Some(item_id) = self
+                    .app
+                    .snapshot
+                    .as_ref()
+                    .and_then(|s| s.inbox.as_ref())
+                    .and_then(|items| items.iter().rev().find(|i| i.session_id == id))
+                    .map(|i| i.id)
+                {
+                    self.select_inbox_item(item_id);
+                }
+            }
+            PaletteCommand::CopyText { label, text } => {
+                if copy_to_clipboard(&text) {
+                    self.toast = Some(format!("Copied {label}"));
+                } else {
+                    self.toast = Some(format!("{label}: {text}"));
+                }
+            }
+            PaletteCommand::TakeOverInto(id) => {
+                let (name, host) = self
+                    .session(&id)
+                    .map_or_else(|| (id.clone(), None), |s| (s.name.clone(), s.host.clone()));
+                self.open_confirm_dialog(ConfirmDialog::TakeOver { id, name, host });
+            }
+            PaletteCommand::FocusGroup(group_id) => {
+                let all_keys: Vec<String> = self
+                    .app
+                    .snapshot
+                    .as_ref()
+                    .map(|s| s.groups.iter().map(|g| g.id.clone()).collect())
+                    .unwrap_or_default();
+                match group_id {
+                    Some(gid) => self.app.sidebar.toggle_focus_group(&gid, &all_keys),
+                    None => {
+                        if let Some(cur) = self.app.sidebar.focused_group.clone() {
+                            self.app.sidebar.toggle_focus_group(&cur, &all_keys);
+                        }
+                    }
+                }
+            }
+            PaletteCommand::ToggleGroupMute(gid) => {
+                let muted = self.app.toggle_group_mute(&gid);
+                self.save_prefs();
+                self.toast = Some(if muted {
+                    "Group muted".to_string()
+                } else {
+                    "Group unmuted".to_string()
+                });
+            }
+            PaletteCommand::ShowWorkspace(ws) => {
+                self.app.sidebar.workspace = ws;
+            }
             PaletteCommand::SplitRight => self.execute_action(KeyAction::SplitRight),
             PaletteCommand::SplitDown => self.execute_action(KeyAction::SplitDown),
             PaletteCommand::ClosePane => self.execute_action(KeyAction::ClosePane),
+            PaletteCommand::FocusLeft => self.execute_action(KeyAction::FocusLeft),
+            PaletteCommand::FocusDown => self.execute_action(KeyAction::FocusDown),
+            PaletteCommand::FocusUp => self.execute_action(KeyAction::FocusUp),
+            PaletteCommand::FocusRight => self.execute_action(KeyAction::FocusRight),
             PaletteCommand::EqualizePanes => self.execute_action(KeyAction::EqualizePanes),
             PaletteCommand::ToggleSideBySide => self.execute_action(KeyAction::SideBySide),
-            PaletteCommand::NextNeedsYou => self.execute_action(KeyAction::NextNeedsYou),
-            PaletteCommand::OpenInbox => self.open_inbox(),
-            PaletteCommand::OpenScheduled => self.open_scheduled_jobs(),
-            PaletteCommand::OpenChanges => self.toggle_changes_drawer(),
-            PaletteCommand::OpenTranscript => {
+            PaletteCommand::ClearScreen => {
                 if let Some(sid) = self.focused_session_id().map(str::to_string) {
-                    let (name, host) = self
-                        .session(&sid)
-                        .map_or_else(|| (sid.clone(), None), |s| (s.name.clone(), s.host.clone()));
-                    self.open_transcript(&sid, &name, None, host);
+                    self.terminals.send_input(&sid, vec![0x0c]);
                 }
             }
-            PaletteCommand::OpenNewSession => self.open_harness_picker(),
-            PaletteCommand::OpenFanOut => self.open_fanout_modal(),
-            PaletteCommand::OpenResume => self.open_resume_browser(),
+            PaletteCommand::IncreaseFontSize => self.adjust_font_size(1.0),
+            PaletteCommand::DecreaseFontSize => self.adjust_font_size(-1.0),
+            PaletteCommand::ResetFontSize => self.set_font_size(13.0),
+            PaletteCommand::ToggleReadAloud => self.toggle_read_aloud_current(),
+            PaletteCommand::TogglePopupAutoRead => self.toggle_auto_read_aloud(),
+            PaletteCommand::OpenInbox => self.open_inbox(),
+            PaletteCommand::ToggleReplyPopup => self.toggle_reply_popup(),
+            PaletteCommand::SetPopupStyle(style) => {
+                self.app.popup.style = style;
+                self.app.prefs.popup_style = style;
+                self.save_prefs();
+            }
+            PaletteCommand::SetPopupOpens(opens) => {
+                self.app.popup.opens = opens;
+                self.app.prefs.popup_opens = opens;
+                self.save_prefs();
+                self.send_daemon_op(
+                    "client.profile.set",
+                    json!({ "popup_opens": opens.as_wire() }),
+                );
+            }
+            PaletteCommand::ToggleAgentRemoteControl => {
+                let next = !self.app.settings.values.agent_remote_control;
+                self.set_daemon_setting("agent_remote_control", json!(next));
+            }
+            PaletteCommand::ToggleHosting => self.toggle_remote_hosting(),
+            PaletteCommand::OpenScheduled => self.open_scheduled_jobs(),
             PaletteCommand::OpenRemoteHosts => self.open_remote_browser(None),
+            PaletteCommand::OpenRemoteSettings => self.open_settings(SettingsSection::Remote),
+            PaletteCommand::OpenThemePicker => self.open_theme_picker(),
             PaletteCommand::OpenSettings => self.open_settings(SettingsSection::General),
             PaletteCommand::OpenShortcuts => self.open_settings(SettingsSection::Keyboard),
+            PaletteCommand::ToggleSidebar => self.execute_action(KeyAction::ToggleSidebar),
             PaletteCommand::OpenReleaseNotes => self.open_release_notes(),
             PaletteCommand::ReportBug => self.open_report_modal(ReportKind::Bug),
             PaletteCommand::RequestFeature => self.open_report_modal(ReportKind::Feature),
@@ -2527,12 +2765,7 @@ impl UiState {
             ActiveOverlay::CommandPalette { query, selected } => (query.clone(), *selected),
             _ => return,
         };
-        let items = filter_palette(
-            self.app.snapshot.as_ref(),
-            &self.app.keymap,
-            self.app.panes.is_side_by_side(),
-            &query,
-        );
+        let items = self.palette_items(&query);
         if let Some(item) = items.get(selected).cloned() {
             self.execute_palette_command(item.command);
         }
@@ -3045,6 +3278,36 @@ fn render_demo_vt(cols: u16, rows: u16, ansi: &str) -> RenderSnapshot {
         rows,
         ..RenderSnapshot::default()
     }
+}
+
+fn copy_to_clipboard(text: &str) -> bool {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    #[cfg(target_os = "macos")]
+    let mut cmd = Command::new("pbcopy");
+    #[cfg(target_os = "windows")]
+    let mut cmd = Command::new("clip");
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    let mut cmd = {
+        if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+            Command::new("wl-copy")
+        } else {
+            let mut c = Command::new("xclip");
+            c.args(["-selection", "clipboard"]);
+            c
+        }
+    };
+
+    let Ok(mut child) = cmd.stdin(Stdio::piped()).spawn() else {
+        return false;
+    };
+    if let Some(mut stdin) = child.stdin.take()
+        && stdin.write_all(text.as_bytes()).is_err()
+    {
+        return false;
+    }
+    child.wait().is_ok_and(|s| s.success())
 }
 
 fn open_external_url(url: &str) -> std::io::Result<()> {

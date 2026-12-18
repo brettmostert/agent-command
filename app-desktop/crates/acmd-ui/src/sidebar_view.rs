@@ -139,18 +139,18 @@ fn build_expanded_sidebar(state: &UiState) -> El {
     let focused_id = state.focused_session_id().unwrap_or("").to_string();
     let focus_active = state.app.sidebar.focused_group.is_some();
 
-    // 1. Brand title bar ("Agent Command" + Focus + Collapse)
+    // 1. Sidebar header ("Sessions" + Focus + Collapse; window title sits in top titlebar)
     let title_bar = row()
         .key("sidebar-header")
         .w_full()
-        .h(36.0)
+        .h(32.0)
         .px(10.0)
         .center_y()
         .gap(6.0)
         .border_sides([0.0, 0.0, 1.0, 0.0], t.border_subtle)
         .child(
-            text("Agent Command")
-                .font(TextStyle::new(13.0, 700.0))
+            text("Sessions")
+                .font(TextStyle::new(12.5, 650.0))
                 .color(t.text_primary)
                 .truncate()
                 .shrink(),

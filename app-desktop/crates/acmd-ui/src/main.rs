@@ -25,12 +25,11 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, SystemTime};
 
-use acmd_core::{
-    ActiveOverlay, ConnectionState, KeyCombo, ReportKind, SettingsSection, filter_palette,
-};
+use acmd_core::{ActiveOverlay, ConnectionState, KeyCombo, ReportKind, SettingsSection};
 use acmd_ipc::{ClientIdentity, DaemonClient, Paths, SnapshotAssembler};
 use acmd_platform::{PlatformCaps, app_log_path, rotate_app_log};
-use rune::{App, AppSpec, Cx, El, Key, KeyEvent, Tx, col, el, row};
+use rune::tok::TextStyle;
+use rune::{App, AppSpec, Cx, El, Key, KeyEvent, Tx, col, el, row, spacer, text};
 
 use crate::changes_view::build_changes_drawer;
 use crate::overlays::build_overlay;
@@ -42,8 +41,34 @@ use crate::status_bar::build_status_bar;
 use crate::theme::JETBRAINS_MONO_TTF;
 use crate::upkeep_views::build_health_banner;
 
-fn view(state: &UiState, _cx: &mut Cx<UiState>) -> El {
+fn view(state: &UiState, cx: &mut Cx<UiState>) -> El {
     let t = state.ui_theme;
+    let insets = cx.chrome_insets();
+    let leading_inset = insets.leading.max(if cfg!(target_os = "macos") {
+        80.0
+    } else {
+        12.0
+    });
+    let trailing_inset = insets.trailing.max(12.0);
+    let titlebar_h = insets.height.max(32.0);
+
+    let titlebar = row()
+        .key("window-titlebar")
+        .w_full()
+        .h(titlebar_h)
+        .pl(leading_inset)
+        .pr(trailing_inset)
+        .center_y()
+        .gap(8.0)
+        .fill(t.sidebar_bg)
+        .border_sides([0.0, 0.0, 1.0, 0.0], t.border)
+        .window_drag()
+        .child(
+            text("Agent Command")
+                .font(TextStyle::new(12.5, 700.0))
+                .color(t.text_primary),
+        )
+        .child(spacer());
 
     let mut main_row = row()
         .key("main-shell")
@@ -64,7 +89,9 @@ fn view(state: &UiState, _cx: &mut Cx<UiState>) -> El {
         .h_full()
         .min_w(0.0)
         .min_h(0.0)
-        .fill(t.window_bg);
+        .pt(insets.top)
+        .fill(t.window_bg)
+        .child(titlebar);
 
     if let Some(banner) = build_health_banner(state) {
         shell = shell.child(banner);
@@ -99,13 +126,7 @@ fn handle_key_preview(ui: &mut UiState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
                 return true;
             }
             Key::Down => {
-                let len = filter_palette(
-                    ui.app.snapshot.as_ref(),
-                    &ui.app.keymap,
-                    ui.app.panes.is_side_by_side(),
-                    query,
-                )
-                .len();
+                let len = ui.palette_items(query).len();
                 if len > 0
                     && let ActiveOverlay::CommandPalette { selected, .. } = &mut ui.app.overlay
                 {
@@ -114,13 +135,7 @@ fn handle_key_preview(ui: &mut UiState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
                 return true;
             }
             Key::Up => {
-                let len = filter_palette(
-                    ui.app.snapshot.as_ref(),
-                    &ui.app.keymap,
-                    ui.app.panes.is_side_by_side(),
-                    query,
-                )
-                .len();
+                let len = ui.palette_items(query).len();
                 if len > 0
                     && let ActiveOverlay::CommandPalette { selected, .. } = &mut ui.app.overlay
                 {

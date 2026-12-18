@@ -1,6 +1,6 @@
 //! Centered modal overlays: Command Palette, Theme Picker, Full-Window Inbox, and Reply Popup.
 
-use acmd_core::{ActiveOverlay, filter_palette};
+use acmd_core::ActiveOverlay;
 use rune::tok::{Family, TextStyle};
 use rune::{Cursor, El, ScrollSpec, col, el, row, spacer, text, text_input};
 
@@ -43,12 +43,7 @@ pub fn build_overlay(state: &UiState) -> Option<El> {
 
 fn build_command_palette(state: &UiState, query: &str, selected: usize) -> El {
     let t = state.ui_theme;
-    let items = filter_palette(
-        state.app.snapshot.as_ref(),
-        &state.app.keymap,
-        state.app.panes.is_side_by_side(),
-        query,
-    );
+    let items = state.palette_items(query);
     let clamped_sel = selected.min(items.len().saturating_sub(1));
 
     let search = text_input(&state.palette_edit, TextStyle::new(13.5, 450.0))
@@ -87,7 +82,7 @@ fn build_command_palette(state: &UiState, query: &str, selected: usize) -> El {
             ),
         );
     } else {
-        for (idx, item) in items.into_iter().take(40).enumerate() {
+        for (idx, item) in items.into_iter().take(50).enumerate() {
             let is_sel = idx == clamped_sel;
             let cmd = item.command.clone();
 
@@ -119,14 +114,18 @@ fn build_command_palette(state: &UiState, query: &str, selected: usize) -> El {
                 .child(
                     text(item.title)
                         .font(TextStyle::new(12.5, if is_sel { 600.0 } else { 450.0 }))
-                        .color(t.text_primary),
+                        .color(t.text_primary)
+                        .truncate()
+                        .shrink(),
                 );
 
             if let Some(subtitle) = item.subtitle {
                 line = line.child(
                     text(subtitle)
                         .font(TextStyle::new(11.0, 400.0))
-                        .color(t.text_muted),
+                        .color(t.text_muted)
+                        .truncate()
+                        .shrink(),
                 );
             }
 

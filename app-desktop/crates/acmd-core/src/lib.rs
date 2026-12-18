@@ -25,7 +25,7 @@ pub use inbox::{
 };
 pub use keymap::{KeyAction, KeyCombo, KeySection, Keymap, ShortcutClash, ShortcutsEditorState};
 pub use mute::{is_group_muted, is_session_muted, toggle_mute_id};
-pub use palette::{PaletteCommand, PaletteItem, filter_palette};
+pub use palette::{PaletteCommand, PaletteContext, PaletteItem, filter_palette};
 pub use pane_sets::PaneSets;
 pub use pane_tree::{
     DividerPlacement, FocusDirection, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO, PaneNode, PanePlacement,
