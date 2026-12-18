@@ -1,0 +1,141 @@
+//! Bottom status bar showing daemon connection, session counts, theme picker, and palette triggers.
+
+use acmd_core::{ConnectionState, KeyAction, summarize_sessions};
+use rune::tok::{Family, TextStyle};
+use rune::{Cursor, El, el, row, spacer, text};
+
+use crate::state::UiState;
+
+const STATUS_BAR_HEIGHT: f32 = 24.0;
+
+/// Builds the bottom 24 pt status bar.
+#[must_use]
+pub fn build_status_bar(state: &UiState) -> El {
+    let t = state.ui_theme;
+    let (conn_color, conn_text) = match &state.app.connection {
+        ConnectionState::Connected { daemon_version } => {
+            (t.status_running, format!("acmd {daemon_version}"))
+        }
+        ConnectionState::Connecting => (
+            t.status_waiting,
+            format!("Connecting ({})…", state.socket_display),
+        ),
+        ConnectionState::Error(msg) => (t.status_error, format!("Error: {msg}")),
+        ConnectionState::Disconnected => (t.status_exited, "Disconnected".to_string()),
+    };
+
+    let summary = state
+        .app
+        .snapshot
+        .as_ref()
+        .map(|s| summarize_sessions(&s.sessions))
+        .unwrap_or_default();
+
+    let mut bar = row()
+        .key("status-bar")
+        .role("status")
+        .label("Status bar")
+        .w_full()
+        .h(STATUS_BAR_HEIGHT)
+        .px(10.0)
+        .center_y()
+        .gap(10.0)
+        .fill(t.sidebar_bg)
+        .border_sides([1.0, 0.0, 0.0, 0.0], t.border)
+        .child(
+            row()
+                .center_y()
+                .gap(5.0)
+                .child(el().size(6.0, 6.0).radius(3.0).fill(conn_color))
+                .child(
+                    text(conn_text)
+                        .font(TextStyle::new(11.0, 500.0))
+                        .color(t.text_secondary),
+                ),
+        );
+
+    if !summary.is_empty() {
+        bar = bar.child(
+            text(summary)
+                .font(TextStyle::new(10.5, 500.0))
+                .color(t.text_secondary),
+        );
+    }
+
+    if let Some(toast) = &state.toast {
+        bar = bar.child(
+            text(toast.clone())
+                .font(TextStyle::new(10.5, 500.0))
+                .color(t.accent),
+        );
+    }
+
+    bar = bar.child(spacer());
+
+    let unread = state.app.unread_inbox_count();
+    if unread > 0 {
+        bar = bar.child(
+            el().px(6.0)
+                .py(1.0)
+                .radius(4.0)
+                .fill(t.status_waiting.alpha(0.20))
+                .child(
+                    text(format!("Inbox {unread}"))
+                        .font(TextStyle::new(10.5, 600.0))
+                        .color(t.status_waiting),
+                ),
+        );
+    }
+
+    let font_label = format!("{}pt", state.app.prefs.font_size.round() as i32);
+    let theme_label = state
+        .app
+        .prefs
+        .theme_name
+        .clone()
+        .unwrap_or_else(|| crate::theme::BUILTIN_THEME_NAME.to_string());
+    let palette_hint = state
+        .app
+        .keymap
+        .shortcut_label(KeyAction::CommandPalette)
+        .unwrap_or_else(|| "⇧⌘P".to_string());
+
+    bar.child(
+        text(font_label)
+            .font(TextStyle::new(10.5, 450.0).family(Family::Mono))
+            .color(t.text_muted),
+    )
+    .child(
+        el().key("status-theme-btn")
+            .role("button")
+            .label(format!("Theme: {theme_label}"))
+            .px(6.0)
+            .py(1.0)
+            .radius(4.0)
+            .hover(t.hover)
+            .cursor(Cursor::Pointer)
+            .on_press(|ui: &mut UiState| ui.open_theme_picker())
+            .child(
+                text(theme_label)
+                    .font(TextStyle::new(10.5, 500.0))
+                    .color(t.text_secondary),
+            ),
+    )
+    .child(
+        el().key("status-palette-btn")
+            .role("button")
+            .label("Command Palette")
+            .px(6.0)
+            .py(1.0)
+            .radius(4.0)
+            .fill(t.surface)
+            .hover(t.hover)
+            .cursor(Cursor::Pointer)
+            .on_press(|ui: &mut UiState| ui.open_command_palette())
+            .child(
+                text(format!("Commands {palette_hint}"))
+                    .font(TextStyle::new(10.5, 550.0))
+                    .color(t.text_secondary),
+            ),
+    )
+}

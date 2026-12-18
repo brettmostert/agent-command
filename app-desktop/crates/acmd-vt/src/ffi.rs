@@ -174,6 +174,12 @@ mod imp {
             self.rows
         }
 
+        /// Borrowed raw `GhosttyTerminal` handle for crate-internal `RenderState` updates.
+        #[must_use]
+        pub(crate) const fn raw_handle(&self) -> GhosttyTerminal {
+            self.raw
+        }
+
         /// Feeds raw VT output bytes into the terminal state machine.
         pub fn write(&mut self, bytes: &[u8]) {
             if bytes.is_empty() {

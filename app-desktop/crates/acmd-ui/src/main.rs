@@ -1,62 +1,205 @@
 //! Agent Command cross-platform desktop UI (Rune + `libghostty-vt`).
 
+mod overlays;
+mod pane_view;
+mod sidebar_view;
+mod state;
+mod status_bar;
+mod terminal_host;
+mod terminal_view;
+mod theme;
+
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use acmd_core::{AppState, ConnectionState, DesktopPrefs};
+use acmd_core::{ActiveOverlay, ConnectionState, KeyCombo, filter_palette};
 use acmd_ipc::{ClientIdentity, DaemonClient, Paths, SnapshotAssembler};
 use acmd_platform::PlatformCaps;
-use rune::{App, AppSpec, Cx, El, el, text};
+use rune::{App, AppSpec, Cx, El, Key, KeyEvent, Tx, col, el, row};
 
-struct UiState {
-    app: AppState,
-    socket_display: String,
-}
-
-fn init_state() -> UiState {
-    let (prefs, socket_display) = match Paths::from_env() {
-        Ok(p) => (
-            DesktopPrefs::load(&p.desktop_prefs()),
-            p.socket().display().to_string(),
-        ),
-        Err(e) => (DesktopPrefs::default(), format!("unresolved ({e})")),
-    };
-    UiState {
-        app: AppState {
-            prefs,
-            connection: ConnectionState::Connecting,
-            ..AppState::default()
-        },
-        socket_display,
-    }
-}
+use crate::overlays::build_overlay;
+use crate::pane_view::build_pane_workspace;
+use crate::sidebar_view::build_sidebar;
+use crate::state::UiState;
+use crate::status_bar::build_status_bar;
+use crate::theme::JETBRAINS_MONO_TTF;
 
 fn view(state: &UiState, _cx: &mut Cx<UiState>) -> El {
-    let vt = if acmd_vt::available() {
-        "linked"
-    } else {
-        "stub"
-    };
-    let status = match &state.app.connection {
-        ConnectionState::Connected { daemon_version } => format!(
-            "Connected to acmd {daemon_version} · {} active sessions · libghostty-vt: {vt}",
-            state.app.active_session_count()
-        ),
-        ConnectionState::Connecting => {
-            format!(
-                "Connecting to acmd daemon ({}) · libghostty-vt: {vt}",
-                state.socket_display
-            )
-        }
-        ConnectionState::Error(msg) => format!("Daemon error: {msg}"),
-        ConnectionState::Disconnected => "Disconnected from acmd daemon".to_string(),
-    };
+    let t = state.ui_theme;
 
-    el().key("root")
+    let main_row = row()
+        .key("main-shell")
+        .w_full()
+        .grow(1.0)
+        .min_w(0.0)
+        .min_h(0.0)
+        .child(build_sidebar(state))
+        .child(build_pane_workspace(state));
+
+    let shell = col()
+        .key("window-column")
+        .w_full()
+        .h_full()
+        .min_w(0.0)
+        .min_h(0.0)
+        .fill(t.window_bg)
+        .child(main_row)
+        .child(build_status_bar(state));
+
+    let mut root = el()
+        .key("root")
         .role("main")
         .label("Agent Command")
-        .child(text(status))
+        .w_full()
+        .h_full()
+        .fill(t.window_bg)
+        .on_key_preview(handle_key_preview)
+        .child(shell);
+
+    if let Some(overlay) = build_overlay(state) {
+        root = root.child(overlay);
+    }
+
+    root
 }
+
+fn handle_key_preview(ui: &mut UiState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
+    match &ui.app.overlay {
+        ActiveOverlay::CommandPalette { query, selected: _ } => match ev.key {
+            Key::Escape => {
+                ui.close_overlay();
+                return true;
+            }
+            Key::Down => {
+                let len = filter_palette(
+                    ui.app.snapshot.as_ref(),
+                    &ui.app.keymap,
+                    ui.app.panes.is_side_by_side(),
+                    query,
+                )
+                .len();
+                if len > 0
+                    && let ActiveOverlay::CommandPalette { selected, .. } = &mut ui.app.overlay
+                {
+                    *selected = (*selected + 1) % len;
+                }
+                return true;
+            }
+            Key::Up => {
+                let len = filter_palette(
+                    ui.app.snapshot.as_ref(),
+                    &ui.app.keymap,
+                    ui.app.panes.is_side_by_side(),
+                    query,
+                )
+                .len();
+                if len > 0
+                    && let ActiveOverlay::CommandPalette { selected, .. } = &mut ui.app.overlay
+                {
+                    *selected = (*selected + len - 1) % len;
+                }
+                return true;
+            }
+            _ => {}
+        },
+        ActiveOverlay::ThemePicker { selected, .. } => match ev.key {
+            Key::Escape => {
+                ui.close_overlay();
+                return true;
+            }
+            Key::Down => {
+                let len = ui.filtered_themes().len();
+                if len > 0 {
+                    let next = (*selected + 1) % len;
+                    ui.preview_theme_index(next);
+                }
+                return true;
+            }
+            Key::Up => {
+                let len = ui.filtered_themes().len();
+                if len > 0 {
+                    let next = (*selected + len - 1) % len;
+                    ui.preview_theme_index(next);
+                }
+                return true;
+            }
+            _ => {}
+        },
+        ActiveOverlay::None => {}
+    }
+
+    // Intercept global app shortcuts before focused controls (such as terminals or search fields).
+    if let Some(combo) = key_event_to_combo(ev)
+        && let Some(action) = ui.app.keymap.lookup(&combo)
+    {
+        ui.execute_action(action);
+        return true;
+    }
+
+    false
+}
+
+fn handle_global_key(ui: &mut UiState, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    handle_key_preview(ui, ev, tx)
+}
+
+fn key_event_to_combo(ev: &KeyEvent) -> Option<KeyCombo> {
+    // Only consider chorded shortcuts (with primary modifier or Alt) so plain typing passes through.
+    let has_chord_mod = ev.mods.cmd || ev.mods.ctrl || ev.mods.alt || ev.mods.logo;
+    if !has_chord_mod {
+        return None;
+    }
+
+    let key = match &ev.key {
+        Key::Command(ch) => ch.to_ascii_lowercase().to_string(),
+        Key::Text(s) if s.chars().count() == 1 => s.to_ascii_lowercase(),
+        Key::Left => "left".to_string(),
+        Key::Right => "right".to_string(),
+        Key::Up => "up".to_string(),
+        Key::Down => "down".to_string(),
+        Key::Enter => "enter".to_string(),
+        Key::Escape => "escape".to_string(),
+        Key::Tab => "tab".to_string(),
+        _ => return None,
+    };
+
+    #[cfg(target_os = "macos")]
+    let (cmd, ctrl) = (ev.mods.cmd || ev.mods.logo, ev.mods.ctrl);
+
+    #[cfg(not(target_os = "macos"))]
+    let (cmd, ctrl) = (ev.mods.logo, ev.mods.ctrl || ev.mods.cmd);
+
+    Some(KeyCombo {
+        key,
+        cmd,
+        ctrl,
+        alt: ev.mods.alt,
+        shift: ev.mods.shift,
+    })
+}
+
+fn seed_demo_scene(ui: &mut UiState) {
+    ui.seed_demo_state();
+}
+
+fn seed_palette_scene(ui: &mut UiState) {
+    ui.seed_demo_state();
+    ui.open_command_palette();
+}
+
+fn seed_theme_scene(ui: &mut UiState) {
+    ui.seed_demo_state();
+    ui.open_theme_picker();
+}
+
+type SceneEntry = (&'static str, fn(&mut UiState));
+
+static SCENES: &[SceneEntry] = &[
+    ("demo", seed_demo_scene),
+    ("palette", seed_palette_scene),
+    ("theme", seed_theme_scene),
+];
 
 fn main() {
     let paths = Paths::from_env().unwrap_or_else(|e| {
@@ -75,21 +218,49 @@ fn main() {
         return;
     }
 
+    // Register bundled JetBrains Mono alongside Rune's built-in Inter UI font.
+    drop(rune::text::add_static_font(JETBRAINS_MONO_TTF));
+
+    let demo_flag = std::env::args().any(|a| a == "--demo");
     let identity = ClientIdentity::load_or_create(&paths.client_id_file());
     let socket = paths.socket();
+    let client = Arc::new(DaemonClient::new(
+        socket,
+        Some(identity),
+        env!("CARGO_PKG_VERSION"),
+    ));
 
-    let spec = AppSpec::new("Agent Command", (1180.0, 720.0), init_state, view);
-    let app = App::new(spec);
+    let mut spec = AppSpec::without_init("Agent Command", (1240.0, 760.0), view);
+    spec.min_size = Some((760.0, 480.0));
+    spec.families = ("Inter", "JetBrains Mono, ui-monospace");
+    spec.scenes = SCENES;
+    spec.on_key = Some(handle_global_key);
+
+    let paths_init = paths.clone();
+    let client_init = Arc::clone(&client);
+    let app = App::new_with(spec, move || {
+        let mut ui = UiState::new(Some(paths_init), Some(client_init), None);
+        if demo_flag {
+            ui.seed_demo_state();
+        }
+        ui
+    })
+    .keep_running();
+
     let handle = app.handle();
+    let handle_attach = handle.clone();
+    handle.update(move |ui, _| {
+        ui.handle = Some(handle_attach);
+    });
 
-    // Background daemon subscriber (skipped in Rune headless tooling mode).
-    if !rune::is_headless() {
-        let client = DaemonClient::new(socket, Some(identity), env!("CARGO_PKG_VERSION"));
+    // Background daemon subscriber (skipped in demo or Rune headless tooling mode).
+    if !demo_flag && !rune::is_headless() {
+        let stream_client = Arc::clone(&client);
         thread::spawn(move || {
             let mut assembler = SnapshotAssembler::new();
             loop {
                 let since = assembler.has_snapshot().then_some(assembler.rev());
-                match client.connect_stream(since) {
+                match stream_client.connect_stream(since) {
                     Ok(mut stream) => {
                         let ver = stream.hello().version.clone();
                         handle.update(move |ui, _| {
@@ -102,7 +273,7 @@ fn main() {
                                 && let Ok(snap) = assembler.snapshot()
                             {
                                 handle.update(move |ui, _| {
-                                    ui.app.apply_snapshot(snap);
+                                    ui.apply_snapshot(snap);
                                 });
                             }
                         }

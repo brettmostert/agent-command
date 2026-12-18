@@ -1,0 +1,680 @@
+//! Sidebar layout, workspace/group/folder/child-session/sub-agent rows,
+//! Focus mode, sorting/filtering, and collapsed 48 pt status strip counts.
+//!
+//! Mirrors `app/Sources/AgentCommand/SidebarLayout.swift` and `SidebarStrip.swift`.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use acmd_wire::{Group, Session, Snapshot, Workspace};
+
+use crate::status::{is_agent_session, status_urgency};
+
+/// Maximum depth for nested child sessions (`acmd new` run inside a session).
+const MAX_CHILD_DEPTH: u8 = 4;
+
+/// Sidebar display mode.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SidebarViewMode {
+    #[default]
+    Groups,
+    List,
+}
+
+/// Session sort order.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SidebarSort {
+    #[default]
+    Created,
+    Name,
+    Activity,
+    Status,
+    Folder,
+}
+
+/// Host filter in the sidebar.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum HostFilter {
+    #[default]
+    All,
+    Local,
+    Remote,
+    Host(String),
+}
+
+/// Sidebar options owned by the app UI.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SidebarOptions {
+    pub view: SidebarViewMode,
+    pub sort: SidebarSort,
+    pub sort_ascending: bool,
+    pub host_filter: HostFilter,
+    /// `None` means "All workspaces"; `Some(key)` shows one workspace (`host/id` or `id`).
+    pub workspace: Option<String>,
+    pub collapsed_workspaces: BTreeSet<String>,
+    pub collapsed_groups: BTreeSet<String>,
+    pub collapsed_parents: BTreeSet<String>,
+    pub expanded_subagents: BTreeSet<String>,
+    pub archived_expanded: bool,
+    /// Focused group key (if Focus mode is active) and collapse state to restore.
+    pub focused_group: Option<String>,
+    saved_collapsed_groups: Option<BTreeSet<String>>,
+}
+
+impl SidebarOptions {
+    /// Toggles Focus mode for `group_key`: collapses all other groups, restoring previous
+    /// collapse state when leaving Focus mode.
+    pub fn toggle_focus_group(&mut self, group_key: &str, all_group_keys: &[String]) {
+        if self.focused_group.as_deref() == Some(group_key) {
+            self.focused_group = None;
+            if let Some(prev) = self.saved_collapsed_groups.take() {
+                self.collapsed_groups = prev;
+            }
+            return;
+        }
+        if self.saved_collapsed_groups.is_none() {
+            self.saved_collapsed_groups = Some(self.collapsed_groups.clone());
+        }
+        self.focused_group = Some(group_key.to_string());
+        self.collapsed_groups.clear();
+        for k in all_group_keys {
+            if k != group_key {
+                self.collapsed_groups.insert(k.clone());
+            }
+        }
+    }
+}
+
+/// Visual set connector for a session row belonging to a multi-pane set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetLink {
+    Top,
+    Middle,
+    Bottom,
+}
+
+/// One rendered row in the expanded sidebar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SidebarRow {
+    WorkspaceHeader {
+        key: String,
+        name: String,
+        host: String,
+        path: Option<String>,
+        session_count: usize,
+        urgent_status: Option<String>,
+        collapsed: bool,
+    },
+    GroupHeader {
+        key: String,
+        id: String,
+        name: String,
+        kind: String,
+        color: Option<String>,
+        path: Option<String>,
+        depth: u8,
+        session_count: usize,
+        urgent_status: Option<String>,
+        collapsed: bool,
+        focused: bool,
+    },
+    NoGroupHeader {
+        workspace_key: String,
+    },
+    Session {
+        id: String,
+        name: String,
+        status: String,
+        status_detail: Option<String>,
+        harness_name: String,
+        host: Option<String>,
+        unseen: bool,
+        depth: u8,
+        has_children: bool,
+        children_collapsed: bool,
+        set_link: Option<SetLink>,
+        subagent_count: usize,
+        subagent_running: usize,
+        archived: bool,
+    },
+    Subagent {
+        session_id: String,
+        agent_id: String,
+        prompt: String,
+        status: String,
+        depth: u8,
+    },
+    ArchivedHeader {
+        count: usize,
+        expanded: bool,
+    },
+}
+
+/// One bucket in the collapsed 48 pt sidebar icon strip.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StripBucket {
+    /// Status string (`"waiting"`, `"error"`, `"busy"`, …) or `"terminal"`.
+    pub kind: String,
+    pub count: usize,
+    pub session_ids: Vec<String>,
+}
+
+/// Builds the ordered list of visible sidebar rows from a daemon `Snapshot`.
+#[must_use]
+pub fn build_sidebar_rows(snap: &Snapshot, opts: &SidebarOptions) -> Vec<SidebarRow> {
+    let mut rows = Vec::new();
+    let active: Vec<&Session> = snap
+        .sessions
+        .iter()
+        .filter(|s| s.archived_at.is_none() && matches_host(s, &opts.host_filter))
+        .collect();
+    let archived: Vec<&Session> = snap
+        .sessions
+        .iter()
+        .filter(|s| s.archived_at.is_some() && matches_host(s, &opts.host_filter))
+        .collect();
+
+    if opts.view == SidebarViewMode::List {
+        let mut sorted = active;
+        sort_sessions(&mut sorted, opts.sort, opts.sort_ascending);
+        emit_session_tree(&sorted, snap, opts, 0, &mut rows, false);
+    } else {
+        let workspaces = snap.workspaces.as_deref().unwrap_or(&[]);
+        let active_ws: Vec<&Workspace> = workspaces
+            .iter()
+            .filter(|w| w.archived_at.is_none())
+            .collect();
+
+        if active_ws.is_empty() {
+            // Fallback when daemon snapshot has no explicit workspace list.
+            emit_workspace_body(None, &active, &snap.groups, snap, opts, &mut rows);
+        } else {
+            let show_headers = opts.workspace.is_none() && active_ws.len() > 1;
+            for ws in &active_ws {
+                let ws_key = entity_key(ws.host.as_deref(), &ws.id);
+                if let Some(selected) = &opts.workspace
+                    && selected != &ws_key
+                    && selected != &ws.id
+                {
+                    continue;
+                }
+                let ws_sessions: Vec<&Session> = active
+                    .iter()
+                    .copied()
+                    .filter(|s| session_in_workspace(s, ws))
+                    .collect();
+                let collapsed = show_headers && opts.collapsed_workspaces.contains(&ws_key);
+                if show_headers {
+                    rows.push(SidebarRow::WorkspaceHeader {
+                        key: ws_key.clone(),
+                        name: ws.name.clone(),
+                        host: ws.host.clone().unwrap_or_default(),
+                        path: ws.path.clone(),
+                        session_count: ws_sessions.len(),
+                        urgent_status: most_urgent(&ws_sessions),
+                        collapsed,
+                    });
+                }
+                if !collapsed {
+                    let ws_groups: Vec<Group> = snap
+                        .groups
+                        .iter()
+                        .filter(|g| g.archived_at.is_none() && group_in_workspace(g, ws))
+                        .cloned()
+                        .collect();
+                    emit_workspace_body(
+                        Some(&ws_key),
+                        &ws_sessions,
+                        &ws_groups,
+                        snap,
+                        opts,
+                        &mut rows,
+                    );
+                }
+            }
+        }
+    }
+
+    if !archived.is_empty() {
+        rows.push(SidebarRow::ArchivedHeader {
+            count: archived.len(),
+            expanded: opts.archived_expanded,
+        });
+        if opts.archived_expanded {
+            let mut sorted = archived;
+            sort_sessions(&mut sorted, opts.sort, opts.sort_ascending);
+            emit_session_tree(&sorted, snap, opts, 0, &mut rows, true);
+        }
+    }
+
+    rows
+}
+
+/// Computes the collapsed 48 pt icon strip buckets from active visible sessions.
+#[must_use]
+pub fn build_strip_buckets(snap: &Snapshot, opts: &SidebarOptions) -> Vec<StripBucket> {
+    let order = [
+        "waiting", "error", "busy", "starting", "done", "paused", "finished", "unknown",
+    ];
+    let mut by_status: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    let mut terminals = Vec::new();
+
+    for s in &snap.sessions {
+        if s.archived_at.is_some() || !matches_host(s, &opts.host_filter) {
+            continue;
+        }
+        if let Some(ws) = &opts.workspace {
+            let s_ws = entity_key(s.host.as_deref(), s.workspace_id.as_deref().unwrap_or(""));
+            if &s_ws != ws && s.workspace_id.as_deref() != Some(ws.as_str()) {
+                continue;
+            }
+        }
+        if !is_agent_session(s) {
+            terminals.push(s.id.clone());
+            continue;
+        }
+        let key = if order.contains(&s.status.as_str()) {
+            s.status.as_str()
+        } else {
+            "unknown"
+        };
+        by_status.entry(key).or_default().push(s.id.clone());
+    }
+
+    let mut buckets = Vec::new();
+    for status in order {
+        if let Some(ids) = by_status.remove(status)
+            && !ids.is_empty()
+        {
+            buckets.push(StripBucket {
+                kind: status.to_string(),
+                count: ids.len(),
+                session_ids: ids,
+            });
+        }
+    }
+    if !terminals.is_empty() {
+        buckets.push(StripBucket {
+            kind: "terminal".to_string(),
+            count: terminals.len(),
+            session_ids: terminals,
+        });
+    }
+    buckets
+}
+
+fn emit_workspace_body(
+    ws_key: Option<&str>,
+    sessions: &[&Session],
+    groups: &[Group],
+    snap: &Snapshot,
+    opts: &SidebarOptions,
+    rows: &mut Vec<SidebarRow>,
+) {
+    let mut top_groups: Vec<&Group> = groups
+        .iter()
+        .filter(|g| g.archived_at.is_none() && g.parent.as_deref().unwrap_or("").is_empty())
+        .collect();
+    top_groups.sort_by_key(|g| (g.order.unwrap_or(0), g.name.to_lowercase()));
+
+    for g in &top_groups {
+        emit_group_subtree(g, groups, sessions, snap, opts, 0, rows);
+    }
+
+    let mut ungrouped: Vec<&Session> = sessions
+        .iter()
+        .copied()
+        .filter(|s| s.group_id.as_deref().unwrap_or("").is_empty())
+        .collect();
+    if !ungrouped.is_empty() {
+        if !top_groups.is_empty() {
+            rows.push(SidebarRow::NoGroupHeader {
+                workspace_key: ws_key.unwrap_or("default").to_string(),
+            });
+        }
+        sort_sessions(&mut ungrouped, opts.sort, opts.sort_ascending);
+        emit_session_tree(&ungrouped, snap, opts, 0, rows, false);
+    }
+}
+
+fn emit_group_subtree(
+    group: &Group,
+    all_groups: &[Group],
+    all_sessions: &[&Session],
+    snap: &Snapshot,
+    opts: &SidebarOptions,
+    depth: u8,
+    rows: &mut Vec<SidebarRow>,
+) {
+    let key = entity_key(group.host.as_deref(), &group.id);
+    let collapsed = opts.collapsed_groups.contains(&key);
+    let mut direct: Vec<&Session> = all_sessions
+        .iter()
+        .copied()
+        .filter(|s| s.group_id.as_deref() == Some(group.id.as_str()) && s.host == group.host)
+        .collect();
+    let mut children: Vec<&Group> = all_groups
+        .iter()
+        .filter(|g| {
+            g.archived_at.is_none()
+                && g.parent.as_deref() == Some(group.id.as_str())
+                && g.host == group.host
+        })
+        .collect();
+    children.sort_by_key(|g| (g.order.unwrap_or(0), g.name.to_lowercase()));
+
+    let mut total_sessions = direct.clone();
+    for c in &children {
+        for s in all_sessions {
+            if s.group_id.as_deref() == Some(c.id.as_str()) && s.host == c.host {
+                total_sessions.push(*s);
+            }
+        }
+    }
+
+    rows.push(SidebarRow::GroupHeader {
+        key: key.clone(),
+        id: group.id.clone(),
+        name: group.name.clone(),
+        kind: group.kind.clone(),
+        color: group.color.clone(),
+        path: group.path.clone(),
+        depth,
+        session_count: total_sessions.len(),
+        urgent_status: most_urgent(&total_sessions),
+        collapsed,
+        focused: opts.focused_group.as_deref() == Some(key.as_str()),
+    });
+
+    if collapsed {
+        return;
+    }
+
+    sort_sessions(&mut direct, opts.sort, opts.sort_ascending);
+    emit_session_tree(&direct, snap, opts, depth + 1, rows, false);
+
+    if depth < 1 {
+        for c in children {
+            emit_group_subtree(c, all_groups, all_sessions, snap, opts, depth + 1, rows);
+        }
+    }
+}
+
+fn emit_session_tree(
+    sessions: &[&Session],
+    snap: &Snapshot,
+    opts: &SidebarOptions,
+    base_depth: u8,
+    rows: &mut Vec<SidebarRow>,
+    archived: bool,
+) {
+    let ids_in_scope: BTreeSet<&str> = sessions.iter().map(|s| s.id.as_str()).collect();
+    let mut by_parent: BTreeMap<&str, Vec<&Session>> = BTreeMap::new();
+    let mut roots = Vec::new();
+    for s in sessions {
+        if let Some(p) = s.parent_session.as_deref()
+            && ids_in_scope.contains(p)
+        {
+            by_parent.entry(p).or_default().push(*s);
+        } else {
+            roots.push(*s);
+        }
+    }
+
+    // Determine set link connectors among sibling roots.
+    let set_map = session_set_map(snap);
+    for (idx, s) in roots.iter().enumerate() {
+        let prev_set = idx
+            .checked_sub(1)
+            .and_then(|i| set_map.get(roots[i].id.as_str()));
+        let cur_set = set_map.get(s.id.as_str());
+        let next_set = roots.get(idx + 1).and_then(|r| set_map.get(r.id.as_str()));
+        let link = cur_set.and_then(|cs| {
+            let same_prev = prev_set == Some(cs);
+            let same_next = next_set == Some(cs);
+            match (same_prev, same_next) {
+                (false, true) => Some(SetLink::Top),
+                (true, true) => Some(SetLink::Middle),
+                (true, false) => Some(SetLink::Bottom),
+                (false, false) => None,
+            }
+        });
+        emit_one_session(s, &by_parent, opts, base_depth, 0, link, archived, rows);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_one_session(
+    s: &Session,
+    by_parent: &BTreeMap<&str, Vec<&Session>>,
+    opts: &SidebarOptions,
+    depth: u8,
+    child_depth: u8,
+    set_link: Option<SetLink>,
+    archived: bool,
+    rows: &mut Vec<SidebarRow>,
+) {
+    let children = by_parent.get(s.id.as_str());
+    let has_children = children.is_some_and(|c| !c.is_empty()) && child_depth < MAX_CHILD_DEPTH;
+    let children_collapsed = opts.collapsed_parents.contains(&s.id);
+    let subagents = s.subagents.as_deref().unwrap_or(&[]);
+    let subagent_running = subagents.iter().filter(|a| a.status == "running").count();
+
+    rows.push(SidebarRow::Session {
+        id: s.id.clone(),
+        name: s.name.clone(),
+        status: s.status.clone(),
+        status_detail: s.status_detail.clone(),
+        harness_name: s.harness_name.clone(),
+        host: s.host.clone(),
+        unseen: s.unseen.unwrap_or(false),
+        depth,
+        has_children,
+        children_collapsed,
+        set_link,
+        subagent_count: subagents.len(),
+        subagent_running,
+        archived,
+    });
+
+    if !subagents.is_empty() && opts.expanded_subagents.contains(&s.id) {
+        for a in subagents {
+            rows.push(SidebarRow::Subagent {
+                session_id: s.id.clone(),
+                agent_id: a.id.clone(),
+                prompt: a.description.clone().unwrap_or_else(|| a.id.clone()),
+                status: a.status.clone(),
+                depth: depth + 1,
+            });
+        }
+    }
+
+    if has_children
+        && !children_collapsed
+        && let Some(kids) = children
+    {
+        for kid in kids {
+            emit_one_session(
+                kid,
+                by_parent,
+                opts,
+                depth + 1,
+                child_depth + 1,
+                None,
+                archived,
+                rows,
+            );
+        }
+    }
+}
+
+fn session_set_map(snap: &Snapshot) -> BTreeMap<&str, &str> {
+    let mut map = BTreeMap::new();
+    if let Some(sets) = &snap.sets {
+        for set in sets {
+            for s in &snap.sessions {
+                if s.parent.as_deref() == Some(set.id.as_str()) {
+                    map.insert(s.id.as_str(), set.id.as_str());
+                }
+            }
+        }
+    }
+    map
+}
+
+fn matches_host(s: &Session, filter: &HostFilter) -> bool {
+    let is_remote = s.remote.unwrap_or(false) || s.host.as_deref().is_some_and(|h| !h.is_empty());
+    match filter {
+        HostFilter::All => true,
+        HostFilter::Local => !is_remote,
+        HostFilter::Remote => is_remote,
+        HostFilter::Host(h) => s.host.as_deref() == Some(h.as_str()),
+    }
+}
+
+fn session_in_workspace(s: &Session, ws: &Workspace) -> bool {
+    s.host == ws.host && s.workspace_id.as_deref() == Some(ws.id.as_str())
+}
+
+fn group_in_workspace(g: &Group, ws: &Workspace) -> bool {
+    g.host == ws.host && g.workspace_id.as_deref() == Some(ws.id.as_str())
+}
+
+fn entity_key(host: Option<&str>, id: &str) -> String {
+    match host {
+        Some(h) if !h.is_empty() => format!("{h}/{id}"),
+        _ => id.to_string(),
+    }
+}
+
+fn most_urgent(sessions: &[&Session]) -> Option<String> {
+    sessions
+        .iter()
+        .min_by_key(|s| status_urgency(&s.status))
+        .map(|s| s.status.clone())
+}
+
+fn sort_sessions(list: &mut [&Session], sort: SidebarSort, asc: bool) {
+    list.sort_by(|a, b| {
+        let ord = match sort {
+            SidebarSort::Created => a.created_at.cmp(&b.created_at),
+            SidebarSort::Name => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+            SidebarSort::Activity => a.last_event_at.cmp(&b.last_event_at),
+            SidebarSort::Status => status_urgency(&a.status).cmp(&status_urgency(&b.status)),
+            SidebarSort::Folder => a.cwd.cmp(&b.cwd),
+        };
+        if asc { ord } else { ord.reverse() }
+    });
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    fn sample_snapshot() -> Snapshot {
+        Snapshot {
+            groups: vec![Group {
+                id: "g1".to_string(),
+                name: "Backend".to_string(),
+                kind: "folder".to_string(),
+                path: Some("/repo/api".to_string()),
+                ..Default::default()
+            }],
+            sessions: vec![
+                Session {
+                    id: "s1".to_string(),
+                    name: "fix auth".to_string(),
+                    group_id: Some("g1".to_string()),
+                    status: "waiting".to_string(),
+                    harness_kind: "claude".to_string(),
+                    harness_name: "Claude".to_string(),
+                    ..Default::default()
+                },
+                Session {
+                    id: "s2".to_string(),
+                    name: "child run".to_string(),
+                    group_id: Some("g1".to_string()),
+                    parent_session: Some("s1".to_string()),
+                    status: "busy".to_string(),
+                    harness_kind: "claude".to_string(),
+                    harness_name: "Claude".to_string(),
+                    ..Default::default()
+                },
+                Session {
+                    id: "s3".to_string(),
+                    name: "shell".to_string(),
+                    status: "running".to_string(),
+                    harness_kind: "terminal".to_string(),
+                    harness_name: "Terminal".to_string(),
+                    ..Default::default()
+                },
+                Session {
+                    id: "s4".to_string(),
+                    name: "old".to_string(),
+                    status: "finished".to_string(),
+                    harness_kind: "claude".to_string(),
+                    harness_name: "Claude".to_string(),
+                    archived_at: Some("2026-12-01T00:00:00Z".to_string()),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn builds_grouped_sidebar_with_nested_child_and_archive() {
+        let snap = sample_snapshot();
+        let opts = SidebarOptions::default();
+        let rows = build_sidebar_rows(&snap, &opts);
+
+        assert!(
+            matches!(&rows[0], SidebarRow::GroupHeader { name, session_count: 2, .. } if name == "Backend")
+        );
+        assert!(
+            matches!(&rows[1], SidebarRow::Session { id, depth: 1, has_children: true, .. } if id == "s1")
+        );
+        assert!(matches!(&rows[2], SidebarRow::Session { id, depth: 2, .. } if id == "s2"));
+        assert!(matches!(&rows[3], SidebarRow::NoGroupHeader { .. }));
+        assert!(matches!(&rows[4], SidebarRow::Session { id, .. } if id == "s3"));
+        assert!(matches!(
+            &rows[5],
+            SidebarRow::ArchivedHeader {
+                count: 1,
+                expanded: false
+            }
+        ));
+    }
+
+    #[test]
+    fn strip_buckets_count_agent_statuses_and_terminals() {
+        let snap = sample_snapshot();
+        let buckets = build_strip_buckets(&snap, &SidebarOptions::default());
+        assert_eq!(buckets.len(), 3);
+        assert_eq!(buckets[0].kind, "waiting");
+        assert_eq!(buckets[0].count, 1);
+        assert_eq!(buckets[1].kind, "busy");
+        assert_eq!(buckets[1].count, 1);
+        assert_eq!(buckets[2].kind, "terminal");
+        assert_eq!(buckets[2].count, 1);
+    }
+
+    #[test]
+    fn focus_mode_collapses_other_groups_and_restores_previous() {
+        let mut opts = SidebarOptions::default();
+        opts.collapsed_groups.insert("g3".to_string());
+        let all = vec!["g1".to_string(), "g2".to_string(), "g3".to_string()];
+
+        opts.toggle_focus_group("g1", &all);
+        assert_eq!(opts.focused_group.as_deref(), Some("g1"));
+        assert!(!opts.collapsed_groups.contains("g1"));
+        assert!(opts.collapsed_groups.contains("g2"));
+        assert!(opts.collapsed_groups.contains("g3"));
+
+        // Leaving Focus mode restores only g3 collapsed.
+        opts.toggle_focus_group("g1", &all);
+        assert!(opts.focused_group.is_none());
+        assert!(!opts.collapsed_groups.contains("g2"));
+        assert!(opts.collapsed_groups.contains("g3"));
+    }
+}
