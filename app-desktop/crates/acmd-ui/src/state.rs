@@ -1658,6 +1658,21 @@ impl UiState {
         self.app.changes.toggle_folder(folder);
     }
 
+    /// Toggles the worktree picker menu in the Changes header.
+    pub fn toggle_changes_worktree_menu(&mut self) {
+        self.app.changes.worktree_menu_open = !self.app.changes.worktree_menu_open;
+    }
+
+    /// Switches the Changes drawer to another live git worktree (`None` = session's own).
+    pub fn set_changes_worktree(&mut self, worktree: Option<String>) {
+        if self.app.changes.worktree != worktree {
+            self.app.changes.set_worktree(worktree);
+            self.refresh_changes();
+        } else {
+            self.app.changes.worktree_menu_open = false;
+        }
+    }
+
     /// Selects a file in the Changes drawer and loads its hunks from the daemon if needed.
     pub fn select_changes_file(&mut self, path: &str) {
         self.app.changes.selected_path = Some(path.to_string());
@@ -1678,6 +1693,10 @@ impl UiState {
             return;
         };
         let host = self.session(&sid).and_then(|s| s.host.clone());
+        if self.app.changes.session_id.as_deref() != Some(sid.as_str()) {
+            self.app.changes.worktree = None;
+            self.app.changes.worktree_menu_open = false;
+        }
         self.app.changes.session_id = Some(sid.clone());
         self.app.changes.host = host.clone();
 
@@ -1690,11 +1709,15 @@ impl UiState {
         let Some(handle) = self.handle.clone() else {
             return;
         };
+        let worktree = self.app.changes.worktree.clone();
         self.app.changes.loading = true;
         thread::spawn(move || {
             let mut req = json!({ "id": sid });
             if let Some(h) = host {
                 req["host"] = json!(h);
+            }
+            if let Some(ref wt) = worktree {
+                req["worktree"] = json!(wt);
             }
             let res: Result<Diff, _> = client.call("session.diff", Some(&req), None);
             handle.update(move |ui, _| match res {
@@ -1705,6 +1728,13 @@ impl UiState {
                     }
                 }
                 Err(e) => {
+                    if worktree.is_some()
+                        && matches!(&e, acmd_ipc::IpcError::Daemon { code, .. } if code == "invalid")
+                    {
+                        ui.app.changes.set_worktree(None);
+                        ui.refresh_changes();
+                        return;
+                    }
                     ui.app.changes.loading = false;
                     ui.app.changes.error = Some(e.to_string());
                 }
@@ -1724,6 +1754,7 @@ impl UiState {
             return;
         };
         let host = self.app.changes.host.clone();
+        let worktree = self.app.changes.worktree.clone();
         let Some(client) = self.daemon_client.clone() else {
             return;
         };
@@ -1737,6 +1768,9 @@ impl UiState {
             });
             if let Some(h) = host {
                 req["host"] = json!(h);
+            }
+            if let Some(wt) = worktree {
+                req["worktree"] = json!(wt);
             }
             let res: Result<Diff, _> = client.call("session.diff", Some(&req), None);
             handle.update(move |ui, _| match res {
@@ -3932,8 +3966,21 @@ impl UiState {
         self.app.changes.folders = true;
         self.app.changes.apply_diff(Diff {
             id: "sess-a1b2c3d4e5f6".to_string(),
+            root: "/Users/dev/agent-command-desktop-phase5".to_string(),
             branch: "feat/desktop-phase-5".to_string(),
             base: "main".to_string(),
+            worktrees: Some(vec![
+                acmd_wire::Worktree {
+                    path: "/Users/dev/agent-command".to_string(),
+                    branch: Some("main".to_string()),
+                    current: Some(true),
+                },
+                acmd_wire::Worktree {
+                    path: "/Users/dev/agent-command-desktop-phase5".to_string(),
+                    branch: Some("feat/desktop-phase-5".to_string()),
+                    current: None,
+                },
+            ]),
             files: vec![
                 ChangedFile {
                     path: "crates/acmd-ui/src/changes_view.rs".to_string(),

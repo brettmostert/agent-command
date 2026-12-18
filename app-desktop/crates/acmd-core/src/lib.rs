@@ -20,6 +20,7 @@ pub mod workflows;
 
 pub use changes::{
     ChangesRow, ChangesState, diff_since, diff_status_badge, diff_summary, diff_why_empty,
+    diff_worktree_label,
 };
 pub use inbox::{
     InboxEntry, InboxFilter, InboxLayout, InboxState, is_item_open, next_inbox_selection,

@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use acmd_wire::{ChangedFile, Diff, DiffLine, ExplainRequest};
+use acmd_wire::{ChangedFile, Diff, DiffLine, ExplainRequest, Worktree};
 
 /// One row in the Changes file list: either a changed file or a collapsible folder.
 #[derive(Debug, Clone, PartialEq)]
@@ -137,6 +137,10 @@ pub struct ChangesState {
     pub closed_folders: BTreeSet<String>,
     pub session_id: Option<String>,
     pub host: Option<String>,
+    /// Selected sibling worktree path (`None` = the session's own worktree).
+    pub worktree: Option<String>,
+    /// Whether the Changes header worktree picker menu is expanded.
+    pub worktree_menu_open: bool,
     pub diff: Option<Diff>,
     pub selected_path: Option<String>,
     /// Selected `(hunk_index, line_index)` pairs within `selected_path` for Explain Selection.
@@ -198,6 +202,17 @@ impl ChangesState {
     /// Sets Flat (`false`) vs Folders (`true`) view mode.
     pub fn set_folders(&mut self, folders: bool) {
         self.folders = folders;
+    }
+
+    /// Switches target worktree (`None` for the session's own worktree), resetting file selection.
+    pub fn set_worktree(&mut self, worktree: Option<String>) {
+        if self.worktree != worktree {
+            self.worktree = worktree;
+            self.selected_path = None;
+            self.selected_lines.clear();
+            self.closed_folders.clear();
+        }
+        self.worktree_menu_open = false;
     }
 
     /// Toggles collapsed state of a folder row in Folders view.
@@ -275,6 +290,7 @@ impl ChangesState {
         Some(ExplainRequest {
             id: sid,
             host: self.host.clone(),
+            worktree: self.worktree.clone(),
             path: file.path.clone(),
             lines: None,
         })
@@ -289,6 +305,7 @@ impl ChangesState {
         Some(ExplainRequest {
             id: sid,
             host: self.host.clone(),
+            worktree: self.worktree.clone(),
             path: file.path.clone(),
             lines: Some(hunk.lines.clone()),
         })
@@ -315,6 +332,7 @@ impl ChangesState {
         Some(ExplainRequest {
             id: sid,
             host: self.host.clone(),
+            worktree: self.worktree.clone(),
             path: file.path.clone(),
             lines: Some(lines),
         })
@@ -355,6 +373,31 @@ pub fn diff_status_badge(file: &ChangedFile) -> &'static str {
         "conflicted" | "conflict" | "U" | "!" => "!",
         "reverted" | "=" => "=",
         _ => "M",
+    }
+}
+
+/// Display label for a git worktree entry (`"feat/ui (repo-ui) · this session"`).
+#[must_use]
+pub fn diff_worktree_label(wt: &Worktree) -> String {
+    let branch = wt
+        .branch
+        .as_deref()
+        .filter(|b| !b.is_empty())
+        .unwrap_or("detached");
+    let folder = wt
+        .path
+        .rsplit(['/', '\\'])
+        .find(|s| !s.is_empty())
+        .unwrap_or("");
+    let suffix = if wt.current.unwrap_or(false) {
+        " · this session"
+    } else {
+        ""
+    };
+    if folder.is_empty() {
+        format!("{branch}{suffix}")
+    } else {
+        format!("{branch} ({folder}){suffix}")
     }
 }
 

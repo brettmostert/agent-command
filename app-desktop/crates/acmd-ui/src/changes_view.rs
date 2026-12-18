@@ -3,7 +3,9 @@
 //! line stripes, Flat vs Folders tree toggle, gutter-separated selectable diff lines,
 //! and Explain File / Block / Selection.
 
-use acmd_core::{diff_since, diff_status_badge, diff_summary, diff_why_empty};
+use acmd_core::{
+    diff_since, diff_status_badge, diff_summary, diff_why_empty, diff_worktree_label,
+};
 use rune::tok::{Family, TextStyle};
 use rune::{Cursor, Drag, El, Phase, ScrollSpec, col, el, row, spacer, text};
 
@@ -26,6 +28,16 @@ pub fn build_changes_drawer(state: &UiState) -> Option<El> {
         .diff
         .as_ref()
         .map_or_else(String::new, diff_summary);
+    let worktrees = changes
+        .diff
+        .as_ref()
+        .and_then(|d| d.worktrees.as_deref())
+        .unwrap_or(&[]);
+    let active_root = changes
+        .diff
+        .as_ref()
+        .map_or("", |d| d.root.as_str());
+    let has_worktree_switcher = worktrees.len() > 1;
 
     let resize_handle = el()
         .key("changes-resize-handle")
@@ -46,6 +58,52 @@ pub fn build_changes_drawer(state: &UiState) -> Option<El> {
             }
         });
 
+    let summary_slot = if has_worktree_switcher {
+        row()
+            .key("changes-worktree-btn")
+            .role("button")
+            .label(format!("Switch worktree: {summary_text}"))
+            .help(format!("Switch git worktree ({active_root})"))
+            .grow(1.0)
+            .min_w(0.0)
+            .px(5.0)
+            .py(2.0)
+            .radius(4.0)
+            .center_y()
+            .gap(4.0)
+            .fill(if changes.worktree_menu_open {
+                t.accent.alpha(0.18)
+            } else {
+                rune::Color::TRANSPARENT
+            })
+            .hover(t.hover)
+            .cursor(Cursor::Pointer)
+            .on_press(|ui: &mut UiState| ui.toggle_changes_worktree_menu())
+            .child(
+                text(summary_text)
+                    .font(TextStyle::new(11.0, 500.0))
+                    .color(t.text_secondary)
+                    .truncate()
+                    .shrink(),
+            )
+            .child(
+                text(if changes.worktree_menu_open { "▴" } else { "▾" })
+                    .font(TextStyle::new(9.5, 600.0))
+                    .color(t.text_muted),
+            )
+    } else {
+        el().grow(1.0)
+            .min_w(0.0)
+            .help(summary_text.clone())
+            .child(
+                text(summary_text)
+                    .font(TextStyle::new(11.0, 450.0))
+                    .color(t.text_muted)
+                    .truncate()
+                    .shrink(),
+            )
+    };
+
     let header = row()
         .key("changes-header")
         .w_full()
@@ -59,18 +117,7 @@ pub fn build_changes_drawer(state: &UiState) -> Option<El> {
                 .font(TextStyle::new(12.0, 650.0))
                 .color(t.text_primary),
         )
-        .child(
-            el().grow(1.0)
-                .min_w(0.0)
-                .help(summary_text.clone())
-                .child(
-                    text(summary_text)
-                        .font(TextStyle::new(11.0, 450.0))
-                        .color(t.text_muted)
-                        .truncate()
-                        .shrink(),
-                ),
-        )
+        .child(summary_slot)
         .child(drawer_chip(
             "changes-refresh",
             "↻",
@@ -167,7 +214,7 @@ pub fn build_changes_drawer(state: &UiState) -> Option<El> {
     let file_list = build_file_list(state);
     let diff_body = build_diff_body(state);
 
-    let panel = col()
+    let mut panel = col()
         .key("changes-drawer")
         .role("complementary")
         .label("Changes panel")
@@ -175,10 +222,65 @@ pub fn build_changes_drawer(state: &UiState) -> Option<El> {
         .h_full()
         .min_h(0.0)
         .fill(t.sidebar_bg)
-        .child(header)
-        .child(totals_bar)
-        .child(file_list)
-        .child(diff_body);
+        .child(header);
+
+    if has_worktree_switcher && changes.worktree_menu_open {
+        let mut menu = col()
+            .key("changes-worktree-menu")
+            .w_full()
+            .max_h(160.0)
+            .px(6.0)
+            .py(5.0)
+            .gap(2.0)
+            .fill(t.surface)
+            .border_sides([0.0, 0.0, 1.0, 0.0], t.border)
+            .scroll(ScrollSpec::default());
+        for (idx, wt) in worktrees.iter().enumerate() {
+            let is_active = wt.path == active_root;
+            let label = diff_worktree_label(wt);
+            let target = if wt.current.unwrap_or(false) {
+                None
+            } else {
+                Some(wt.path.clone())
+            };
+            menu = menu.child(
+                row()
+                    .key(format!("chg-wt-{idx}"))
+                    .role("button")
+                    .label(label.clone())
+                    .help(wt.path.clone())
+                    .w_full()
+                    .px(7.0)
+                    .py(4.0)
+                    .radius(4.0)
+                    .center_y()
+                    .gap(6.0)
+                    .fill(if is_active {
+                        t.selected
+                    } else {
+                        rune::Color::TRANSPARENT
+                    })
+                    .hover(if is_active { t.selected } else { t.hover })
+                    .cursor(Cursor::Pointer)
+                    .on_press(move |ui: &mut UiState| ui.set_changes_worktree(target.clone()))
+                    .child(
+                        text(if is_active { "✓" } else { " " })
+                            .font(TextStyle::new(10.5, 700.0).family(Family::Mono))
+                            .color(t.accent),
+                    )
+                    .child(
+                        text(label)
+                            .font(TextStyle::new(11.0, if is_active { 600.0 } else { 450.0 }))
+                            .color(t.text_primary)
+                            .truncate()
+                            .shrink(),
+                    ),
+            );
+        }
+        panel = panel.child(menu);
+    }
+
+    let panel = panel.child(totals_bar).child(file_list).child(diff_body);
 
     Some(
         row()
