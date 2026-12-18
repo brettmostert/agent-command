@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use acmd_core::{
     AcmdUpgradeState, ActiveOverlay, AppState, ConfirmDialog, ConnectionState, DesktopPrefs,
-    DiffCompare, FocusDirection, HEALTH_ACMD_OLDER, HEALTH_SETUP_REFRESH, HostFilter, InboxFilter,
+    FocusDirection, HEALTH_ACMD_OLDER, HEALTH_SETUP_REFRESH, HostFilter, InboxFilter,
     KeyAction, KeyCombo, PaletteCommand, PaletteContext, PaletteItem, PopupOpens, PopupStyle,
     ReleaseChange, ReleaseEntry, ReportDraft, ReportKind, SettingsSection, SidebarSort,
     SidebarViewMode, SplitDirection, TranscriptState, filter_palette, is_agent_session,
@@ -1644,13 +1644,18 @@ impl UiState {
         }
     }
 
-    /// Switches Changes drawer comparison scope (`Uncommitted` vs `Branch`) and refreshes.
-    pub fn set_changes_compare(&mut self, compare: DiffCompare) {
-        if self.app.changes.compare != compare {
-            self.app.changes.compare = compare;
-            self.app.changes.clear_selection();
-            self.refresh_changes();
+    /// Switches Changes drawer between Flat (`false`) and Folders (`true`) view.
+    pub fn set_changes_folders(&mut self, folders: bool) {
+        if self.app.changes.folders != folders {
+            self.app.changes.set_folders(folders);
+            self.app.prefs.changes_folders = folders;
+            self.save_prefs();
         }
+    }
+
+    /// Toggles collapsed state of a folder in the Changes Folders tree.
+    pub fn toggle_changes_folder(&mut self, folder: &str) {
+        self.app.changes.toggle_folder(folder);
     }
 
     /// Selects a file in the Changes drawer and loads its hunks from the daemon if needed.
@@ -1685,20 +1690,17 @@ impl UiState {
         let Some(handle) = self.handle.clone() else {
             return;
         };
-        let compare = self.app.changes.compare.as_wire().to_string();
         self.app.changes.loading = true;
         thread::spawn(move || {
-            let req = json!({ "id": sid, "host": host, "compare": compare });
+            let mut req = json!({ "id": sid });
+            if let Some(h) = host {
+                req["host"] = json!(h);
+            }
             let res: Result<Diff, _> = client.call("session.diff", Some(&req), None);
             handle.update(move |ui, _| match res {
                 Ok(diff) => {
                     ui.app.changes.apply_diff(diff);
-                    if ui
-                        .app
-                        .changes
-                        .selected_file()
-                        .is_some_and(|f| f.hunks.is_none())
-                    {
+                    if ui.app.changes.selected_path.is_some() {
                         ui.fetch_selected_diff_hunks();
                     }
                 }
@@ -1722,7 +1724,6 @@ impl UiState {
             return;
         };
         let host = self.app.changes.host.clone();
-        let compare = self.app.changes.compare.as_wire().to_string();
         let Some(client) = self.daemon_client.clone() else {
             return;
         };
@@ -1730,12 +1731,13 @@ impl UiState {
             return;
         };
         thread::spawn(move || {
-            let req = json!({
+            let mut req = json!({
                 "id": sid,
-                "host": host,
-                "compare": compare,
                 "path": path,
             });
+            if let Some(h) = host {
+                req["host"] = json!(h);
+            }
             let res: Result<Diff, _> = client.call("session.diff", Some(&req), None);
             handle.update(move |ui, _| match res {
                 Ok(diff) => ui.app.changes.merge_file_diff(diff),
@@ -3925,17 +3927,18 @@ impl UiState {
             tree.focus("p1");
         });
 
-        // Demo Diff for Changes drawer scene.
+        // Demo Diff for Changes drawer scene (matching v0.129.0 unified view).
         self.app.changes.session_id = Some("sess-a1b2c3d4e5f6".to_string());
+        self.app.changes.folders = true;
         self.app.changes.apply_diff(Diff {
             id: "sess-a1b2c3d4e5f6".to_string(),
-            branch: "feat/desktop-phase-4".to_string(),
-            base: "feat/desktop-phase-3".to_string(),
-            compare: "uncommitted".to_string(),
+            branch: "feat/desktop-phase-5".to_string(),
+            base: "main".to_string(),
             files: vec![
                 ChangedFile {
                     path: "crates/acmd-ui/src/changes_view.rs".to_string(),
-                    status: "A".to_string(),
+                    status: "added".to_string(),
+                    uncommitted: Some(true),
                     added: 142,
                     removed: 0,
                     hunks: Some(vec![Hunk {
@@ -3948,12 +3951,14 @@ impl UiState {
                                 text:
                                     "pub fn build_changes_drawer(state: &UiState) -> Option<El> {"
                                         .to_string(),
+                                uncommitted: Some(true),
                             },
                             DiffLine {
                                 kind: "add".to_string(),
                                 old: None,
                                 new: Some(2),
                                 text: "    if !state.app.changes.open { return None; }".to_string(),
+                                uncommitted: Some(true),
                             },
                             DiffLine {
                                 kind: "context".to_string(),
@@ -3961,6 +3966,7 @@ impl UiState {
                                 new: Some(3),
                                 text: "    // Separate gutter and selectable code columns"
                                     .to_string(),
+                                uncommitted: None,
                             },
                         ],
                     }]),
@@ -3968,7 +3974,8 @@ impl UiState {
                 },
                 ChangedFile {
                     path: "crates/acmd-core/src/transcript.rs".to_string(),
-                    status: "M".to_string(),
+                    status: "modified".to_string(),
+                    uncommitted: Some(false),
                     added: 24,
                     removed: 3,
                     ..ChangedFile::default()
@@ -4392,8 +4399,10 @@ mod tests {
 
         ui.toggle_changes_drawer();
         assert!(ui.app.changes.open);
-        ui.set_changes_compare(DiffCompare::Branch);
-        assert_eq!(ui.app.changes.compare, DiffCompare::Branch);
+        ui.set_changes_folders(false);
+        assert!(!ui.app.changes.folders);
+        ui.set_changes_folders(true);
+        assert!(ui.app.changes.folders);
 
         ui.open_scheduled_jobs();
         assert_eq!(ui.app.overlay, ActiveOverlay::Scheduled);

@@ -278,6 +278,8 @@ pub struct ChangedFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub truncated: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uncommitted: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub untracked: Option<bool>,
 }
 
@@ -291,6 +293,8 @@ pub struct DiffLine {
     pub old: Option<i64>,
     #[serde(default)]
     pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uncommitted: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -420,8 +424,6 @@ pub struct Diff {
     #[serde(default)]
     pub branch: String,
     #[serde(default)]
-    pub compare: String,
-    #[serde(default)]
     pub files: Vec<ChangedFile>,
     #[serde(default)]
     pub id: String,
@@ -433,8 +435,6 @@ pub struct Diff {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct DiffRequest {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub compare: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
     #[serde(default)]
@@ -495,8 +495,6 @@ pub struct Event {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ExplainRequest {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub compare: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
     #[serde(default)]

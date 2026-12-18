@@ -70,7 +70,7 @@ mod tests {
 
         let diff: Diff =
             serde_json::from_str(&wire_fixture("diff.json")).expect("diff.json should decode");
-        assert!(!diff.compare.is_empty());
+        assert!(!diff.id.is_empty());
 
         let diff_file: Diff = serde_json::from_str(&wire_fixture("diff_file.json"))
             .expect("diff_file.json should decode");

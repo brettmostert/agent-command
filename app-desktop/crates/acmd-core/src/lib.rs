@@ -18,7 +18,9 @@ pub mod transcript;
 pub mod upkeep;
 pub mod workflows;
 
-pub use changes::{ChangesState, DiffCompare, diff_status_badge};
+pub use changes::{
+    ChangesRow, ChangesState, diff_since, diff_status_badge, diff_summary, diff_why_empty,
+};
 pub use inbox::{
     InboxEntry, InboxFilter, InboxLayout, InboxState, is_item_open, next_inbox_selection,
     visible_inbox_items,
@@ -144,6 +146,8 @@ pub struct DesktopPrefs {
     pub speech_speed: f32,
     #[serde(default)]
     pub changes_open: bool,
+    #[serde(default)]
+    pub changes_folders: bool,
     #[serde(default = "default_true")]
     pub tray_enabled: bool,
     #[serde(default)]
@@ -191,6 +195,7 @@ impl Default for DesktopPrefs {
             auto_read_aloud: false,
             speech_speed: default_speech_speed(),
             changes_open: false,
+            changes_folders: false,
             tray_enabled: true,
             open_at_login: false,
             show_release_notes_after_updates: true,
@@ -361,6 +366,7 @@ impl AppState {
         self.popup.auto_read_aloud = self.prefs.auto_read_aloud;
         self.speech.set_speed(self.prefs.speech_speed);
         self.changes.open = self.prefs.changes_open;
+        self.changes.folders = self.prefs.changes_folders;
     }
 
     /// Returns `true` when `session_id` is muted directly or through an ancestor group.

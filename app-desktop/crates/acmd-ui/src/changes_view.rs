@@ -1,7 +1,9 @@
-//! Right-hand resizable Changes (diff) drawer: Uncommitted vs Branch toggle,
-//! file list, gutter-separated diff lines for clean copy, and Explain File/Block/Selection.
+//! Right-hand resizable Changes (diff) drawer matching `v0.129.0` (`ChangesView.swift`):
+//! one unified view since the branch left the default branch, yellow uncommitted dots &
+//! line stripes, Flat vs Folders tree toggle, gutter-separated selectable diff lines,
+//! and Explain File / Block / Selection.
 
-use acmd_core::{DiffCompare, diff_status_badge};
+use acmd_core::{diff_since, diff_status_badge, diff_summary, diff_why_empty};
 use rune::tok::{Family, TextStyle};
 use rune::{Cursor, Drag, El, Phase, ScrollSpec, col, el, row, spacer, text};
 
@@ -19,15 +21,11 @@ pub fn build_changes_drawer(state: &UiState) -> Option<El> {
     let initial_width = width;
     let changes = &state.app.changes;
     let (total_add, total_del) = changes.totals();
-    let branch_info = changes.diff.as_ref().map_or_else(String::new, |d| {
-        if d.branch.is_empty() {
-            String::new()
-        } else if d.base.is_empty() {
-            d.branch.clone()
-        } else {
-            format!("{} → {}", d.branch, d.base)
-        }
-    });
+    let uncommitted_count = changes.uncommitted_count();
+    let summary_text = changes
+        .diff
+        .as_ref()
+        .map_or_else(String::new, diff_summary);
 
     let resize_handle = el()
         .key("changes-resize-handle")
@@ -48,37 +46,35 @@ pub fn build_changes_drawer(state: &UiState) -> Option<El> {
             }
         });
 
-    let file_count = changes.diff.as_ref().map_or(0, |d| d.files.len());
-    let summary_str = if file_count == 1 {
-        format!("1 file +{total_add} −{total_del}")
-    } else if file_count > 1 {
-        format!("{file_count} files +{total_add} −{total_del}")
-    } else {
-        format!("+{total_add} −{total_del}")
-    };
-
     let header = row()
         .key("changes-header")
         .w_full()
-        .h(36.0)
+        .h(34.0)
         .px(10.0)
         .center_y()
-        .gap(6.0)
+        .gap(8.0)
         .border_sides([0.0, 0.0, 1.0, 0.0], t.border_subtle)
         .child(
             text("Changes")
-                .font(TextStyle::new(12.5, 650.0))
+                .font(TextStyle::new(12.0, 650.0))
                 .color(t.text_primary),
         )
         .child(
-            text(summary_str)
-                .font(TextStyle::new(10.5, 550.0).family(Family::Mono))
-                .color(t.text_muted),
+            el().grow(1.0)
+                .min_w(0.0)
+                .help(summary_text.clone())
+                .child(
+                    text(summary_text)
+                        .font(TextStyle::new(11.0, 450.0))
+                        .color(t.text_muted)
+                        .truncate()
+                        .shrink(),
+                ),
         )
-        .child(spacer())
         .child(drawer_chip(
             "changes-refresh",
             "↻",
+            "Refresh changes",
             false,
             t,
             |ui: &mut UiState| ui.refresh_changes(),
@@ -86,41 +82,87 @@ pub fn build_changes_drawer(state: &UiState) -> Option<El> {
         .child(drawer_chip(
             "changes-close",
             "×",
+            "Close changes",
             false,
             t,
             |ui: &mut UiState| ui.toggle_changes_drawer(),
         ));
 
-    let scope_bar = row()
-        .key("changes-scope-bar")
+    let file_count = changes.diff.as_ref().map_or(0, |d| d.files.len());
+    let truncated = changes
+        .diff
+        .as_ref()
+        .and_then(|d| d.truncated)
+        .unwrap_or(false);
+    let count_label = format!(
+        "{file_count}{} {}",
+        if truncated { "+" } else { "" },
+        if file_count == 1 { "file" } else { "files" }
+    );
+
+    let mut totals_bar = row()
+        .key("changes-totals-bar")
         .w_full()
         .px(10.0)
-        .py(6.0)
+        .py(5.0)
         .center_y()
-        .gap(6.0)
+        .gap(8.0)
+        .flex_wrap()
         .border_sides([0.0, 0.0, 1.0, 0.0], t.border_subtle)
-        .child(drawer_chip(
-            "changes-uncommitted",
-            DiffCompare::Uncommitted.label(),
-            changes.compare == DiffCompare::Uncommitted,
-            t,
-            |ui: &mut UiState| ui.set_changes_compare(DiffCompare::Uncommitted),
-        ))
-        .child(drawer_chip(
-            "changes-branch",
-            DiffCompare::Branch.label(),
-            changes.compare == DiffCompare::Branch,
-            t,
-            |ui: &mut UiState| ui.set_changes_compare(DiffCompare::Branch),
-        ))
-        .child(spacer())
         .child(
-            text(branch_info)
-                .font(TextStyle::new(10.5, 450.0).family(Family::Mono))
-                .color(t.text_muted)
-                .truncate()
-                .shrink(),
+            text(count_label)
+                .font(TextStyle::new(11.0, 500.0))
+                .color(t.text_muted),
+        )
+        .child(
+            text(format!("+{total_add}"))
+                .font(TextStyle::new(11.0, 550.0).family(Family::Mono))
+                .color(t.status_running),
+        )
+        .child(
+            text(format!("−{total_del}"))
+                .font(TextStyle::new(11.0, 550.0).family(Family::Mono))
+                .color(t.status_error),
         );
+
+    if uncommitted_count > 0 {
+        totals_bar = totals_bar.child(
+            row()
+                .key("changes-uncommitted-count")
+                .center_y()
+                .gap(4.0)
+                .help("Files with changes that aren't committed yet: ● here, and a bar beside each line")
+                .child(
+                    text("●")
+                        .font(TextStyle::new(9.5, 700.0))
+                        .color(t.status_waiting),
+                )
+                .child(
+                    text(format!("{uncommitted_count} uncommitted"))
+                        .font(TextStyle::new(11.0, 450.0))
+                        .color(t.text_muted),
+                ),
+        );
+    }
+
+    totals_bar = totals_bar
+        .child(spacer())
+        .child(drawer_chip(
+            "changes-view-flat",
+            "Flat",
+            "List the files by their paths",
+            !changes.folders,
+            t,
+            |ui: &mut UiState| ui.set_changes_folders(false),
+        ))
+        .child(drawer_chip(
+            "changes-view-folders",
+            "Folders",
+            "List the files in their folders",
+            changes.folders,
+            t,
+            |ui: &mut UiState| ui.set_changes_folders(true),
+        ));
 
     let file_list = build_file_list(state);
     let diff_body = build_diff_body(state);
@@ -134,7 +176,7 @@ pub fn build_changes_drawer(state: &UiState) -> Option<El> {
         .min_h(0.0)
         .fill(t.sidebar_bg)
         .child(header)
-        .child(scope_bar)
+        .child(totals_bar)
         .child(file_list)
         .child(diff_body);
 
@@ -153,7 +195,7 @@ fn build_file_list(state: &UiState) -> El {
     let mut list = col()
         .key("changes-files")
         .w_full()
-        .max_h(160.0)
+        .max_h(176.0)
         .px(6.0)
         .py(6.0)
         .gap(2.0)
@@ -162,11 +204,11 @@ fn build_file_list(state: &UiState) -> El {
 
     let Some(diff) = &state.app.changes.diff else {
         let msg = if state.app.changes.loading {
-            "Loading changes…"
+            "Reading the changes…"
         } else if let Some(err) = &state.app.changes.error {
             err.as_str()
         } else {
-            "No diff loaded"
+            "Reading the changes…"
         };
         return list.child(
             el().padding(10.0).child(
@@ -180,29 +222,54 @@ fn build_file_list(state: &UiState) -> El {
     if diff.files.is_empty() {
         return list.child(
             el().padding(10.0).child(
-                text("Working tree clean")
+                text(format!("Nothing has changed{}.", diff_since(diff)))
                     .font(TextStyle::new(11.5, 450.0))
                     .color(t.text_muted),
             ),
         );
     }
 
-    for (idx, file) in diff.files.iter().enumerate() {
-        let is_sel = state.app.changes.selected_path.as_deref() == Some(file.path.as_str());
-        let badge = diff_status_badge(file);
-        let badge_color = match badge {
-            "A" | "?" => t.status_running,
-            "D" | "!" => t.status_error,
-            "R" => t.accent,
-            _ => t.status_waiting,
-        };
-        let path_click = file.path.clone();
+    let rows = state.app.changes.rows();
+    let folders_mode = state.app.changes.folders;
 
-        list = list.child(
-            row()
+    for (idx, item) in rows.into_iter().enumerate() {
+        let indent = (item.depth.min(8) as f32) * 12.0;
+        let dot_el = el().w(10.0).center().child(
+            text(if item.uncommitted { "●" } else { " " })
+                .font(TextStyle::new(9.0, 700.0))
+                .color(t.status_waiting),
+        );
+
+        if let Some(file) = item.file {
+            let is_sel = state.app.changes.selected_path.as_deref() == Some(file.path.as_str());
+            let badge = diff_status_badge(&file);
+            let badge_color = match badge {
+                "A" | "?" => t.status_running,
+                "D" | "!" => t.status_error,
+                "R" => t.accent,
+                _ => t.status_waiting,
+            };
+            let path_click = file.path.clone();
+            let tip = format!(
+                "{}: {}{}",
+                file.path,
+                if file.untracked.unwrap_or(false) {
+                    "new"
+                } else {
+                    file.status.as_str()
+                },
+                if item.uncommitted {
+                    ", with changes not committed"
+                } else {
+                    ""
+                }
+            );
+
+            let mut file_row = row()
                 .key(format!("chg-file-{idx}"))
                 .role("button")
                 .label(format!("{badge} {}", file.path))
+                .help(tip)
                 .w_full()
                 .px(7.0)
                 .py(4.0)
@@ -217,27 +284,116 @@ fn build_file_list(state: &UiState) -> El {
                 .hover(if is_sel { t.selected } else { t.hover })
                 .cursor(Cursor::Pointer)
                 .on_press(move |ui: &mut UiState| ui.select_changes_file(&path_click))
+                .child(dot_el);
+
+            if indent > 0.0 {
+                file_row = file_row.child(el().w(indent));
+            }
+
+            file_row = file_row
                 .child(
                     text(badge)
                         .font(TextStyle::new(10.5, 700.0).family(Family::Mono))
                         .color(badge_color),
                 )
                 .child(
-                    text(file.path.clone())
+                    text(item.name)
                         .font(
                             TextStyle::new(11.5, if is_sel { 600.0 } else { 450.0 })
                                 .family(Family::Mono),
                         )
                         .color(t.text_primary)
+                        .truncate(),
+                );
+
+            if !folders_mode && !item.parent.is_empty() {
+                file_row = file_row.child(
+                    text(item.parent)
+                        .font(TextStyle::new(10.5, 400.0).family(Family::Mono))
+                        .color(t.text_muted)
                         .truncate()
                         .shrink(),
-                )
-                .child(spacer())
-                .child(
-                    text(format!("+{} -{}", file.added, file.removed))
+                );
+            }
+
+            file_row = file_row.child(spacer());
+
+            if file.binary.unwrap_or(false) {
+                file_row = file_row.child(
+                    text("binary")
                         .font(TextStyle::new(10.0, 500.0).family(Family::Mono))
                         .color(t.text_muted),
-                ),
+                );
+            } else {
+                if file.added > 0 {
+                    file_row = file_row.child(
+                        text(format!("+{}", file.added))
+                            .font(TextStyle::new(10.0, 500.0).family(Family::Mono))
+                            .color(t.status_running),
+                    );
+                }
+                if file.removed > 0 {
+                    file_row = file_row.child(
+                        text(format!("−{}", file.removed))
+                            .font(TextStyle::new(10.0, 500.0).family(Family::Mono))
+                            .color(t.status_error),
+                    );
+                }
+            }
+
+            list = list.child(file_row);
+        } else {
+            let folder_key = item.folder.clone();
+            let chevron = if item.closed { "▸" } else { "▾" };
+            let mut folder_row = row()
+                .key(format!("chg-folder-{idx}"))
+                .role("button")
+                .label(format!(
+                    "Folder {}, {}",
+                    item.name,
+                    if item.closed { "closed" } else { "open" }
+                ))
+                .help(item.folder.clone())
+                .w_full()
+                .px(7.0)
+                .py(4.0)
+                .radius(5.0)
+                .center_y()
+                .gap(6.0)
+                .hover(t.hover)
+                .cursor(Cursor::Pointer)
+                .on_press(move |ui: &mut UiState| ui.toggle_changes_folder(&folder_key))
+                .child(dot_el);
+
+            if indent > 0.0 {
+                folder_row = folder_row.child(el().w(indent));
+            }
+
+            folder_row = folder_row
+                .child(
+                    text(chevron)
+                        .font(TextStyle::new(10.5, 600.0))
+                        .color(t.text_muted),
+                )
+                .child(
+                    text(item.name)
+                        .font(TextStyle::new(11.5, 500.0).family(Family::Mono))
+                        .color(t.text_secondary)
+                        .truncate()
+                        .shrink(),
+                );
+
+            list = list.child(folder_row);
+        }
+    }
+
+    if diff.truncated.unwrap_or(false) {
+        list = list.child(
+            el().padding(8.0).child(
+                text("There are more files than these.")
+                    .font(TextStyle::new(11.0, 400.0))
+                    .color(t.text_muted),
+            ),
         );
     }
 
@@ -271,18 +427,23 @@ fn build_diff_body(state: &UiState) -> El {
         .fill(t.surface)
         .border_sides([0.0, 0.0, 1.0, 0.0], t.border_subtle)
         .child(
-            text(file.path.clone())
-                .font(TextStyle::new(11.0, 600.0).family(Family::Mono))
-                .color(t.text_primary)
-                .truncate()
-                .shrink(),
-        )
-        .child(spacer());
+            el().grow(1.0)
+                .min_w(0.0)
+                .help(file.path.clone())
+                .child(
+                    text(file.path.clone())
+                        .font(TextStyle::new(11.0, 600.0).family(Family::Mono))
+                        .color(t.text_primary)
+                        .truncate()
+                        .shrink(),
+                ),
+        );
 
     if can_explain {
         actions = actions.child(drawer_chip(
             "explain-file-btn",
-            "Explain File",
+            "Explain",
+            "Ask the session's agent to explain this file's changes",
             false,
             t,
             |ui: &mut UiState| ui.explain_changes_file(),
@@ -294,6 +455,7 @@ fn build_diff_body(state: &UiState) -> El {
             el().key("explain-selection-btn")
                 .role("button")
                 .label(format!("Explain {sel_count} lines"))
+                .help("Ask the session's agent to explain the selected lines")
                 .px(7.0)
                 .py(3.0)
                 .radius(5.0)
@@ -317,10 +479,10 @@ fn build_diff_body(state: &UiState) -> El {
         .fill(t.window_bg)
         .scroll(ScrollSpec::default());
 
-    if file.binary.unwrap_or(false) {
+    if let Some(why) = diff_why_empty(file) {
         scroll = scroll.child(
             el().padding(14.0).child(
-                text("Binary file changed (preview unavailable).")
+                text(why)
                     .font(TextStyle::new(11.5, 450.0))
                     .color(t.text_muted),
             ),
@@ -349,6 +511,7 @@ fn build_diff_body(state: &UiState) -> El {
                     el().key(format!("explain-hunk-{h_idx}"))
                         .role("button")
                         .label("Explain this block")
+                        .help("Ask the session's agent to explain this diff block")
                         .px(6.0)
                         .py(2.0)
                         .radius(4.0)
@@ -366,15 +529,16 @@ fn build_diff_body(state: &UiState) -> El {
             scroll = scroll.child(hunk_hdr);
 
             // Render separate gutter and selectable code columns so copy never grabs gutter chars.
-            let mut gutter_col = col().w(62.0).fill(t.sidebar_bg);
+            let mut gutter_col = col().w(68.0).fill(t.sidebar_bg);
             let mut code_col = col().grow(1.0).min_w(0.0).selection_group(true);
 
             for (l_idx, line) in hunk.lines.iter().enumerate() {
                 let is_line_sel = state.app.changes.selected_lines.contains(&(h_idx, l_idx));
+                let is_uncommitted = line.uncommitted.unwrap_or(false);
                 let (sign, bg, fg) = match line.kind.as_str() {
                     "add" => ("+", t.status_running.alpha(0.14), t.status_running),
                     "delete" | "del" | "remove" => {
-                        ("-", t.status_error.alpha(0.14), t.status_error)
+                        ("−", t.status_error.alpha(0.14), t.status_error)
                     }
                     "note" => ("\\", rune::Color::TRANSPARENT, t.text_muted),
                     _ => (" ", rune::Color::TRANSPARENT, t.text_secondary),
@@ -392,23 +556,27 @@ fn build_diff_body(state: &UiState) -> El {
                     .map_or_else(|| "   ".to_string(), |n| format!("{n:>3}"));
                 let gutter_text = format!("{old_no} {new_no} {sign}");
 
+                let mut gutter_row = el()
+                    .key(format!("dg-{h_idx}-{l_idx}"))
+                    .role("button")
+                    .label(format!("Select diff line {}", l_idx + 1))
+                    .w_full()
+                    .min_h(18.0)
+                    .px(5.0)
+                    .center_y()
+                    .fill(row_bg)
+                    .hover(t.hover)
+                    .cursor(Cursor::Pointer)
+                    .on_press(move |ui: &mut UiState| ui.app.changes.toggle_line(h_idx, l_idx));
+                if is_uncommitted {
+                    gutter_row = gutter_row.border_sides([0.0, 0.0, 0.0, 3.0], t.status_waiting);
+                }
                 gutter_col = gutter_col.child(
-                    el().key(format!("dg-{h_idx}-{l_idx}"))
-                        .role("button")
-                        .label(format!("Select diff line {}", l_idx + 1))
-                        .w_full()
-                        .min_h(18.0)
-                        .px(4.0)
-                        .center_y()
-                        .fill(row_bg)
-                        .hover(t.hover)
-                        .cursor(Cursor::Pointer)
-                        .on_press(move |ui: &mut UiState| ui.app.changes.toggle_line(h_idx, l_idx))
-                        .child(
-                            text(gutter_text)
-                                .font(TextStyle::new(10.0, 450.0).family(Family::Mono))
-                                .color(if is_line_sel { t.accent } else { fg }),
-                        ),
+                    gutter_row.child(
+                        text(gutter_text)
+                            .font(TextStyle::new(10.0, 450.0).family(Family::Mono))
+                            .color(if is_line_sel { t.accent } else { fg }),
+                    ),
                 );
 
                 code_col = code_col.child(
@@ -443,7 +611,7 @@ fn build_diff_body(state: &UiState) -> El {
         if file.truncated.unwrap_or(false) {
             scroll = scroll.child(
                 el().padding(10.0).child(
-                    text("Diff output truncated (file too large).")
+                    text("This diff is too large to show in full.")
                         .font(TextStyle::new(11.0, 500.0))
                         .color(t.text_muted),
                 ),
@@ -452,7 +620,7 @@ fn build_diff_body(state: &UiState) -> El {
     } else {
         scroll = scroll.child(
             el().padding(14.0).child(
-                text("Loading hunks…")
+                text("Reading the changes…")
                     .font(TextStyle::new(11.5, 400.0))
                     .color(t.text_muted),
             ),
@@ -471,6 +639,7 @@ fn build_diff_body(state: &UiState) -> El {
 fn drawer_chip(
     key: &'static str,
     label: &'static str,
+    tip: &'static str,
     active: bool,
     t: crate::theme::UiTheme,
     on_press: fn(&mut UiState),
@@ -478,6 +647,7 @@ fn drawer_chip(
     el().key(key)
         .role("button")
         .label(label)
+        .help(tip)
         .px(7.0)
         .py(3.0)
         .radius(5.0)
