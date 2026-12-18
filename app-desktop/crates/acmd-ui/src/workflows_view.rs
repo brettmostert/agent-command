@@ -252,7 +252,12 @@ pub fn build_harness_picker(state: &UiState) -> El {
             ),
     );
 
-    modal_shell("harness-picker-overlay", "New Session", 560.0, t, body)
+    let title = match state.pending_split_dir {
+        Some(acmd_core::SplitDirection::Horizontal) => "Split Right with",
+        Some(acmd_core::SplitDirection::Vertical) => "Split Down with",
+        None => "New Session",
+    };
+    modal_shell("harness-picker-overlay", title, 560.0, t, body)
 }
 
 fn build_folder_chooser(state: &UiState) -> El {

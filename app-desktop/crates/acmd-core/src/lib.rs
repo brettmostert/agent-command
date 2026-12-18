@@ -287,18 +287,20 @@ impl Default for AppState {
 impl AppState {
     /// Applies a freshly assembled daemon snapshot, reconciling pane sets and selection.
     pub fn apply_snapshot(&mut self, snap: Snapshot) {
-        // Reconcile daemon sets.
+        // Reconcile daemon sets (only sets with >= 2 listed sessions, matching SessionStore.sets).
         let mut daemon_sets: BTreeMap<String, Vec<String>> = BTreeMap::new();
         if let Some(sets) = &snap.sets {
             for set in sets {
                 let mut members: Vec<(i64, String)> = snap
                     .sessions
                     .iter()
-                    .filter(|s| s.parent.as_deref() == Some(set.id.as_str()))
+                    .filter(|s| {
+                        s.archived_at.is_none() && s.parent.as_deref() == Some(set.id.as_str())
+                    })
                     .map(|s| (s.order.unwrap_or(0), s.id.clone()))
                     .collect();
-                members.sort_by_key(|(o, _)| *o);
-                if !members.is_empty() {
+                members.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+                if members.len() >= 2 {
                     daemon_sets.insert(
                         set.id.clone(),
                         members.into_iter().map(|(_, id)| id).collect(),

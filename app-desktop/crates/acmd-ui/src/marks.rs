@@ -109,3 +109,144 @@ pub fn abbreviate_home_path(path: &str, is_remote: bool) -> String {
     }
     path.to_string()
 }
+
+// ── Status Bar & Chrome Pixel-Grid Icons (zero emoji / font dependency) ───────
+
+/// `speaker.wave.2` icon (`14×11` grid, rendered at `14×11 pt`).
+const SPEAKER_SPANS: &[&[(usize, usize)]] = &[
+    &[(6, 7), (10, 11)],
+    &[(5, 7), (9, 10), (11, 12)],
+    &[(4, 7), (9, 10), (12, 13)],
+    &[(1, 7), (8, 9), (10, 11), (12, 13)],
+    &[(1, 7), (8, 9), (10, 11), (13, 14)],
+    &[(1, 7), (8, 9), (10, 11), (13, 14)],
+    &[(1, 7), (8, 9), (10, 11), (13, 14)],
+    &[(1, 7), (8, 9), (10, 11), (12, 13)],
+    &[(4, 7), (9, 10), (12, 13)],
+    &[(5, 7), (9, 10), (11, 12)],
+    &[(6, 7), (10, 11)],
+];
+
+/// `bell` icon (`11×11` grid, rendered at `11×11 pt`).
+const BELL_SPANS: &[&[(usize, usize)]] = &[
+    &[(5, 6)],
+    &[(3, 8)],
+    &[(2, 9)],
+    &[(2, 9)],
+    &[(2, 9)],
+    &[(2, 9)],
+    &[(1, 10)],
+    &[(0, 11)],
+    &[(0, 11)],
+    &[],
+    &[(4, 7)],
+];
+
+/// `bell.slash` icon (`11×11` grid, rendered at `11×11 pt`).
+const BELL_SLASH_SPANS: &[&[(usize, usize)]] = &[
+    &[(0, 2), (5, 6)],
+    &[(1, 3), (4, 8)],
+    &[(2, 4), (5, 9)],
+    &[(2, 5), (6, 9)],
+    &[(2, 3), (4, 6), (7, 9)],
+    &[(2, 4), (5, 7), (8, 9)],
+    &[(1, 5), (6, 8), (9, 10)],
+    &[(0, 6), (7, 9)],
+    &[(0, 7), (8, 10)],
+    &[(9, 11)],
+    &[(4, 7), (10, 11)],
+];
+
+/// `exclamationmark.triangle.fill` icon (`11×10` grid, rendered at `11×10 pt`).
+const WARNING_SPANS: &[&[(usize, usize)]] = &[
+    &[(5, 6)],
+    &[(4, 7)],
+    &[(4, 7)],
+    &[(3, 5), (6, 8)],
+    &[(3, 5), (6, 8)],
+    &[(2, 5), (6, 9)],
+    &[(2, 5), (6, 9)],
+    &[(1, 10)],
+    &[(1, 5), (6, 10)],
+    &[(0, 11)],
+];
+
+/// `arrow.up.circle.fill` icon (`11×11` grid, rendered at `11×11 pt`).
+const UPDATE_SPANS: &[&[(usize, usize)]] = &[
+    &[(3, 8)],
+    &[(2, 9)],
+    &[(1, 5), (6, 10)],
+    &[(0, 4), (7, 11)],
+    &[(0, 3), (4, 5), (6, 7), (8, 11)],
+    &[(0, 5), (6, 11)],
+    &[(0, 5), (6, 11)],
+    &[(0, 5), (6, 11)],
+    &[(1, 5), (6, 10)],
+    &[(2, 9)],
+    &[(3, 8)],
+];
+
+/// Crisp pixel-grid speaker icon (`speaker.wave.2`) for the Status Bar.
+#[must_use]
+pub fn speaker_icon(color: Color) -> El {
+    pixel_icon(14, 11, 14.0, 11.0, SPEAKER_SPANS, color)
+}
+
+/// Crisp stop square icon (`stop.fill`) for Read Aloud playback.
+#[must_use]
+pub fn stop_icon(color: Color) -> El {
+    el().size(11.0, 11.0)
+        .center()
+        .child(el().size(8.0, 8.0).radius(1.5).fill(color))
+}
+
+/// Crisp pixel-grid bell icon (`bell` / `bell.slash`) for the Status Bar.
+#[must_use]
+pub fn bell_icon(enabled: bool, color: Color) -> El {
+    if enabled {
+        pixel_icon(11, 11, 11.0, 11.0, BELL_SPANS, color)
+    } else {
+        pixel_icon(11, 11, 11.0, 11.0, BELL_SLASH_SPANS, color)
+    }
+}
+
+/// Crisp pixel-grid warning triangle icon (`exclamationmark.triangle.fill`).
+#[must_use]
+pub fn warning_icon(color: Color) -> El {
+    pixel_icon(11, 10, 11.0, 10.0, WARNING_SPANS, color)
+}
+
+/// Crisp pixel-grid update-available icon (`arrow.up.circle.fill`).
+#[must_use]
+pub fn update_icon(color: Color) -> El {
+    pixel_icon(11, 11, 11.0, 11.0, UPDATE_SPANS, color)
+}
+
+fn pixel_icon(
+    cols: usize,
+    rows: usize,
+    width: f32,
+    height: f32,
+    spans: &[&[(usize, usize)]],
+    color: Color,
+) -> El {
+    let pw = width / cols as f32;
+    let ph = height / rows as f32;
+    let mut grid = col().size(width, height);
+    for &row_spans in spans {
+        let mut r = row().w(width).h(ph);
+        let mut cursor = 0usize;
+        for &(start, end) in row_spans {
+            if start > cursor {
+                r = r.child(el().size((start - cursor) as f32 * pw, ph));
+            }
+            r = r.child(el().size((end - start) as f32 * pw, ph).fill(color));
+            cursor = end;
+        }
+        if cursor < cols {
+            r = r.child(el().size((cols - cursor) as f32 * pw, ph));
+        }
+        grid = grid.child(r);
+    }
+    grid
+}

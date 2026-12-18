@@ -97,6 +97,8 @@ pub struct UiState {
     pub doctor_running: bool,
     pub inbox_history: Vec<InboxItem>,
     pub inbox_history_cursor: String,
+    pub pending_split_dir: Option<SplitDirection>,
+    pub layout_loaded: bool,
     pub socket_display: String,
     pub toast: Option<String>,
     pub demo_mode: bool,
@@ -191,6 +193,8 @@ impl UiState {
             doctor_running: false,
             inbox_history: Vec::new(),
             inbox_history_cursor: String::new(),
+            pending_split_dir: None,
+            layout_loaded: false,
             socket_display,
             toast: None,
             demo_mode: false,
@@ -308,6 +312,7 @@ impl UiState {
             self.apply_theme(&orig, false);
         }
         self.app.popup.open = false;
+        self.pending_split_dir = None;
         self.app.overlay = ActiveOverlay::None;
     }
 
@@ -383,7 +388,7 @@ impl UiState {
             return;
         };
 
-        let visible_ids = self.app.panes.shown().sessions();
+        let visible_ids = self.app.panes.shown().visible_sessions();
         for sid in visible_ids {
             let is_stopped = self.session(&sid).is_some_and(|s| {
                 matches!(
@@ -2223,9 +2228,14 @@ impl UiState {
         });
     }
 
-    /// Launches a new local or Remote session from the Harness Picker.
+    /// Launches a new local or Remote session from the Harness Picker (or splits if opened via Split…).
     pub fn submit_harness_picker(&mut self) {
         let p = self.app.harness_picker.clone();
+        if let Some(dir) = self.pending_split_dir.take() {
+            self.close_overlay();
+            self.split_pane_with_harness(dir, None, p.harness_id.as_deref());
+            return;
+        }
         let op = if p.host.is_some() {
             "remote.new"
         } else {
@@ -2959,7 +2969,11 @@ impl UiState {
             focused_group: self.app.sidebar.focused_group.as_deref(),
             muted_sessions: &self.app.prefs.muted_sessions,
             muted_groups: &self.app.prefs.muted_groups,
-            pane_count: self.app.panes.shown().leaves().len(),
+            pane_count: self.app.panes.shown().shown_leaves().len(),
+            in_set: self
+                .focused_session_id()
+                .and_then(|id| self.app.panes.set_id_of(id))
+                .is_some(),
             is_side_by_side: self.app.panes.is_side_by_side(),
             speech_supported: self.app.speech.is_supported(),
             speech_enabled: self.app.speech.state.enabled,
@@ -3103,6 +3117,11 @@ impl UiState {
             }
             PaletteCommand::SplitRight => self.execute_action(KeyAction::SplitRight),
             PaletteCommand::SplitDown => self.execute_action(KeyAction::SplitDown),
+            PaletteCommand::SplitRightAgent => self.execute_action(KeyAction::SplitRightAgent),
+            PaletteCommand::SplitDownAgent => self.execute_action(KeyAction::SplitDownAgent),
+            PaletteCommand::SplitRightPick => self.execute_action(KeyAction::SplitRightPick),
+            PaletteCommand::SplitDownPick => self.execute_action(KeyAction::SplitDownPick),
+            PaletteCommand::MoveOutOfSet(id) => self.move_out_of_set(&id),
             PaletteCommand::ClosePane => self.execute_action(KeyAction::ClosePane),
             PaletteCommand::FocusLeft => self.execute_action(KeyAction::FocusLeft),
             PaletteCommand::FocusDown => self.execute_action(KeyAction::FocusDown),
@@ -3263,14 +3282,23 @@ impl UiState {
             }
             KeyAction::SplitRight => self.split_active_pane(SplitDirection::Horizontal),
             KeyAction::SplitDown => self.split_active_pane(SplitDirection::Vertical),
+            KeyAction::SplitRightAgent => {
+                self.split_pane_with_harness(SplitDirection::Horizontal, None, None);
+            }
+            KeyAction::SplitDownAgent => {
+                self.split_pane_with_harness(SplitDirection::Vertical, None, None);
+            }
+            KeyAction::SplitRightPick => self.open_split_picker(SplitDirection::Horizontal),
+            KeyAction::SplitDownPick => self.open_split_picker(SplitDirection::Vertical),
             KeyAction::ClosePane => {
-                self.app.panes.edit_shown(|tree| tree.close_focused());
-                if self.app.panes.is_side_by_side() && self.app.panes.shown().leaves().len() <= 1 {
-                    self.app.panes.leave_side_by_side();
-                }
+                self.app.panes.close_focused();
+                self.app.selected_session =
+                    self.app.panes.shown().focused_session().map(str::to_string);
+                self.save_layout_to_daemon();
             }
             KeyAction::EqualizePanes => {
-                self.app.panes.edit_shown(|tree| tree.equalize());
+                self.app.panes.equalize();
+                self.save_layout_to_daemon();
             }
             KeyAction::FocusLeft => self.focus_pane_dir(FocusDirection::Left),
             KeyAction::FocusRight => self.focus_pane_dir(FocusDirection::Right),
@@ -3462,14 +3490,112 @@ impl UiState {
         self.app.sidebar.host_filter = hosts[(idx + 1) % hosts.len()].clone();
     }
 
+    /// Shows the session set containing `first_session_id`, unhiding all panes if all were closed.
+    pub fn show_session_set(&mut self, first_session_id: &str) {
+        self.app.panes.show_set(first_session_id);
+        if let Some(sid) = self.app.panes.shown().focused_session().map(str::to_string) {
+            self.app.selected_session = Some(sid);
+        }
+        self.ensure_visible_terminals_attached();
+        self.save_layout_to_daemon();
+    }
+
+    /// Takes `session_id` out of its set (locally and via daemon `set.remove`).
+    pub fn move_out_of_set(&mut self, session_id: &str) {
+        let host = self.session(session_id).and_then(|s| s.host.clone());
+        self.app.panes.move_out(session_id);
+        self.app.selected_session = self
+            .app
+            .panes
+            .shown()
+            .focused_session()
+            .map(str::to_string)
+            .or_else(|| Some(session_id.to_string()));
+        let mut target = json!({ "id": session_id });
+        if let Some(h) = host
+            && !h.is_empty()
+        {
+            target["host"] = json!(h);
+        }
+        self.send_daemon_op("set.remove", json!({ "targets": [target] }));
+        self.save_layout_to_daemon();
+    }
+
+    /// Loads this client's saved `PaneSets` layout from the daemon (`layout` RPC).
+    pub fn load_layout_from_daemon(&mut self) {
+        if self.demo_mode || rune::is_headless() || self.layout_loaded {
+            return;
+        }
+        let Some(client) = self.daemon_client.clone() else {
+            return;
+        };
+        let Some(handle) = self.handle.clone() else {
+            return;
+        };
+        let cid = self.client_id_string();
+        thread::spawn(move || {
+            let res: Result<acmd_wire::Layout, _> =
+                client.call("layout", Some(&json!({ "client_id": cid })), None);
+            handle.update(move |ui, _| {
+                ui.layout_loaded = true;
+                if let Ok(layout) = res
+                    && !layout.json.is_empty()
+                    && let Some(saved) = acmd_core::PaneSets::decode_saved(&layout.json)
+                {
+                    ui.app.panes = saved;
+                    if let Some(snap) = ui.app.snapshot.clone() {
+                        ui.app.apply_snapshot(snap);
+                    }
+                    ui.ensure_visible_terminals_attached();
+                }
+            });
+        });
+    }
+
+    /// Saves this client's `PaneSets` layout to the daemon (`layout.set` RPC).
+    pub fn save_layout_to_daemon(&mut self) {
+        if self.demo_mode || rune::is_headless() || !self.layout_loaded {
+            return;
+        }
+        let Some(json_str) = self.app.panes.encode_for_saving() else {
+            return;
+        };
+        let cid = self.client_id_string();
+        self.send_daemon_op("layout.set", json!({ "client_id": cid, "json": json_str }));
+    }
+
+    /// Opens the Harness Picker in split mode (`Split right…` / `Split down…`).
+    pub fn open_split_picker(&mut self, dir: SplitDirection) {
+        self.pending_split_dir = Some(dir);
+        let picked = self
+            .focused_session_id()
+            .and_then(|id| self.session(id))
+            .map(|s| (s.host.clone(), s.cwd.clone()));
+        if let Some((host, cwd)) = picked {
+            self.app.harness_picker.host = host;
+            self.app.harness_picker.cwd = cwd;
+        }
+        self.open_harness_picker();
+    }
+
     fn split_active_pane(&mut self, dir: SplitDirection) {
+        self.split_pane_with_harness(dir, Some("terminal"), None);
+    }
+
+    fn split_pane_with_harness(
+        &mut self,
+        dir: SplitDirection,
+        harness_kind: Option<&str>,
+        harness_id: Option<&str>,
+    ) {
         if !self.demo_mode
             && !rune::is_headless()
-            && self.daemon_client.is_some()
-            && let Some(focused_sid) = self.focused_session_id().map(str::to_string)
+            && let (Some(client), Some(handle)) = (self.daemon_client.clone(), self.handle.clone())
         {
-            let (cwd, host, group_id, workspace_id) = self
-                .session(&focused_sid)
+            let focused_sid = self.focused_session_id().map(str::to_string);
+            let (cwd, host, group_id, workspace_id) = focused_sid
+                .as_deref()
+                .and_then(|id| self.session(id))
                 .map(|s| {
                     (
                         s.cwd.clone(),
@@ -3479,22 +3605,47 @@ impl UiState {
                     )
                 })
                 .unwrap_or_default();
-            let op = if host.as_deref().is_some_and(|h| !h.is_empty()) {
-                "remote.new"
+            let is_remote = host.as_deref().is_some_and(|h| !h.is_empty());
+            let op = if is_remote { "remote.new" } else { "new" };
+            let mut payload = if is_remote {
+                json!({
+                    "host": host,
+                    "dir": cwd,
+                    "set_with": focused_sid,
+                })
             } else {
-                "new"
-            };
-            self.send_daemon_op(
-                op,
                 json!({
                     "cwd": cwd,
-                    "host": host,
                     "group_id": group_id,
                     "workspace_id": workspace_id,
                     "set_with": focused_sid,
-                    "harness_kind": "terminal",
-                }),
-            );
+                })
+            };
+            if let Some(kind) = harness_kind {
+                payload["harness_kind"] = json!(kind);
+            }
+            if let Some(hid) = harness_id {
+                payload["harness_id"] = json!(hid);
+            }
+            thread::spawn(move || {
+                let res: Result<Session, _> = client.call(op, Some(&payload), None);
+                handle.update(move |ui, _| match res {
+                    Ok(session) => {
+                        let set_id = session
+                            .order
+                            .is_some()
+                            .then(|| session.parent.clone())
+                            .flatten();
+                        ui.app.panes.split(dir, session.id.clone(), set_id);
+                        ui.app.selected_session = Some(session.id);
+                        ui.ensure_visible_terminals_attached();
+                        ui.save_layout_to_daemon();
+                    }
+                    Err(e) => {
+                        ui.toast = Some(format!("Split failed: {e}"));
+                    }
+                });
+            });
             return;
         }
         let Some(sid) = self.pick_split_session_id() else {

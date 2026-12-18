@@ -523,6 +523,7 @@ fn main() {
                             ui.app.connection = ConnectionState::Connected {
                                 daemon_version: ver,
                             };
+                            ui.load_layout_from_daemon();
                             ui.flush_presence_if_due();
                         });
                         while let Ok(ev) = stream.next_event_raw() {

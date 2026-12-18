@@ -123,6 +123,12 @@ pub enum SidebarRow {
         workspace_key: String,
         count: usize,
     },
+    SetHeader {
+        set_id: String,
+        first_session_id: String,
+        depth: u8,
+        unread_count: usize,
+    },
     Session {
         id: String,
         name: String,
@@ -506,26 +512,66 @@ fn emit_session_tree(
         }
     }
 
-    // Determine set link connectors among sibling roots.
+    // Group sessions in the same set adjacent where the first member appears,
+    // sorted by (order, id), matching macOS `PaneSets.rows(order, sets)`.
     let set_map = session_set_map(snap);
-    for (idx, s) in roots.iter().enumerate() {
-        let prev_set = idx
-            .checked_sub(1)
-            .and_then(|i| set_map.get(roots[i].id.as_str()));
-        let cur_set = set_map.get(s.id.as_str());
-        let next_set = roots.get(idx + 1).and_then(|r| set_map.get(r.id.as_str()));
-        let link = cur_set.and_then(|cs| {
-            let same_prev = prev_set == Some(cs);
-            let same_next = next_set == Some(cs);
-            match (same_prev, same_next) {
-                (false, true) => Some(SetLink::Top),
-                (true, true) => Some(SetLink::Middle),
-                (true, false) => Some(SetLink::Bottom),
-                (false, false) => None,
-            }
+    let mut by_set: BTreeMap<&str, Vec<&Session>> = BTreeMap::new();
+    for s in &roots {
+        if let Some(&sid) = set_map.get(s.id.as_str()) {
+            by_set.entry(sid).or_default().push(*s);
+        }
+    }
+    for members in by_set.values_mut() {
+        members.sort_by(|a, b| {
+            a.order
+                .unwrap_or(0)
+                .cmp(&b.order.unwrap_or(0))
+                .then_with(|| a.id.cmp(&b.id))
         });
+    }
+
+    let mut emitted_sets: BTreeSet<&str> = BTreeSet::new();
+    for s in &roots {
+        if let Some(&set_id) = set_map.get(s.id.as_str()) {
+            if !emitted_sets.insert(set_id) {
+                continue;
+            }
+            if let Some(members) = by_set.get(set_id)
+                && members.len() >= 2
+            {
+                let set_unread: usize = members
+                    .iter()
+                    .map(|m| {
+                        snap.inbox.as_deref().map_or(0, |items| {
+                            items
+                                .iter()
+                                .filter(|i| i.session_id == m.id && is_item_open(i) && !i.read)
+                                .count()
+                        })
+                    })
+                    .sum();
+                rows.push(SidebarRow::SetHeader {
+                    set_id: set_id.to_string(),
+                    first_session_id: members[0].id.clone(),
+                    depth: base_depth,
+                    unread_count: set_unread,
+                });
+                let last_idx = members.len() - 1;
+                for (m_idx, member) in members.iter().enumerate() {
+                    let link = if m_idx == last_idx {
+                        Some(SetLink::Bottom)
+                    } else {
+                        Some(SetLink::Middle)
+                    };
+                    emit_one_session(
+                        member, snap, &by_parent, opts, base_depth, 0, link, archived, rows,
+                    );
+                }
+                continue;
+            }
+        }
         emit_one_session(
-            s, snap, &by_parent, opts, base_depth, 0, link, archived, rows,
+            s, snap, &by_parent, opts, base_depth, 0, None, archived, rows,
         );
     }
 }

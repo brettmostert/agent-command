@@ -19,6 +19,7 @@ pub struct PaletteContext<'a> {
     pub muted_sessions: &'a [String],
     pub muted_groups: &'a [String],
     pub pane_count: usize,
+    pub in_set: bool,
     pub is_side_by_side: bool,
     pub speech_supported: bool,
     pub speech_enabled: bool,
@@ -78,6 +79,11 @@ pub enum PaletteCommand {
     // Panes
     SplitRight,
     SplitDown,
+    SplitRightAgent,
+    SplitDownAgent,
+    SplitRightPick,
+    SplitDownPick,
+    MoveOutOfSet(String),
     ClosePane,
     FocusLeft,
     FocusDown,
@@ -604,7 +610,7 @@ pub fn filter_palette(ctx: &PaletteContext<'_>, keymap: &Keymap, query: &str) ->
         "Panes",
         "Split right",
         Some(KeyAction::SplitRight),
-        "horizontal pane",
+        "horizontal pane terminal",
         PaletteCommand::SplitRight,
     );
     push(
@@ -612,9 +618,53 @@ pub fn filter_palette(ctx: &PaletteContext<'_>, keymap: &Keymap, query: &str) ->
         "Panes",
         "Split down",
         Some(KeyAction::SplitDown),
-        "vertical pane",
+        "vertical pane terminal",
         PaletteCommand::SplitDown,
     );
+    push(
+        "pane:split_r_agent",
+        "Panes",
+        "Split right with agent",
+        Some(KeyAction::SplitRightAgent),
+        "horizontal pane agent claude",
+        PaletteCommand::SplitRightAgent,
+    );
+    push(
+        "pane:split_d_agent",
+        "Panes",
+        "Split down with agent",
+        Some(KeyAction::SplitDownAgent),
+        "vertical pane agent claude",
+        PaletteCommand::SplitDownAgent,
+    );
+    push(
+        "pane:split_r_pick",
+        "Panes",
+        "Split right…",
+        Some(KeyAction::SplitRightPick),
+        "horizontal pane choose harness",
+        PaletteCommand::SplitRightPick,
+    );
+    push(
+        "pane:split_d_pick",
+        "Panes",
+        "Split down…",
+        Some(KeyAction::SplitDownPick),
+        "vertical pane choose harness",
+        PaletteCommand::SplitDownPick,
+    );
+    if ctx.in_set
+        && let Some(cur) = current
+    {
+        push(
+            "pane:move_out_set",
+            "Panes",
+            "Move out of set",
+            None,
+            "unsplit detach set remove",
+            PaletteCommand::MoveOutOfSet(cur.id.clone()),
+        );
+    }
     push(
         "pane:close",
         "Panes",

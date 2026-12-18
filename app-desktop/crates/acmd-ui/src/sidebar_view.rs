@@ -8,7 +8,7 @@
 //! - Draggable right-edge resize handle + `.help(...)` tooltips on every control
 
 use acmd_core::{
-    ConfirmDialog, HostFilter, KeyAction, SidebarRow, SidebarSort, SidebarViewMode,
+    ConfirmDialog, HostFilter, KeyAction, SetLink, SidebarRow, SidebarSort, SidebarViewMode,
     build_sidebar_rows, build_strip_buckets,
 };
 use rune::tok::{Family, TextStyle};
@@ -876,6 +876,68 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
                     .font(TextStyle::new(10.0, 500.0))
                     .color(t.text_muted),
             ),
+        SidebarRow::SetHeader {
+            set_id,
+            first_session_id,
+            depth,
+            unread_count,
+        } => {
+            let indent = 10.0 + f32::from(depth) * LEVEL_INDENT;
+            let is_active_set = state.app.panes.active_set_id() == Some(set_id.as_str());
+            let first_sid = first_session_id.clone();
+            let mut r = row()
+                .key(format!("set-hdr-{idx}-{set_id}"))
+                .role("button")
+                .label("Session set")
+                .help("Session set — click to show all panes in this set")
+                .w_full()
+                .pl(indent)
+                .pr(10.0)
+                .py(2.0)
+                .radius(4.0)
+                .center_y()
+                .gap(5.0)
+                .hover(t.hover)
+                .cursor(Cursor::Pointer)
+                .on_press(move |ui: &mut UiState| ui.show_session_set(&first_sid))
+                .child(
+                    text("┌")
+                        .font(TextStyle::new(11.0, 600.0).family(Family::Mono))
+                        .color(if is_active_set {
+                            t.accent
+                        } else {
+                            t.text_secondary
+                        }),
+                )
+                .child(
+                    text("set")
+                        .font(TextStyle::new(
+                            10.5,
+                            if is_active_set { 650.0 } else { 500.0 },
+                        ))
+                        .color(if is_active_set {
+                            t.accent
+                        } else {
+                            t.text_muted
+                        }),
+                )
+                .child(spacer());
+            if unread_count > 0 {
+                r = r.child(
+                    el().px(4.5)
+                        .py(0.5)
+                        .radius(8.0)
+                        .fill(t.accent.alpha(0.24))
+                        .help(format!("{unread_count} unread message(s) in this set"))
+                        .child(
+                            text(unread_count.to_string())
+                                .font(TextStyle::new(9.5, 700.0))
+                                .color(t.accent),
+                        ),
+                );
+            }
+            r
+        }
         SidebarRow::Session {
             id,
             name,
@@ -898,7 +960,8 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
             ..
         } => {
             let is_selected = id == focused_id;
-            let is_visible_pane = state.app.panes.shown().sessions().contains(&id);
+            let is_visible_pane = state.app.panes.shown().visible_sessions().contains(&id);
+            let is_hidden_in_set = state.app.panes.closed_sessions().contains(&id);
             let is_marked = state.sidebar_marked.contains(&id);
             let is_closed = matches!(status.as_str(), "finished" | "stopped" | "exited");
             let indent = 10.0 + f32::from(depth) * LEVEL_INDENT;
@@ -967,7 +1030,7 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
                             12.0,
                             if is_selected { 650.0 } else { 500.0 },
                         ))
-                        .color(if archived || is_closed {
+                        .color(if archived || is_closed || is_hidden_in_set {
                             t.text_muted
                         } else {
                             t.text_primary
@@ -1174,14 +1237,44 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
                 .cursor(Cursor::Pointer)
                 .on_press(move |ui: &mut UiState| ui.select_session(&sid));
 
-            if depth > 0 {
+            if let Some(link) = set_link {
+                let link_glyph = match link {
+                    SetLink::Top => "┌",
+                    SetLink::Middle => "│",
+                    SetLink::Bottom => "└",
+                };
+                card = card.child(
+                    el().w(9.0)
+                        .h(28.0)
+                        .center()
+                        .help(if is_hidden_in_set {
+                            "In session set (pane closed — click to reopen)"
+                        } else {
+                            "Part of a session set"
+                        })
+                        .child(
+                            text(link_glyph)
+                                .font(TextStyle::new(12.0, 600.0).family(Family::Mono))
+                                .color(if is_selected || is_visible_pane {
+                                    t.accent
+                                } else {
+                                    t.text_secondary
+                                }),
+                        ),
+                );
+            } else if depth > 0 {
                 card = card.child(el().w(1.5).h(26.0).radius(1.0).fill(if is_selected {
                     t.accent
                 } else {
                     t.border_subtle
                 }));
             }
-            card.child(inner)
+            if is_hidden_in_set {
+                card = card.child(inner.opacity(0.62));
+            } else {
+                card = card.child(inner);
+            }
+            card
         }
         SidebarRow::Subagent {
             session_id,

@@ -82,6 +82,10 @@ pub enum KeyAction {
     // Panes
     SplitRight,
     SplitDown,
+    SplitRightAgent,
+    SplitDownAgent,
+    SplitRightPick,
+    SplitDownPick,
     ClosePane,
     FocusLeft,
     FocusDown,
@@ -153,6 +157,10 @@ impl KeyAction {
             Self::Archive,
             Self::SplitRight,
             Self::SplitDown,
+            Self::SplitRightAgent,
+            Self::SplitDownAgent,
+            Self::SplitRightPick,
+            Self::SplitDownPick,
             Self::ClosePane,
             Self::FocusLeft,
             Self::FocusDown,
@@ -225,6 +233,10 @@ impl KeyAction {
             Self::Archive => "session.archive",
             Self::SplitRight => "pane.split_right",
             Self::SplitDown => "pane.split_down",
+            Self::SplitRightAgent => "pane.split_right_agent",
+            Self::SplitDownAgent => "pane.split_down_agent",
+            Self::SplitRightPick => "pane.split_right_pick",
+            Self::SplitDownPick => "pane.split_down_pick",
             Self::ClosePane => "pane.close",
             Self::FocusLeft => "pane.focus_left",
             Self::FocusDown => "pane.focus_down",
@@ -290,6 +302,10 @@ impl KeyAction {
             Self::Archive => "Archive",
             Self::SplitRight => "Split Right",
             Self::SplitDown => "Split Down",
+            Self::SplitRightAgent => "Split Right with Agent",
+            Self::SplitDownAgent => "Split Down with Agent",
+            Self::SplitRightPick => "Split Right…",
+            Self::SplitDownPick => "Split Down…",
             Self::ClosePane => "Close Pane",
             Self::FocusLeft => "Focus Left Pane",
             Self::FocusDown => "Focus Down Pane",
@@ -331,6 +347,10 @@ impl KeyAction {
             Self::GlobalReplyPopup | Self::GlobalActivateApp => KeySection::AnyApp,
             Self::SplitRight
             | Self::SplitDown
+            | Self::SplitRightAgent
+            | Self::SplitDownAgent
+            | Self::SplitRightPick
+            | Self::SplitDownPick
             | Self::ClosePane
             | Self::FocusLeft
             | Self::FocusDown

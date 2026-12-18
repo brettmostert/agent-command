@@ -61,8 +61,8 @@ pub fn build_pane_workspace(state: &UiState) -> El {
     }
 
     let tree = state.app.panes.shown();
-    let leaves = tree.leaves();
-    if leaves.iter().all(|(_, s)| s.is_none()) {
+    let leaves = tree.shown_leaves();
+    if leaves.is_empty() || leaves.iter().all(|(_, s)| s.is_none()) {
         return root.child(empty_workspace(state));
     }
 
@@ -72,6 +72,7 @@ pub fn build_pane_workspace(state: &UiState) -> El {
 
     root.child(render_node(
         state,
+        tree,
         &tree.root,
         focused_pane,
         multi_pane,
@@ -107,6 +108,7 @@ fn empty_workspace(state: &UiState) -> El {
 
 fn render_node(
     state: &UiState,
+    tree: &acmd_core::PaneTree,
     node: &PaneNode,
     focused_pane: &str,
     multi_pane: bool,
@@ -127,15 +129,29 @@ fn render_node(
             first,
             second,
         } => {
+            // Collapse any side with no visible leaves so remaining panes take 100% space.
+            if !tree.is_showing(first) {
+                path.push(true);
+                let child = render_node(state, tree, second, focused_pane, multi_pane, path);
+                path.pop();
+                return child;
+            }
+            if !tree.is_showing(second) {
+                path.push(false);
+                let child = render_node(state, tree, first, focused_pane, multi_pane, path);
+                path.pop();
+                return child;
+            }
+
             let split_path = path.clone();
             let path_key = path_label(&split_path);
 
             path.push(false);
-            let first_child = render_node(state, first, focused_pane, multi_pane, path);
+            let first_child = render_node(state, tree, first, focused_pane, multi_pane, path);
             path.pop();
 
             path.push(true);
-            let second_child = render_node(state, second, focused_pane, multi_pane, path);
+            let second_child = render_node(state, tree, second, focused_pane, multi_pane, path);
             path.pop();
 
             let first_el = el()
@@ -232,6 +248,9 @@ fn handle_split_drag(
     ui.app.panes.edit_shown(|tree| {
         tree.set_ratio(path, next);
     });
+    if drag.phase == Phase::Up {
+        ui.save_layout_to_daemon();
+    }
 }
 
 fn render_pane_leaf(
@@ -287,9 +306,9 @@ fn render_pane_leaf(
         .key(format!("pane-hdr-{pane_id}"))
         .w_full()
         .h(30.0)
-        .px(10.0)
+        .px(8.0)
         .center_y()
-        .gap(7.0)
+        .gap(5.0)
         .help(header_tip)
         .fill(if focused { t.surface } else { t.sidebar_bg })
         .border_sides(
@@ -426,7 +445,7 @@ fn render_pane_leaf(
         );
     }
 
-    if !cwd.is_empty() {
+    if !cwd.is_empty() && !multi_pane {
         header = header.child(
             text(abbreviate_home_path(cwd, !host.is_empty()))
                 .font(TextStyle::new(10.5, 400.0).family(Family::Mono))
@@ -441,7 +460,9 @@ fn render_pane_leaf(
     let tr_sid = session_id.to_string();
     let tr_name = display_name.clone();
     let tr_host = (!host.is_empty()).then(|| host.to_string());
-    let pid_split = pane_id.to_string();
+    let pid_split_h = pane_id.to_string();
+    let pid_split_v = pane_id.to_string();
+    let in_set = state.app.panes.set_id_of(session_id).is_some();
     header = header
         .child(pane_btn(
             format!("pane-tr-{pane_id}"),
@@ -461,17 +482,48 @@ fn render_pane_leaf(
             t.text_secondary,
             move |ui: &mut UiState| {
                 ui.app.panes.edit_shown(|tree| {
-                    tree.focus(&pid_split);
+                    tree.focus(&pid_split_h);
                 });
                 ui.execute_action(acmd_core::KeyAction::SplitRight);
             },
+        ))
+        .child(pane_btn(
+            format!("pane-split-v-{pane_id}"),
+            "Split down",
+            "⬓",
+            t.hover,
+            t.text_secondary,
+            move |ui: &mut UiState| {
+                ui.app.panes.edit_shown(|tree| {
+                    tree.focus(&pid_split_v);
+                });
+                ui.execute_action(acmd_core::KeyAction::SplitDown);
+            },
         ));
 
-    if multi_pane {
+    if in_set {
+        let sid_detach = session_id.to_string();
+        header = header.child(pane_btn(
+            format!("pane-detach-{pane_id}"),
+            "Move out of set",
+            "↗",
+            t.hover,
+            t.text_secondary,
+            move |ui: &mut UiState| {
+                ui.move_out_of_set(&sid_detach);
+            },
+        ));
+    }
+
+    if multi_pane || in_set {
         let pid_close = pane_id.to_string();
         header = header.child(pane_btn(
             format!("pane-close-{pane_id}"),
-            "Close pane",
+            if in_set {
+                "Close pane (keep in set)"
+            } else {
+                "Close pane"
+            },
             "×",
             t.hover,
             t.text_secondary,

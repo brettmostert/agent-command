@@ -8,6 +8,7 @@ use acmd_core::{
 use rune::tok::{Family, TextStyle};
 use rune::{Cursor, El, ScrollSpec, col, el, row, spacer, text};
 
+use crate::marks::{bell_icon, speaker_icon, stop_icon, update_icon, warning_icon};
 use crate::state::UiState;
 
 const STATUS_BAR_HEIGHT: f32 = 24.0;
@@ -83,15 +84,11 @@ pub fn build_status_bar(state: &UiState) -> El {
                     ui.status_warnings_open = !ui.status_warnings_open;
                     ui.status_popup_menu_open = false;
                 })
-                .child(
-                    text("⚠")
-                        .font(TextStyle::new(11.5, 650.0))
-                        .color(if warn_active {
-                            t.status_waiting
-                        } else {
-                            t.text_muted
-                        }),
-                ),
+                .child(warning_icon(if warn_active {
+                    t.status_waiting
+                } else {
+                    t.text_muted
+                })),
         );
     }
 
@@ -284,11 +281,11 @@ pub fn build_status_bar(state: &UiState) -> El {
                 .hover(t.hover)
                 .cursor(Cursor::Pointer)
                 .on_press(|ui: &mut UiState| ui.toggle_read_aloud_current())
-                .child(
-                    text(if speaking { "⏹" } else { "🔊" })
-                        .font(TextStyle::new(11.0, 600.0))
-                        .color(if speaking { t.accent } else { t.text_secondary }),
-                ),
+                .child(if speaking {
+                    stop_icon(t.accent)
+                } else {
+                    speaker_icon(t.text_primary)
+                }),
         );
     }
 
@@ -317,15 +314,14 @@ pub fn build_status_bar(state: &UiState) -> El {
                 ui.status_popup_menu_open = !ui.status_popup_menu_open;
                 ui.status_warnings_open = false;
             })
-            .child(
-                text(if popup_on { "🔔" } else { "🔕" })
-                    .font(TextStyle::new(11.0, 500.0))
-                    .color(if popup_on {
-                        t.text_secondary
-                    } else {
-                        t.text_muted
-                    }),
-            ),
+            .child(bell_icon(
+                popup_on,
+                if popup_on {
+                    t.text_primary
+                } else {
+                    t.text_muted
+                },
+            )),
     );
 
     // 8. Right: Inbox layout toggles (Columns / Stacked) when Inbox is open.
@@ -527,7 +523,7 @@ pub fn build_status_bar(state: &UiState) -> El {
                         ui.open_url(&url);
                     }
                 })
-                .child(text("⬆").font(TextStyle::new(10.5, 650.0)).color(t.accent)),
+                .child(update_icon(t.accent)),
         );
     }
 
