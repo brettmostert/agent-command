@@ -95,6 +95,37 @@ nonisolated struct ChangedFile: Decodable, Equatable, Identifiable, Sendable {
     }
 }
 
+/// A live git worktree of the session's repository (gitdiff.Worktree).
+nonisolated struct DiffWorktree: Decodable, Equatable, Identifiable, Sendable {
+    let path: String
+    var branch = ""
+    var current = false
+
+    var id: String { path }
+
+    enum CodingKeys: String, CodingKey { case path, branch, current }
+
+    init(path: String, branch: String = "", current: Bool = false) {
+        self.path = path
+        self.branch = branch
+        self.current = current
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        path = try c.decode(String.self, forKey: .path)
+        branch = try c.decodeIfPresent(String.self, forKey: .branch) ?? ""
+        current = try c.decodeIfPresent(Bool.self, forKey: .current) ?? false
+    }
+
+    var label: String {
+        let b = branch.isEmpty ? "detached" : branch
+        let name = (path as NSString).lastPathComponent
+        let suffix = current ? " · this session" : ""
+        return name.isEmpty ? b + suffix : "\(b) (\(name))\(suffix)"
+    }
+}
+
 /// A session's changed files (ipc.Diff).
 nonisolated struct SessionDiff: Decodable, Equatable, Sendable {
     var root = ""
@@ -103,16 +134,19 @@ nonisolated struct SessionDiff: Decodable, Equatable, Sendable {
     /// What it's compared with: the default branch, HEAD when there's no
     /// other branch, or "" with no commit yet.
     var base = ""
+    /// Live worktrees of the session's repository when there is more than one.
+    var worktrees: [DiffWorktree] = []
     var files: [ChangedFile] = []
     /// There are more files than these.
     var truncated = false
 
-    enum CodingKeys: String, CodingKey { case root, branch, base, files, truncated }
+    enum CodingKeys: String, CodingKey { case root, branch, base, worktrees, files, truncated }
 
-    init(root: String = "", branch: String = "", base: String = "", files: [ChangedFile] = [], truncated: Bool = false) {
+    init(root: String = "", branch: String = "", base: String = "", worktrees: [DiffWorktree] = [], files: [ChangedFile] = [], truncated: Bool = false) {
         self.root = root
         self.branch = branch
         self.base = base
+        self.worktrees = worktrees
         self.files = files
         self.truncated = truncated
     }
@@ -122,6 +156,7 @@ nonisolated struct SessionDiff: Decodable, Equatable, Sendable {
         root = try c.decodeIfPresent(String.self, forKey: .root) ?? ""
         branch = try c.decodeIfPresent(String.self, forKey: .branch) ?? ""
         base = try c.decodeIfPresent(String.self, forKey: .base) ?? ""
+        worktrees = try c.decodeIfPresent([DiffWorktree].self, forKey: .worktrees) ?? []
         files = try c.decodeIfPresent([ChangedFile].self, forKey: .files) ?? []
         truncated = try c.decodeIfPresent(Bool.self, forKey: .truncated) ?? false
     }
@@ -140,6 +175,7 @@ nonisolated struct SessionDiff: Decodable, Equatable, Sendable {
 nonisolated struct DiffRequest: Encodable, Equatable, Sendable {
     var host: String?
     var id: String
+    var worktree: String?
     var path: String?
 }
 
@@ -148,6 +184,7 @@ nonisolated struct DiffRequest: Encodable, Equatable, Sendable {
 nonisolated struct ExplainRequest: Encodable, Equatable, Sendable {
     var host: String?
     var id: String
+    var worktree: String?
     var path: String
     var lines: [DiffLine]?
 }
@@ -229,6 +266,8 @@ final class ChangesModel {
     private(set) var folders: Bool
     /// The folder the files' cursor is on; "" when it's on the chosen file.
     private(set) var folder = ""
+    /// Another worktree of the session's repo to diff; nil for the session's own.
+    private(set) var worktree: String?
     private var closed: Set<String> = []
     /// Why the last read failed, until one works.
     private(set) var problem: String?
@@ -286,6 +325,16 @@ final class ChangesModel {
         folder = ""
     }
 
+    func setWorktree(_ next: String?) async {
+        guard next != worktree else { return }
+        worktree = next
+        path = ""
+        folder = ""
+        file = nil
+        closed = []
+        await read()
+    }
+
     func choose(_ next: String) async {
         folder = ""
         guard next != path else { return }
@@ -336,7 +385,7 @@ final class ChangesModel {
     func read() async {
         asked += 1
         let mine = asked
-        var request = DiffRequest(host: session.host, id: session.id)
+        var request = DiffRequest(host: session.host, id: session.id, worktree: worktree)
         do {
             let next = try await fetch(request)
             guard mine == asked else { return }
@@ -355,6 +404,11 @@ final class ChangesModel {
             if problem != nil { problem = nil }
         } catch {
             guard mine == asked else { return }
+            if worktree != nil, (error as? DaemonError)?.code == "invalid" {
+                worktree = nil
+                await read()
+                return
+            }
             problem = error.localizedDescription
             // Not a repo, or nothing to compare with: what was there isn't true now.
             if (error as? DaemonError)?.code == "not_supported" {
@@ -366,7 +420,7 @@ final class ChangesModel {
 
     /// The request to explain the chosen file, another one, or lines of the chosen one.
     func explaining(_ path: String, _ lines: [DiffLine]? = nil) -> ExplainRequest {
-        ExplainRequest(host: session.host, id: session.id, path: path, lines: lines)
+        ExplainRequest(host: session.host, id: session.id, worktree: worktree, path: path, lines: lines)
     }
 }
 

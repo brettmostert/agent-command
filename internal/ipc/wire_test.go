@@ -135,12 +135,17 @@ func fixtures() map[string]any {
 			{Seq: 6, Kind: transcript.KindReply, Text: "Fixed."},
 		}, Subagents: sampleSubagents},
 		// A session's changed files, and one of them with its hunks.
-		"diff.json": Diff{ID: "s1", Diff: gitdiff.Diff{Root: "/w/api", Branch: "fix-auth", Base: "origin/main", Truncated: true, Files: []gitdiff.ChangedFile{
-			{Path: "auth/token.go", Status: gitdiff.Modified, Uncommitted: true, Added: 2, Removed: 1},
-			{Path: "docs/new name.md", OldPath: "docs/old.md", Status: gitdiff.Renamed},
-			{Path: "logo.png", Status: gitdiff.Added, Untracked: true, Uncommitted: true, Binary: true},
-			{Path: "undone.go", Status: gitdiff.Reverted, Uncommitted: true},
-		}}},
+		"diff.json": Diff{ID: "s1", Diff: gitdiff.Diff{Root: "/w/api", Branch: "fix-auth", Base: "origin/main", Truncated: true,
+			Worktrees: []gitdiff.Worktree{
+				{Path: "/w/api", Branch: "fix-auth", Current: true},
+				{Path: "/w/api-wt", Branch: "feat-ui"},
+			},
+			Files: []gitdiff.ChangedFile{
+				{Path: "auth/token.go", Status: gitdiff.Modified, Uncommitted: true, Added: 2, Removed: 1},
+				{Path: "docs/new name.md", OldPath: "docs/old.md", Status: gitdiff.Renamed},
+				{Path: "logo.png", Status: gitdiff.Added, Untracked: true, Uncommitted: true, Binary: true},
+				{Path: "undone.go", Status: gitdiff.Reverted, Uncommitted: true},
+			}}},
 		"diff_file.json": Diff{ID: "s1", Diff: gitdiff.Diff{Root: "/w/api", Branch: "fix-auth", Base: "origin/main", Files: []gitdiff.ChangedFile{
 			{Path: "auth/token.go", Status: gitdiff.Modified, Uncommitted: true, Added: 2, Removed: 1, Truncated: true, Hunks: []gitdiff.Hunk{
 				{Header: "@@ -4,2 +4,3 @@ func check() {", Lines: []gitdiff.DiffLine{

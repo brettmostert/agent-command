@@ -289,3 +289,22 @@ func TestChangesSayWhatTheyCompareWith(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+func TestChangesCyclesWorktrees(t *testing.T) {
+	h := changesHarness(t)
+	h.d.diff.Root = "/w/main"
+	h.d.diff.Worktrees = []ipc.DiffWorktree{
+		{Path: "/w/main", Branch: "main", Current: true},
+		{Path: "/w/feat", Branch: "feat-wt"},
+	}
+	h.key("r")
+	h.key("w")
+	if h.m.ch.worktree != "/w/feat" {
+		t.Fatalf("after first w: worktree=%q, want /w/feat", h.m.ch.worktree)
+	}
+	h.d.diff.Root = "/w/feat"
+	h.key("w")
+	if h.m.ch.worktree != "" {
+		t.Fatalf("after second w: worktree=%q, want empty (current)", h.m.ch.worktree)
+	}
+}

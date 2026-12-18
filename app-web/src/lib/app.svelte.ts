@@ -817,8 +817,8 @@ export class App {
     this.refocus();
   }
   /** Asks a session's agent about a changed file, or some lines of its diff. */
-  async explain(s: Session, path: string, lines?: DiffLine[]): Promise<void> {
-    await this.run(`Couldn't ask ${nameOf(s)} to explain it`, this.client.call("session.explain", { ...target(s), path, lines }));
+  async explain(s: Session, path: string, lines?: DiffLine[], worktree?: string): Promise<void> {
+    await this.run(`Couldn't ask ${nameOf(s)} to explain it`, this.client.call("session.explain", { ...target(s), path, lines, ...(worktree ? { worktree } : {}) }));
     this.focusTerminal();
   }
 

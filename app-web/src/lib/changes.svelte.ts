@@ -57,6 +57,8 @@ export class Changes {
   folders = $state(false);
   /** The folder the files' cursor is on; "" when it's on the chosen file. */
   folder = $state("");
+  /** Another live worktree of the session's repo to diff; "" for the session's own. */
+  worktree = $state("");
   private closed: ReadonlySet<string> = $state.raw(new Set());
   /** It's only read while it shows. */
   active = true;
@@ -100,6 +102,15 @@ export class Changes {
   setFolders(on: boolean): void {
     this.folders = on;
     this.folder = "";
+  }
+  setWorktree(wt: string): void {
+    if (wt === this.worktree) return;
+    this.worktree = wt;
+    this.path = "";
+    this.folder = "";
+    this.file = undefined;
+    this.closed = new Set();
+    void this.read();
   }
 
   choose(path: string): void {
@@ -147,8 +158,9 @@ export class Changes {
   async read(): Promise<void> {
     const mine = ++this.asked;
     const late = (): boolean => this.stopped || mine !== this.asked;
+    const baseReq: DiffRequest = this.worktree ? { ...this.what, worktree: this.worktree } : this.what;
     try {
-      const diff = await this.fetch(this.what);
+      const diff = await this.fetch(baseReq);
       if (late()) return;
       if (!same(diff, this.diff)) this.diff = diff;
       if (!diff.files.some((f) => f.path === this.path)) {
@@ -157,13 +169,18 @@ export class Changes {
       }
       if (this.folder && !this.rows.some((r) => r.folder === this.folder)) this.folder = "";
       if (this.path) {
-        const one = await this.fetch({ ...this.what, path: this.path });
+        const one = await this.fetch({ ...baseReq, path: this.path });
         if (late()) return;
         if (!same(one.files[0], this.file)) this.file = one.files[0];
       }
       this.problem = "";
     } catch (e) {
       if (late()) return;
+      if (this.worktree && e instanceof OpError && e.code === "invalid") {
+        this.worktree = "";
+        await this.read();
+        return;
+      }
       this.problem = errorText(e);
       // Not a repo, or nothing to compare with: what was there isn't true now.
       if (e instanceof OpError && e.code === "not_supported") this.diff = this.file = undefined;

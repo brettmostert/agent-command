@@ -42,9 +42,9 @@ func (d *Daemon) diff(ctx context.Context, r ipc.DiffRequest) (ipc.Diff, error) 
 	}
 	var g *gitdiff.Diff
 	if r.Path == "" {
-		g, err = gitdiff.Files(ctx, s.Cwd)
+		g, err = gitdiff.FilesAt(ctx, s.Cwd, r.Worktree)
 	} else {
-		g, err = gitdiff.One(ctx, s.Cwd, r.Path)
+		g, err = gitdiff.OneAt(ctx, s.Cwd, r.Worktree, r.Path)
 	}
 	if err != nil {
 		return ipc.Diff{}, diffError(err)
@@ -57,6 +57,9 @@ func (d *Daemon) diff(ctx context.Context, r ipc.DiffRequest) (ipc.Diff, error) 
 func diffError(err error) error {
 	if errors.Is(err, gitdiff.ErrNotRepo) {
 		return &codedError{code: ipc.CodeNotSupported, err: err}
+	}
+	if errors.Is(err, gitdiff.ErrNoWorktree) {
+		return invalid("%s", err)
 	}
 	return err
 }
@@ -80,7 +83,7 @@ func (d *Daemon) explain(ctx context.Context, r ipc.ExplainRequest) error {
 	if err := d.mayExplain(s); err != nil {
 		return err // before git runs
 	}
-	g, err := gitdiff.One(ctx, s.Cwd, r.Path)
+	g, err := gitdiff.OneAt(ctx, s.Cwd, r.Worktree, r.Path)
 	if err != nil {
 		return diffError(err)
 	}
@@ -124,9 +127,13 @@ func (d *Daemon) mayExplain(s *core.Session) error {
 
 // explainPrompt is what the agent is asked. It's the same from every client.
 func explainPrompt(cwd string, r ipc.ExplainRequest, g *gitdiff.Diff) string {
-	// The path as the agent's own tools take it, from its folder.
+	// The path as the agent's own tools take it, from its folder; when viewing
+	// another worktree, use the full path and mention its worktree/branch.
+	otherWorktree := isOtherWorktree(g)
 	path := r.Path
-	if dir, err := filepath.EvalSymlinks(cwd); err == nil {
+	if otherWorktree && g.Root != "" {
+		path = filepath.ToSlash(filepath.Join(g.Root, filepath.FromSlash(r.Path)))
+	} else if dir, err := filepath.EvalSymlinks(cwd); err == nil {
 		if rel, err := filepath.Rel(dir, filepath.Join(g.Root, filepath.FromSlash(r.Path))); err == nil {
 			path = filepath.ToSlash(rel)
 		}
@@ -135,6 +142,10 @@ func explainPrompt(cwd string, r ipc.ExplainRequest, g *gitdiff.Diff) string {
 		path = strconv.Quote(path)
 	}
 	against := whichChange(r.Lines, g)
+	if otherWorktree {
+		label := cmp.Or(g.Branch, filepath.Base(g.Root))
+		against = fmt.Sprintf("in worktree %s, %s", label, against)
+	}
 	const ask = "Say what it does and why. Don't change any files."
 	if len(r.Lines) == 0 {
 		if g.Files[0].Untracked {
@@ -213,4 +224,25 @@ func lineRange(lines []gitdiff.DiffLine) string {
 		return fmt.Sprintf(", %sline %d", was, first)
 	}
 	return fmt.Sprintf(", %slines %d-%d", was, first, last)
+}
+
+func isOtherWorktree(g *gitdiff.Diff) bool {
+	if g == nil || g.Root == "" || len(g.Worktrees) == 0 {
+		return false
+	}
+	root := g.Root
+	if r, err := filepath.EvalSymlinks(root); err == nil {
+		root = filepath.Clean(r)
+	}
+	for _, w := range g.Worktrees {
+		if !w.Current {
+			continue
+		}
+		wp := w.Path
+		if r, err := filepath.EvalSymlinks(wp); err == nil {
+			wp = filepath.Clean(r)
+		}
+		return wp != root
+	}
+	return false
 }

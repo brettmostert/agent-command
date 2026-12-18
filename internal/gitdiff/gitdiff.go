@@ -66,6 +66,19 @@ const gitTimeout = 20 * time.Second
 // ErrNotRepo is why a folder has no diff.
 var ErrNotRepo = errors.New("isn't in a git repository")
 
+// ErrNoWorktree is returned when a requested worktree doesn't belong to the
+// session's repository or no longer exists.
+var ErrNoWorktree = errors.New("isn't a worktree of this repository")
+
+// Worktree is a live git worktree of the session's repository.
+type Worktree struct {
+	Path string `json:"path"`
+	// Branch is the branch checked out; "" when detached.
+	Branch string `json:"branch,omitempty"`
+	// Current is true for the worktree the session's own folder is in.
+	Current bool `json:"current,omitempty"`
+}
+
 // Diff is what changed in a repo.
 type Diff struct {
 	// Root is the repo's folder: the files' paths are from it.
@@ -76,6 +89,9 @@ type Diff struct {
 	// left it. "HEAD", the last commit, when there's no other branch to compare
 	// with, and "" when the repo has no commit yet.
 	Base string `json:"base"`
+	// Worktrees lists live worktrees of the session's repo when there is more
+	// than one, with the session's own worktree first.
+	Worktrees []Worktree `json:"worktrees,omitempty"`
 	// Files are the changed files, by path.
 	Files []ChangedFile `json:"files"`
 	// Truncated: there are more files than these.
@@ -125,9 +141,15 @@ type DiffLine struct {
 
 // Files lists what changed in the repo dir is in.
 func Files(ctx context.Context, dir string) (*Diff, error) {
+	return FilesAt(ctx, dir, "")
+}
+
+// FilesAt lists what changed in dir's repo, or in wt when set (which must be a
+// live worktree of dir's repository).
+func FilesAt(ctx context.Context, dir, wt string) (*Diff, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	d, err := list(ctx, dir)
+	d, err := list(ctx, dir, wt)
 	if err != nil {
 		return nil, err
 	}
@@ -138,9 +160,14 @@ func Files(ctx context.Context, dir string) (*Diff, error) {
 // One is the diff with only the file at path, its hunks included. It has no
 // files when that one hasn't changed.
 func One(ctx context.Context, dir, path string) (*Diff, error) {
+	return OneAt(ctx, dir, "", path)
+}
+
+// OneAt is One, targeting wt when set (a live worktree of dir's repository).
+func OneAt(ctx context.Context, dir, wt, path string) (*Diff, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	d, err := list(ctx, dir)
+	d, err := list(ctx, dir, wt)
 	if err != nil {
 		return nil, err
 	}
@@ -168,26 +195,50 @@ func One(ctx context.Context, dir, path string) (*Diff, error) {
 
 // Clean makes the paths safe to send as JSON, where text is UTF-8.
 func (d *Diff) Clean() {
+	d.Root = valid(d.Root)
+	for i := range d.Worktrees {
+		d.Worktrees[i].Path = valid(d.Worktrees[i].Path)
+		d.Worktrees[i].Branch = valid(d.Worktrees[i].Branch)
+	}
 	for i := range d.Files {
 		d.Files[i].Path, d.Files[i].OldPath = valid(d.Files[i].Path), valid(d.Files[i].OldPath)
 	}
 }
 
-func list(ctx context.Context, dir string) (*Diff, error) {
+func list(ctx context.Context, dir, wantWorktree string) (*Diff, error) {
 	if _, err := os.Stat(dir); err != nil {
 		return nil, fmt.Errorf("%s isn't there any more", dir)
 	}
 	if _, err := exec.LookPath("git"); err != nil {
 		return nil, errors.New("git isn't installed")
 	}
-	root, err := git(ctx, dir, "rev-parse", "--show-toplevel")
+	ownRoot, err := git(ctx, dir, "rev-parse", "--show-toplevel")
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 		return nil, fmt.Errorf("%s %w", dir, ErrNotRepo)
 	}
-	d := &Diff{Root: filepath.FromSlash(root), Files: []ChangedFile{}}
+	ownRoot = filepath.FromSlash(ownRoot)
+	wts := readWorktrees(ctx, ownRoot)
+	root := ownRoot
+	if wantWorktree != "" {
+		found := false
+		for _, w := range wts {
+			if samePath(w.Path, wantWorktree) {
+				root = w.Path
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil, fmt.Errorf("%s %w", wantWorktree, ErrNoWorktree)
+		}
+	}
+	d := &Diff{Root: root, Files: []ChangedFile{}}
+	if len(wts) > 1 {
+		d.Worktrees = wts
+	}
 	if b, err := git(ctx, root, "symbolic-ref", "--quiet", "--short", "HEAD"); err == nil {
 		d.Branch = b
 	}
@@ -729,6 +780,69 @@ func git(ctx context.Context, dir string, args ...string) (string, error) {
 		return "", fmt.Errorf("git %s: %s", args[0], firstOf(strings.TrimSpace(stderr.String()), err.Error()))
 	}
 	return strings.TrimSuffix(string(out), "\n"), nil
+}
+
+// readWorktrees lists live (non-bare, non-prunable) worktrees of ownRoot's
+// repository, putting ownRoot first with Current set.
+func readWorktrees(ctx context.Context, ownRoot string) []Worktree {
+	out, err := git(ctx, ownRoot, "worktree", "list", "--porcelain")
+	if err != nil {
+		return []Worktree{{Path: ownRoot, Current: true}}
+	}
+	return parseWorktrees(out, ownRoot)
+}
+
+func parseWorktrees(out, ownRoot string) []Worktree {
+	var all []Worktree
+	var cur Worktree
+	var skip, have bool
+	flush := func() {
+		if !have {
+			return
+		}
+		if !skip && cur.Path != "" {
+			if _, err := os.Stat(cur.Path); err == nil {
+				cur.Current = samePath(cur.Path, ownRoot)
+				all = append(all, cur)
+			}
+		}
+		cur, skip, have = Worktree{}, false, false
+	}
+	for line := range strings.SplitSeq(out, "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		if line == "" {
+			flush()
+			continue
+		}
+		have = true
+		switch {
+		case strings.HasPrefix(line, "worktree "):
+			cur.Path = filepath.FromSlash(strings.TrimPrefix(line, "worktree "))
+		case strings.HasPrefix(line, "branch "):
+			ref := strings.TrimPrefix(line, "branch ")
+			cur.Branch = strings.TrimPrefix(ref, "refs/heads/")
+		case line == "bare" || line == "prunable" || strings.HasPrefix(line, "prunable "):
+			skip = true
+		}
+	}
+	flush()
+	if i := slices.IndexFunc(all, func(w Worktree) bool { return w.Current }); i > 0 {
+		mine := all[i]
+		copy(all[1:i+1], all[:i])
+		all[0] = mine
+	}
+	return all
+}
+
+func samePath(a, b string) bool {
+	return canonicalPath(a) == canonicalPath(b)
+}
+
+func canonicalPath(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return filepath.Clean(r)
+	}
+	return filepath.Clean(p)
 }
 
 func firstOf(a, b string) string {

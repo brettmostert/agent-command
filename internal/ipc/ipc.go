@@ -1074,20 +1074,24 @@ type SessionFileSaved struct {
 // with core.CanDiff.
 const OpSessionDiff = "session.diff"
 
-// DiffRequest names the session, and with a Path, the one file to send the
-// hunks of.
+// DiffRequest names the session, optionally another worktree of its repo, and
+// with a Path, the one file to send the hunks of.
 type DiffRequest struct {
 	Host string `json:"host,omitempty"` // the session's host; "" for this machine
 	ID   string `json:"id"`
+	// Worktree is another live worktree of the session's repository; "" for the
+	// session's own worktree.
+	Worktree string `json:"worktree,omitempty"`
 	// Path is a file of the last answer's, from the repo's root.
 	Path string `json:"path,omitempty"`
 }
 
 // The parts of a Diff, for clients: what they mean is gitdiff's to say.
 type (
-	DiffFile = gitdiff.ChangedFile
-	DiffHunk = gitdiff.Hunk
-	DiffLine = gitdiff.DiffLine
+	DiffFile     = gitdiff.ChangedFile
+	DiffHunk     = gitdiff.Hunk
+	DiffLine     = gitdiff.DiffLine
+	DiffWorktree = gitdiff.Worktree
 )
 
 // A Diff's files' statuses, and its lines' kinds.
@@ -1125,10 +1129,11 @@ const ExplainMax = 32 << 10
 // ExplainRequest names the change: a file of a Diff, and the lines of its
 // hunks to ask about; none for the whole file.
 type ExplainRequest struct {
-	Host  string             `json:"host,omitempty"` // the session's host; "" for this machine
-	ID    string             `json:"id"`
-	Path  string             `json:"path"`
-	Lines []gitdiff.DiffLine `json:"lines,omitempty"`
+	Host     string             `json:"host,omitempty"` // the session's host; "" for this machine
+	ID       string             `json:"id"`
+	Worktree string             `json:"worktree,omitempty"` // as in DiffRequest
+	Path     string             `json:"path"`
+	Lines    []gitdiff.DiffLine `json:"lines,omitempty"`
 }
 
 // OpSessionTakeOver continues a session's work in another session

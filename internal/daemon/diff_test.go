@@ -202,3 +202,47 @@ func TestExplainSaysWhetherItsCommitted(t *testing.T) {
 		}
 	}
 }
+
+func TestDiffAndExplainTargetAnotherWorktree(t *testing.T) {
+	p := testPaths(t)
+	typed := &sent{}
+	sessionsHere(t)
+	start(t, p, func(cfg *Config) {
+		cfg.Hosts = &fakeHosts{paths: p}
+		cfg.SendToHost = typed.send
+	})
+	c := dial(t, p)
+	other := dial(t, p)
+	dir := diffRepo(t)
+	wtBase, err := filepath.EvalSymlinks(t.TempDir())
+	must(t, err)
+	wtDir := filepath.Join(wtBase, "wt-branch")
+	cmd := exec.Command("git", "-C", dir, "worktree", "add", "-b", "feat-wt", wtDir)
+	cmd.Env = worktree.WithoutGitVars(os.Environ())
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git worktree add: %v\n%s", err, out)
+	}
+	must(t, os.WriteFile(filepath.Join(wtDir, "wt.txt"), []byte("hello from wt\n"), 0o600))
+
+	s := newSess(t, c, ipc.NewRequest{Cwd: dir})
+	eventSender(t, other)(s, "Stop", finished)
+
+	var d ipc.Diff
+	must(t, c.Call(ipc.OpSessionDiff, ipc.DiffRequest{ID: s.ID, Worktree: wtDir}, &d))
+	if d.Branch != "feat-wt" || len(d.Worktrees) != 2 || !d.Worktrees[0].Current {
+		t.Fatalf("diff: branch=%q wts=%+v", d.Branch, d.Worktrees)
+	}
+	if len(d.Files) != 1 || d.Files[0].Path != "wt.txt" {
+		t.Fatalf("files: %+v", d.Files)
+	}
+
+	must(t, c.Call(ipc.OpSessionExplain, ipc.ExplainRequest{ID: s.ID, Worktree: wtDir, Path: "wt.txt"}, nil))
+	if got := typed.all(); !strings.Contains(got, "in worktree feat-wt") || !strings.Contains(got, "wt.txt") {
+		t.Errorf("explain prompt missing worktree context: %q", got)
+	}
+
+	err = c.Call(ipc.OpSessionDiff, ipc.DiffRequest{ID: s.ID, Worktree: t.TempDir()}, &d)
+	if err == nil || !strings.Contains(err.Error(), "worktree") {
+		t.Errorf("invalid worktree: %v", err)
+	}
+}

@@ -142,6 +142,10 @@ private func fixture(_ name: String) throws -> Data {
 @Test func aSessionsChangesDecodeAsTheDaemonWritesThem() throws {
     let list = try JSONDecoder().decode(SessionDiff.self, from: fixture("diff.json"))
     #expect(list.summary == "fix-auth since origin/main" && list.root == "/w/api" && list.truncated)
+    #expect(list.worktrees == [
+        DiffWorktree(path: "/w/api", branch: "fix-auth", current: true),
+        DiffWorktree(path: "/w/api-wt", branch: "feat-ui"),
+    ])
     #expect(list.files == [
         ChangedFile(path: "auth/token.go", uncommitted: true, added: 2, removed: 1),
         ChangedFile(path: "docs/new name.md", oldPath: "docs/old.md", status: "renamed"),
