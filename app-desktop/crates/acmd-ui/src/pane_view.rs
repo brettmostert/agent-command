@@ -288,7 +288,7 @@ fn render_pane_leaf(
                 .color(status_color),
         )
         .child(
-            text(display_name)
+            text(&display_name)
                 .font(TextStyle::new(12.0, 650.0))
                 .color(t.text_primary)
                 .truncate()
@@ -343,8 +343,21 @@ fn render_pane_leaf(
     }
 
     let copy_sid = session_id.to_string();
+    let tr_sid = session_id.to_string();
+    let tr_name = display_name.clone();
+    let tr_host = (!host.is_empty()).then(|| host.to_string());
     let pid_split = pane_id.to_string();
     header = header
+        .child(pane_btn(
+            format!("pane-tr-{pane_id}"),
+            "Open transcript",
+            "≡",
+            t.hover,
+            t.text_secondary,
+            move |ui: &mut UiState| {
+                ui.open_transcript(&tr_sid, &tr_name, None, tr_host.clone());
+            },
+        ))
         .child(
             el().key(format!("pane-id-{pane_id}"))
                 .role("button")
@@ -470,7 +483,7 @@ fn render_terminal_surface(
                     .hover(t.accent.alpha(0.36))
                     .cursor(Cursor::Pointer)
                     .on_press(move |ui: &mut UiState| {
-                        ui.send_daemon_op("session.resume", json!({ "id": sid }));
+                        ui.send_daemon_op("resume", json!({ "id": sid }));
                     })
                     .child(
                         text("Resume session")

@@ -102,7 +102,60 @@ pub fn build_status_bar(state: &UiState) -> El {
     let open_inbox = state.app.open_inbox_count();
     let unread = state.app.unread_inbox_count();
     let inbox_count = open_inbox.max(unread);
+    let jobs_count = state
+        .app
+        .snapshot
+        .as_ref()
+        .and_then(|s| s.jobs.as_ref())
+        .map_or(0, Vec::len);
+    let changes_open = state.app.changes.open;
+
     bar = bar
+        .child(
+            el().key("status-changes-btn")
+                .role("button")
+                .label("Toggle Changes panel")
+                .px(6.0)
+                .py(1.0)
+                .radius(4.0)
+                .fill(if changes_open {
+                    t.accent.alpha(0.24)
+                } else {
+                    rune::Color::TRANSPARENT
+                })
+                .hover(t.hover)
+                .cursor(Cursor::Pointer)
+                .on_press(|ui: &mut UiState| ui.toggle_changes_drawer())
+                .child(
+                    text("Changes")
+                        .font(TextStyle::new(10.5, 550.0))
+                        .color(if changes_open {
+                            t.text_primary
+                        } else {
+                            t.text_secondary
+                        }),
+                ),
+        )
+        .child(
+            el().key("status-scheduled-btn")
+                .role("button")
+                .label(format!("Scheduled ({jobs_count})"))
+                .px(6.0)
+                .py(1.0)
+                .radius(4.0)
+                .hover(t.hover)
+                .cursor(Cursor::Pointer)
+                .on_press(|ui: &mut UiState| ui.open_scheduled_jobs())
+                .child(
+                    text(if jobs_count > 0 {
+                        format!("Scheduled {jobs_count}")
+                    } else {
+                        "Scheduled".to_string()
+                    })
+                    .font(TextStyle::new(10.5, 500.0))
+                    .color(t.text_secondary),
+                ),
+        )
         .child(
             el().key("status-inbox-btn")
                 .role("button")

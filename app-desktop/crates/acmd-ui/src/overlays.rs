@@ -6,7 +6,12 @@ use rune::{Cursor, El, ScrollSpec, col, el, row, spacer, text, text_input};
 
 use crate::inbox_view::build_inbox_view;
 use crate::reply_popup_view::build_reply_popup;
+use crate::scheduled_view::build_scheduled_view;
 use crate::state::UiState;
+use crate::transcript_view::build_transcript_view;
+use crate::workflows_view::{
+    build_confirm_dialog, build_fanout_modal, build_harness_picker, build_resume_browser,
+};
 
 /// Builds the currently active modal overlay (if any), pinned full-bleed over the window.
 #[must_use]
@@ -19,6 +24,12 @@ pub fn build_overlay(state: &UiState) -> Option<El> {
         ActiveOverlay::ThemePicker { selected, .. } => Some(build_theme_picker(state, *selected)),
         ActiveOverlay::Inbox => Some(build_inbox_view(state)),
         ActiveOverlay::ReplyPopup => Some(build_reply_popup(state)),
+        ActiveOverlay::Transcript => Some(build_transcript_view(state)),
+        ActiveOverlay::Scheduled => Some(build_scheduled_view(state)),
+        ActiveOverlay::HarnessPicker => Some(build_harness_picker(state)),
+        ActiveOverlay::FanOut => Some(build_fanout_modal(state)),
+        ActiveOverlay::ResumeBrowser => Some(build_resume_browser(state)),
+        ActiveOverlay::Confirm(dlg) => Some(build_confirm_dialog(state, dlg)),
     }
 }
 

@@ -1,5 +1,6 @@
 //! Headless desktop UI state, models, and local preferences.
 
+pub mod changes;
 pub mod inbox;
 pub mod keymap;
 pub mod mute;
@@ -7,10 +8,14 @@ pub mod palette;
 pub mod pane_sets;
 pub mod pane_tree;
 pub mod reply_popup;
+pub mod scheduled;
 pub mod sidebar;
 pub mod speech;
 pub mod status;
+pub mod transcript;
+pub mod workflows;
 
+pub use changes::{ChangesState, DiffCompare, diff_status_badge};
 pub use inbox::{
     InboxEntry, InboxFilter, InboxLayout, InboxState, is_item_open, next_inbox_selection,
     visible_inbox_items,
@@ -24,12 +29,20 @@ pub use pane_tree::{
     PaneTree, Rect, SplitDirection,
 };
 pub use reply_popup::{PopupOpens, PopupStyle, ReplyPopupState};
+pub use scheduled::{JobDraft, PromptSource, ScheduleKind, ScheduledState};
 pub use sidebar::{
     HostFilter, SetLink, SidebarOptions, SidebarRow, SidebarSort, SidebarViewMode, StripBucket,
     build_sidebar_rows, build_strip_buckets,
 };
 pub use speech::SpeechController;
 pub use status::{is_agent_session, status_symbol, status_urgency, summarize_sessions};
+pub use transcript::{
+    TRANSCRIPT_FOLD_LINES, TranscriptState, TranscriptTurn, fold_transcript_output,
+};
+pub use workflows::{
+    ConfirmDialog, FanOutDraft, HarnessPickerState, ResumableEntry, ResumeBrowserState,
+    filter_resumable_sessions,
+};
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -66,6 +79,12 @@ pub enum ActiveOverlay {
     },
     Inbox,
     ReplyPopup,
+    Transcript,
+    Scheduled,
+    HarnessPicker,
+    FanOut,
+    ResumeBrowser,
+    Confirm(ConfirmDialog),
 }
 
 /// App-local UI preferences stored in `<ConfigDir>/desktop-ui.json`.
@@ -182,6 +201,12 @@ pub struct AppState {
     pub inbox: InboxState,
     pub popup: ReplyPopupState,
     pub speech: SpeechController,
+    pub changes: ChangesState,
+    pub transcript: Option<TranscriptState>,
+    pub scheduled: ScheduledState,
+    pub harness_picker: HarnessPickerState,
+    pub fanout: FanOutDraft,
+    pub resume_browser: ResumeBrowserState,
     pub keymap: Keymap,
     pub prefs: DesktopPrefs,
 }
@@ -198,6 +223,12 @@ impl Default for AppState {
             inbox: InboxState::default(),
             popup: ReplyPopupState::default(),
             speech: SpeechController::default(),
+            changes: ChangesState::default(),
+            transcript: None,
+            scheduled: ScheduledState::default(),
+            harness_picker: HarnessPickerState::default(),
+            fanout: FanOutDraft::default(),
+            resume_browser: ResumeBrowserState::default(),
             keymap: Keymap::defaults(cfg!(target_os = "macos")),
             prefs: DesktopPrefs::default(),
         }

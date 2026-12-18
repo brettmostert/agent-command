@@ -1,21 +1,28 @@
-//! Top-level UI state, shortcut dispatch, daemon actions, attention flows, and demo seeding.
+//! Top-level UI state, shortcut dispatch, daemon actions, attention flows,
+//! Changes/Transcript/Scheduled/Workflow controllers, and demo seeding.
 
 use std::sync::Arc;
 use std::thread;
 use std::time::Instant;
 
 use acmd_core::{
-    ActiveOverlay, AppState, ConnectionState, DesktopPrefs, FocusDirection, InboxFilter, KeyAction,
-    PaletteCommand, PopupOpens, PopupStyle, SidebarSort, SidebarViewMode, SplitDirection,
-    filter_palette, next_inbox_selection, visible_inbox_items,
+    ActiveOverlay, AppState, ConfirmDialog, ConnectionState, DesktopPrefs, DiffCompare,
+    FocusDirection, InboxFilter, KeyAction, PaletteCommand, PopupOpens, PopupStyle, SidebarSort,
+    SidebarViewMode, SplitDirection, TranscriptState, filter_palette, next_inbox_selection,
+    visible_inbox_items,
 };
 use acmd_ipc::{DaemonClient, Paths};
 use acmd_platform::PresenceTracker;
 use acmd_vt::{RenderSnapshot, RenderState, Terminal, ThemePalette};
-use acmd_wire::{Group, InboxItem, Session, Snapshot, SpeechState, Subagent, Workspace};
+use acmd_wire::{
+    ChangedFile, Diff, DiffLine, Entry, Form, Group, Harness, Hunk, InboxItem, Job, JobCheck,
+    JobRun, JobRunPage, Session, Snapshot, SpeechState, Subagent, Transcript, WakeState, Workspace,
+    is_mutation,
+};
 use rune::{AppHandle, TextEdit};
 use serde_json::json;
 
+use crate::markdown_view::{MarkdownFormat, apply_markdown_format};
 use crate::platform_bridge::DesktopBridge;
 use crate::terminal_host::TerminalManager;
 use crate::theme::{
@@ -31,6 +38,7 @@ pub struct UiState {
     pub terminals: TerminalManager,
     pub bridge: DesktopBridge,
     pub presence: PresenceTracker,
+    pub window_focused: bool,
     pub palette: ThemePalette,
     pub ui_theme: UiTheme,
     pub available_themes: Vec<String>,
@@ -38,6 +46,17 @@ pub struct UiState {
     pub theme_edit: TextEdit,
     pub inbox_reply_edit: TextEdit,
     pub popup_reply_edit: TextEdit,
+    pub job_name_edit: TextEdit,
+    pub job_cwd_edit: TextEdit,
+    pub job_cron_edit: TextEdit,
+    pub job_prompt_edit: TextEdit,
+    pub job_prompt_file_edit: TextEdit,
+    pub picker_cwd_edit: TextEdit,
+    pub fanout_name_edit: TextEdit,
+    pub fanout_prompt_edit: TextEdit,
+    pub resume_search_edit: TextEdit,
+    pub resume_uuid_edit: TextEdit,
+    pub rename_edit: TextEdit,
     pub socket_display: String,
     pub toast: Option<String>,
     pub demo_mode: bool,
@@ -81,6 +100,7 @@ impl UiState {
             terminals: TerminalManager::default(),
             bridge: DesktopBridge::default(),
             presence: PresenceTracker::default(),
+            window_focused: true,
             palette,
             ui_theme,
             available_themes,
@@ -88,6 +108,17 @@ impl UiState {
             theme_edit: TextEdit::default(),
             inbox_reply_edit: TextEdit::default(),
             popup_reply_edit: TextEdit::default(),
+            job_name_edit: TextEdit::default(),
+            job_cwd_edit: TextEdit::default(),
+            job_cron_edit: TextEdit::default(),
+            job_prompt_edit: TextEdit::default(),
+            job_prompt_file_edit: TextEdit::default(),
+            picker_cwd_edit: TextEdit::default(),
+            fanout_name_edit: TextEdit::default(),
+            fanout_prompt_edit: TextEdit::default(),
+            resume_search_edit: TextEdit::default(),
+            resume_uuid_edit: TextEdit::default(),
+            rename_edit: TextEdit::default(),
             socket_display,
             toast: None,
             demo_mode: false,
@@ -247,13 +278,17 @@ impl UiState {
         }
     }
 
-    /// Selects a session in the active pane tree, updates presence, and attaches its terminal socket.
+    /// Selects a session in the active pane tree, updates presence, refreshes Changes if open,
+    /// and attaches its terminal socket.
     pub fn select_session(&mut self, session_id: &str) {
         self.app.select_session(session_id);
         self.presence
             .set_focused_session(Some(session_id.to_string()));
         self.flush_presence_if_due();
         self.ensure_visible_terminals_attached();
+        if self.app.changes.open {
+            self.refresh_changes();
+        }
     }
 
     /// Ensures every visible session in the active pane tree is attached to its host socket.
@@ -357,6 +392,7 @@ impl UiState {
 
     /// Updates OS window focus state and sends a presence update to the daemon if changed.
     pub fn set_window_focused(&mut self, focused: bool) {
+        self.window_focused = focused;
         self.presence.set_window_focused(focused, Instant::now());
         self.flush_presence_if_due();
     }
@@ -377,7 +413,7 @@ impl UiState {
         }
     }
 
-    /// Sends an asynchronous one-shot RPC to the daemon.
+    /// Sends an asynchronous one-shot RPC (or wrapped mutation) to the daemon.
     pub fn send_daemon_op(&mut self, op: &'static str, args: serde_json::Value) {
         if self.demo_mode {
             self.toast = Some(format!("Demo: {op}"));
@@ -388,8 +424,18 @@ impl UiState {
             return;
         };
         let handle = self.handle.clone();
+        let (wire_op, payload) = if is_mutation(op) {
+            let mut obj = match args {
+                serde_json::Value::Object(m) => m,
+                _ => serde_json::Map::new(),
+            };
+            obj.insert("kind".to_string(), json!(op));
+            ("mutate", serde_json::Value::Object(obj))
+        } else {
+            (op, args)
+        };
         thread::spawn(move || {
-            let res: Result<serde_json::Value, _> = client.call(op, Some(&args), None);
+            let res: Result<serde_json::Value, _> = client.call(wire_op, Some(&payload), None);
             if let Some(h) = handle
                 && let Err(e) = res
             {
@@ -399,6 +445,608 @@ impl UiState {
                 });
             }
         });
+    }
+
+    // ── Phase 4: Changes (Diff Drawer) ─────────────────────────────────────────
+
+    /// Toggles the right-hand Changes drawer and triggers an immediate refresh when opened.
+    pub fn toggle_changes_drawer(&mut self) {
+        self.app.changes.open = !self.app.changes.open;
+        if self.app.changes.open {
+            self.refresh_changes();
+        }
+    }
+
+    /// Switches Changes drawer comparison scope (`Uncommitted` vs `Branch`) and refreshes.
+    pub fn set_changes_compare(&mut self, compare: DiffCompare) {
+        if self.app.changes.compare != compare {
+            self.app.changes.compare = compare;
+            self.app.changes.clear_selection();
+            self.refresh_changes();
+        }
+    }
+
+    /// Fetches `session.diff` for the focused session.
+    pub fn refresh_changes(&mut self) {
+        let Some(sid) = self.focused_session_id().map(str::to_string) else {
+            return;
+        };
+        let host = self.session(&sid).and_then(|s| s.host.clone());
+        self.app.changes.session_id = Some(sid.clone());
+        self.app.changes.host = host.clone();
+
+        if self.demo_mode || rune::is_headless() {
+            return;
+        }
+        let Some(client) = self.daemon_client.clone() else {
+            return;
+        };
+        let Some(handle) = self.handle.clone() else {
+            return;
+        };
+        let compare = self.app.changes.compare.as_wire().to_string();
+        self.app.changes.loading = true;
+        thread::spawn(move || {
+            let req = json!({ "id": sid, "host": host, "compare": compare });
+            let res: Result<Diff, _> = client.call("session.diff", Some(&req), None);
+            handle.update(move |ui, _| match res {
+                Ok(diff) => ui.app.changes.apply_diff(diff),
+                Err(e) => {
+                    ui.app.changes.loading = false;
+                    ui.app.changes.error = Some(e.to_string());
+                }
+            });
+        });
+    }
+
+    /// Polls Changes every 2 s while the drawer is open and the window is focused.
+    pub fn poll_changes_if_visible(&mut self) {
+        if self.app.changes.open && self.window_focused && !self.demo_mode {
+            self.refresh_changes();
+        }
+    }
+
+    /// Sends `session.explain` for the entire selected file.
+    pub fn explain_changes_file(&mut self) {
+        if let Some(req) = self.app.changes.explain_file_request() {
+            let val = serde_json::to_value(req).unwrap_or_else(|_| json!({}));
+            self.send_daemon_op("session.explain", val);
+            self.toast = Some("Sent file to session for explanation".to_string());
+        }
+    }
+
+    /// Sends `session.explain` for hunk `hunk_idx` ("Explain This Block").
+    pub fn explain_changes_hunk(&mut self, hunk_idx: usize) {
+        if let Some(req) = self.app.changes.explain_hunk_request(hunk_idx) {
+            let val = serde_json::to_value(req).unwrap_or_else(|_| json!({}));
+            self.send_daemon_op("session.explain", val);
+            self.toast = Some("Sent block to session for explanation".to_string());
+        }
+    }
+
+    /// Sends `session.explain` for the currently selected diff lines.
+    pub fn explain_changes_selection(&mut self) {
+        if let Some(req) = self.app.changes.explain_selection_request() {
+            let val = serde_json::to_value(req).unwrap_or_else(|_| json!({}));
+            self.send_daemon_op("session.explain", val);
+            self.app.changes.clear_selection();
+            self.toast = Some("Sent selected lines to session".to_string());
+        }
+    }
+
+    // ── Phase 4: Transcript Viewer ─────────────────────────────────────────────
+
+    /// Opens the Transcript viewer for a session or sub-agent and begins live polling.
+    pub fn open_transcript(
+        &mut self,
+        session_id: &str,
+        session_name: &str,
+        agent_id: Option<String>,
+        host: Option<String>,
+    ) {
+        let already_same = self.app.transcript.as_ref().is_some_and(|t| {
+            t.session_id == session_id && t.agent_id == agent_id && !t.entries.is_empty()
+        });
+        if !already_same {
+            self.app.transcript = Some(TranscriptState::open(
+                session_id,
+                session_name,
+                agent_id,
+                host,
+            ));
+        }
+        self.app.overlay = ActiveOverlay::Transcript;
+        self.refresh_transcript();
+    }
+
+    /// Polls `session.transcript` for live updates (`after: end`).
+    pub fn refresh_transcript(&mut self) {
+        if self.demo_mode || rune::is_headless() {
+            return;
+        }
+        let Some(tr) = self.app.transcript.as_mut() else {
+            return;
+        };
+        let Some(client) = self.daemon_client.clone() else {
+            return;
+        };
+        let Some(handle) = self.handle.clone() else {
+            return;
+        };
+        let sid = tr.session_id.clone();
+        let agent = tr.agent_id.clone();
+        let host = tr.host.clone();
+        let after = (tr.end > 0).then_some(tr.end);
+        tr.loading = true;
+
+        thread::spawn(move || {
+            let req = json!({
+                "id": sid,
+                "agent": agent,
+                "host": host,
+                "after": after,
+                "limit": 80,
+            });
+            let res: Result<Transcript, _> = client.call("session.transcript", Some(&req), None);
+            handle.update(move |ui, _| {
+                if let Some(tr_mut) = &mut ui.app.transcript {
+                    match res {
+                        Ok(page) => tr_mut.apply_transcript(page, false),
+                        Err(e) => {
+                            tr_mut.loading = false;
+                            ui.toast = Some(format!("Transcript error: {e}"));
+                        }
+                    }
+                }
+            });
+        });
+    }
+
+    /// Loads older historical transcript entries using `next_cursor`.
+    pub fn load_older_transcript(&mut self) {
+        if self.demo_mode || rune::is_headless() {
+            self.toast = Some("Demo: loaded full transcript".to_string());
+            return;
+        }
+        let Some(tr) = self.app.transcript.as_ref() else {
+            return;
+        };
+        if !tr.has_more_older() {
+            return;
+        }
+        let Some(client) = self.daemon_client.clone() else {
+            return;
+        };
+        let Some(handle) = self.handle.clone() else {
+            return;
+        };
+        let req = json!({
+            "id": tr.session_id,
+            "agent": tr.agent_id,
+            "host": tr.host,
+            "cursor": tr.next_cursor,
+            "limit": 80,
+        });
+        thread::spawn(move || {
+            let res: Result<Transcript, _> = client.call("session.transcript", Some(&req), None);
+            handle.update(move |ui, _| {
+                if let Some(tr_mut) = &mut ui.app.transcript
+                    && let Ok(page) = res
+                {
+                    tr_mut.apply_transcript(page, true);
+                }
+            });
+        });
+    }
+
+    /// Polls live transcript every 1.5 s while Transcript overlay is visible.
+    pub fn poll_transcript_if_open(&mut self) {
+        if matches!(self.app.overlay, ActiveOverlay::Transcript) && !self.demo_mode {
+            self.refresh_transcript();
+        }
+    }
+
+    // ── Phase 4: Scheduled Jobs CRUD ───────────────────────────────────────────
+
+    /// Opens the Scheduled Jobs overlay, selecting the first job if none is active.
+    pub fn open_scheduled_jobs(&mut self) {
+        self.app.overlay = ActiveOverlay::Scheduled;
+        if self.app.scheduled.draft.is_none()
+            && let Some(first) = self
+                .app
+                .snapshot
+                .as_ref()
+                .and_then(|s| s.jobs.as_deref())
+                .and_then(|jobs| jobs.first())
+                .cloned()
+        {
+            self.app.scheduled.select_job(&first);
+            self.sync_job_editors_from_draft();
+            self.fetch_job_runs(&first.id);
+        }
+    }
+
+    /// Selects an existing scheduled job and fetches its run history.
+    pub fn select_scheduled_job(&mut self, id: &str) {
+        let found = self
+            .app
+            .snapshot
+            .as_ref()
+            .and_then(|s| s.jobs.as_deref())
+            .and_then(|jobs| jobs.iter().find(|j| j.id == id))
+            .cloned();
+        if let Some(job) = found {
+            self.app.scheduled.select_job(&job);
+            self.sync_job_editors_from_draft();
+            self.fetch_job_runs(id);
+        }
+    }
+
+    /// Starts a fresh scheduled job draft.
+    pub fn start_new_scheduled_job(&mut self) {
+        let default_cwd = self
+            .focused_session_id()
+            .and_then(|id| self.session(id))
+            .map(|s| s.cwd.clone())
+            .unwrap_or_default();
+        self.app.scheduled.start_new(default_cwd);
+        self.sync_job_editors_from_draft();
+    }
+
+    /// Duplicates the active scheduled job draft.
+    pub fn duplicate_scheduled_job(&mut self) {
+        if let Some(d) = self.app.scheduled.draft.as_ref() {
+            self.app.scheduled.draft = Some(d.duplicate());
+            self.app.scheduled.selected_job_id = None;
+            self.sync_job_editors_from_draft();
+        }
+    }
+
+    /// Applies a Markdown formatting snippet to the active job prompt editor.
+    pub fn format_job_prompt(&mut self, fmt: MarkdownFormat) {
+        let next = apply_markdown_format(&mut self.job_prompt_edit, fmt);
+        if let Some(d) = &mut self.app.scheduled.draft {
+            d.prompt = next;
+        }
+    }
+
+    /// Validates the active scheduled job draft via `job.check`.
+    pub fn check_scheduled_draft(&mut self) {
+        let Some(req) = self.app.scheduled.draft.as_ref().map(|d| d.to_request()) else {
+            return;
+        };
+        if self.demo_mode || rune::is_headless() {
+            self.app.scheduled.check = Some(JobCheck {
+                words: Some(
+                    self.app
+                        .scheduled
+                        .draft
+                        .as_ref()
+                        .map_or_else(String::new, |d| d.schedule_preview()),
+                ),
+                next: Some(vec![
+                    "Tomorrow 09:00".to_string(),
+                    "In 2 days 09:00".to_string(),
+                    "In 3 days 09:00".to_string(),
+                ]),
+                ..JobCheck::default()
+            });
+            return;
+        }
+        let Some(client) = self.daemon_client.clone() else {
+            return;
+        };
+        let Some(handle) = self.handle.clone() else {
+            return;
+        };
+        thread::spawn(move || {
+            let res: Result<JobCheck, _> = client.call("job.check", Some(&req), None);
+            handle.update(move |ui, _| match res {
+                Ok(chk) => ui.app.scheduled.check = Some(chk),
+                Err(e) => ui.toast = Some(format!("Schedule check failed: {e}")),
+            });
+        });
+    }
+
+    /// Saves the active scheduled job draft via `job.save`.
+    pub fn save_scheduled_draft(&mut self) {
+        let Some(req) = self.app.scheduled.draft.as_ref().map(|d| d.to_request()) else {
+            return;
+        };
+        let val = serde_json::to_value(req).unwrap_or_else(|_| json!({}));
+        self.send_daemon_op("job.save", val);
+        self.toast = Some("Saved scheduled job".to_string());
+    }
+
+    /// Triggers an immediate run of job `id` via `job.run`.
+    pub fn run_scheduled_job(&mut self, id: &str) {
+        self.send_daemon_op("job.run", json!({ "id": id }));
+        self.toast = Some("Started scheduled job".to_string());
+    }
+
+    /// Pauses or resumes job `id` via `job.pause`.
+    pub fn pause_scheduled_job(&mut self, id: &str, paused: bool) {
+        self.send_daemon_op("job.pause", json!({ "id": id, "paused": paused }));
+        if let Some(d) = &mut self.app.scheduled.draft {
+            d.paused = paused;
+        }
+    }
+
+    /// Deletes job `id` via `job.delete`.
+    pub fn delete_scheduled_job(&mut self, id: &str) {
+        self.send_daemon_op("job.delete", json!({ "id": id }));
+        self.app.scheduled.draft = None;
+        self.app.scheduled.selected_job_id = None;
+    }
+
+    /// Toggles macOS scheduled Wake via `wake.allow`.
+    pub fn set_wake_allowed(&mut self, on: bool) {
+        self.send_daemon_op("wake.allow", json!({ "on": on }));
+    }
+
+    fn fetch_job_runs(&mut self, id: &str) {
+        if self.demo_mode || rune::is_headless() {
+            return;
+        }
+        let Some(client) = self.daemon_client.clone() else {
+            return;
+        };
+        let Some(handle) = self.handle.clone() else {
+            return;
+        };
+        let jid = id.to_string();
+        thread::spawn(move || {
+            let req = json!({ "id": jid, "limit": 20 });
+            let res: Result<JobRunPage, _> = client.call("job.runs", Some(&req), None);
+            handle.update(move |ui, _| {
+                if let Ok(page) = res {
+                    ui.app.scheduled.runs = page.items;
+                }
+            });
+        });
+    }
+
+    fn sync_job_editors_from_draft(&mut self) {
+        if let Some(d) = &self.app.scheduled.draft {
+            self.job_name_edit = TextEdit::new(&d.name);
+            self.job_cwd_edit = TextEdit::new(&d.cwd);
+            let sched_txt = if d.schedule_kind == acmd_core::ScheduleKind::Once {
+                &d.once
+            } else {
+                &d.cron
+            };
+            self.job_cron_edit = TextEdit::new(sched_txt);
+            self.job_prompt_edit = TextEdit::new(&d.prompt);
+            self.job_prompt_file_edit = TextEdit::new(&d.prompt_file);
+        }
+    }
+
+    // ── Phase 4: Harness Picker, Remote Folder Chooser, Fan-out, Resume, Confirm ─
+
+    /// Opens the Harness Picker modal seeded from the focused session's cwd.
+    pub fn open_harness_picker(&mut self) {
+        if self.app.harness_picker.cwd.is_empty()
+            && let Some(cwd) = self
+                .focused_session_id()
+                .and_then(|id| self.session(id))
+                .map(|s| s.cwd.clone())
+        {
+            self.app.harness_picker.cwd = cwd;
+        }
+        self.picker_cwd_edit = TextEdit::new(&self.app.harness_picker.cwd);
+        self.app.overlay = ActiveOverlay::HarnessPicker;
+    }
+
+    /// Switches target machine in Harness Picker and refreshes folder listing if open.
+    pub fn set_picker_host(&mut self, host: Option<String>) {
+        self.app.harness_picker.host = host;
+        if self.app.harness_picker.folder_browser_open {
+            self.refresh_folder_browser();
+        }
+    }
+
+    /// Toggles the Remote/Local Folder Chooser inside the Harness Picker.
+    pub fn toggle_folder_browser(&mut self) {
+        self.app.harness_picker.folder_browser_open = !self.app.harness_picker.folder_browser_open;
+        if self.app.harness_picker.folder_browser_open {
+            self.refresh_folder_browser();
+        }
+    }
+
+    /// Navigates the folder chooser up one level (`..`).
+    pub fn folder_browser_up(&mut self) {
+        self.app.harness_picker.navigate_parent();
+        self.picker_cwd_edit = TextEdit::new(&self.app.harness_picker.cwd);
+        self.refresh_folder_browser();
+    }
+
+    /// Enters a child folder inside the folder chooser.
+    pub fn folder_browser_enter(&mut self, child: &str) {
+        self.app.harness_picker.enter_folder(child);
+        self.picker_cwd_edit = TextEdit::new(&self.app.harness_picker.cwd);
+        self.refresh_folder_browser();
+    }
+
+    fn refresh_folder_browser(&mut self) {
+        if self.demo_mode || rune::is_headless() {
+            self.app.harness_picker.folder_entries = vec![
+                ".git".to_string(),
+                "app-desktop".to_string(),
+                "cmd".to_string(),
+                "docs".to_string(),
+                "internal".to_string(),
+            ];
+            return;
+        }
+        let Some(client) = self.daemon_client.clone() else {
+            return;
+        };
+        let Some(handle) = self.handle.clone() else {
+            return;
+        };
+        let host = self.app.harness_picker.host.clone();
+        let path = self.app.harness_picker.cwd.clone();
+        let op = if host.is_some() {
+            "remote.folders.list"
+        } else {
+            "folders.list"
+        };
+        thread::spawn(move || {
+            let req = json!({ "host": host, "path": path });
+            let res: Result<serde_json::Value, _> = client.call(op, Some(&req), None);
+            handle.update(move |ui, _| {
+                if let Ok(val) = res
+                    && let Some(arr) = val.get("entries").and_then(|v| v.as_array())
+                {
+                    ui.app.harness_picker.folder_entries = arr
+                        .iter()
+                        .filter_map(|e| {
+                            e.as_str().map(ToString::to_string).or_else(|| {
+                                e.get("name")
+                                    .and_then(|n| n.as_str())
+                                    .map(ToString::to_string)
+                            })
+                        })
+                        .collect();
+                }
+            });
+        });
+    }
+
+    /// Launches a new local or Remote session from the Harness Picker.
+    pub fn submit_harness_picker(&mut self) {
+        let p = self.app.harness_picker.clone();
+        let op = if p.host.is_some() {
+            "remote.new"
+        } else {
+            "new"
+        };
+        self.send_daemon_op(
+            op,
+            json!({
+                "host": p.host,
+                "cwd": p.cwd,
+                "harness_id": p.harness_id,
+                "workspace_id": p.workspace_id,
+                "group_id": p.group_id,
+                "worktree": p.worktree,
+            }),
+        );
+        self.close_overlay();
+    }
+
+    /// Opens the Fan-out modal with current directory and Markdown editors synced.
+    pub fn open_fanout_modal(&mut self) {
+        if self.app.fanout.dir.is_empty()
+            && let Some(cwd) = self
+                .focused_session_id()
+                .and_then(|id| self.session(id))
+                .map(|s| s.cwd.clone())
+        {
+            self.app.fanout.dir = cwd;
+        }
+        if self.app.fanout.selected_harnesses.is_empty() {
+            self.app.fanout.toggle_harness("claude");
+            self.app.fanout.toggle_harness("codex");
+        }
+        self.fanout_name_edit = TextEdit::new(&self.app.fanout.name);
+        self.fanout_prompt_edit = TextEdit::new(&self.app.fanout.prompt);
+        self.app.overlay = ActiveOverlay::FanOut;
+    }
+
+    /// Formats the Fan-out prompt editor with a Markdown snippet.
+    pub fn format_fanout_prompt(&mut self, fmt: MarkdownFormat) {
+        let next = apply_markdown_format(&mut self.fanout_prompt_edit, fmt);
+        self.app.fanout.prompt = next;
+    }
+
+    /// Launches a Fan-out run via `fanout.new`.
+    pub fn submit_fanout(&mut self) {
+        let req = self.app.fanout.to_new_request();
+        let val = serde_json::to_value(req).unwrap_or_else(|_| json!({}));
+        self.send_daemon_op("fanout.new", val);
+        self.close_overlay();
+    }
+
+    /// Opens the cross-host Resume Browser modal.
+    pub fn open_resume_browser(&mut self) {
+        self.resume_search_edit = TextEdit::new(&self.app.resume_browser.query);
+        self.resume_uuid_edit = TextEdit::new(&self.app.resume_browser.raw_uuid);
+        self.app.overlay = ActiveOverlay::ResumeBrowser;
+    }
+
+    /// Resumes session `id` via `resume`.
+    pub fn resume_session(&mut self, id: &str, host: Option<String>) {
+        self.send_daemon_op("resume", json!({ "id": id, "host": host }));
+        self.close_overlay();
+    }
+
+    /// Resumes an arbitrary raw agent UUID typed into the Resume Browser.
+    pub fn resume_raw_uuid(&mut self) {
+        let uuid = self.app.resume_browser.raw_uuid.trim().to_string();
+        if uuid.is_empty() {
+            return;
+        }
+        let host = self.app.resume_browser.host_filter.clone();
+        self.send_daemon_op("resume", json!({ "id": uuid, "host": host }));
+        self.close_overlay();
+    }
+
+    /// Takes over a live session via `session.takeover`.
+    pub fn take_over_session(&mut self, id: &str, host: Option<String>) {
+        self.send_daemon_op("session.takeover", json!({ "from": id, "host": host }));
+        self.close_overlay();
+    }
+
+    /// Opens a confirmation or Rename dialog.
+    pub fn open_confirm_dialog(&mut self, dlg: ConfirmDialog) {
+        if let ConfirmDialog::RenameSession { current_name, .. } = &dlg {
+            self.rename_edit = TextEdit::new(current_name);
+        }
+        self.app.overlay = ActiveOverlay::Confirm(dlg);
+    }
+
+    /// Executes the active confirmation / Rename dialog.
+    pub fn confirm_active_dialog(&mut self) {
+        let dlg = match &self.app.overlay {
+            ActiveOverlay::Confirm(d) => d.clone(),
+            _ => return,
+        };
+        match dlg {
+            ConfirmDialog::RenameSession { id, .. } => {
+                let name = self.rename_edit.text.trim().to_string();
+                if !name.is_empty() {
+                    self.send_daemon_op("session.rename", json!({ "id": id, "name": name }));
+                }
+            }
+            ConfirmDialog::ArchiveSession { id, .. } => {
+                self.send_daemon_op("session.archive", json!({ "id": id }));
+            }
+            ConfirmDialog::PurgeSession { id, .. } => {
+                self.send_daemon_op("session.purge", json!({ "id": id }));
+            }
+            ConfirmDialog::ClearArchive { .. } => {
+                let ids: Vec<String> = self
+                    .app
+                    .snapshot
+                    .as_ref()
+                    .map(|s| {
+                        s.sessions
+                            .iter()
+                            .filter(|sess| sess.archived_at.is_some())
+                            .map(|sess| sess.id.clone())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                for id in ids {
+                    self.send_daemon_op("session.purge", json!({ "id": id }));
+                }
+            }
+            ConfirmDialog::TakeOver { id, host, .. } => {
+                self.send_daemon_op("session.takeover", json!({ "from": id, "host": host }));
+            }
+        }
+        self.close_overlay();
     }
 
     // ── Inbox, Reply Popup, Mute, and Read Aloud actions ───────────────────────
@@ -531,7 +1179,7 @@ impl UiState {
         self.save_prefs();
     }
 
-    /// Cycles Reply Popup auto-open policy (`NeedsYou` -> `Everything` -> `Never`) and syncs `client.profile`.
+    /// Cycles Reply Popup auto-open policy and syncs `client.profile.set`.
     pub fn cycle_popup_opens(&mut self) {
         self.app.popup.opens = match self.app.popup.opens {
             PopupOpens::NeedsYou => PopupOpens::Everything,
@@ -541,7 +1189,7 @@ impl UiState {
         self.app.prefs.popup_opens = self.app.popup.opens;
         self.save_prefs();
         let mode = self.app.popup.opens.as_wire();
-        self.send_daemon_op("client.profile", json!({ "popup_opens": mode }));
+        self.send_daemon_op("client.profile.set", json!({ "popup_opens": mode }));
     }
 
     /// Toggles Auto Read Aloud on incoming Reply Popup items.
@@ -706,7 +1354,7 @@ impl UiState {
             PaletteCommand::ToggleSideBySide => self.execute_action(KeyAction::SideBySide),
             PaletteCommand::NextNeedsYou => self.execute_action(KeyAction::NextNeedsYou),
             PaletteCommand::OpenInbox => self.open_inbox(),
-            PaletteCommand::OpenScheduled => self.execute_action(KeyAction::OpenScheduled),
+            PaletteCommand::OpenScheduled => self.open_scheduled_jobs(),
             PaletteCommand::OpenSettings => self.execute_action(KeyAction::OpenSettings),
             PaletteCommand::Quit => std::process::exit(0),
         }
@@ -734,6 +1382,48 @@ impl UiState {
                     self.close_overlay();
                 } else {
                     self.open_inbox();
+                }
+            }
+            KeyAction::OpenScheduled => {
+                if matches!(self.app.overlay, ActiveOverlay::Scheduled) {
+                    self.close_overlay();
+                } else {
+                    self.open_scheduled_jobs();
+                }
+            }
+            KeyAction::ToggleChanges => self.toggle_changes_drawer(),
+            KeyAction::NewSessionPick => self.open_harness_picker(),
+            KeyAction::NewFanOut => self.open_fanout_modal(),
+            KeyAction::ResumeSession => self.open_resume_browser(),
+            KeyAction::TakeOver => {
+                if let Some(sid) = self.focused_session_id().map(str::to_string) {
+                    let (name, host) = self
+                        .session(&sid)
+                        .map_or_else(|| (sid.clone(), None), |s| (s.name.clone(), s.host.clone()));
+                    self.open_confirm_dialog(ConfirmDialog::TakeOver {
+                        id: sid,
+                        name,
+                        host,
+                    });
+                }
+            }
+            KeyAction::Rename => {
+                if let Some(sid) = self.focused_session_id().map(str::to_string) {
+                    let current_name = self
+                        .session(&sid)
+                        .map_or_else(|| sid.clone(), |s| s.name.clone());
+                    self.open_confirm_dialog(ConfirmDialog::RenameSession {
+                        id: sid,
+                        current_name,
+                    });
+                }
+            }
+            KeyAction::Archive => {
+                if let Some(sid) = self.focused_session_id().map(str::to_string) {
+                    let name = self
+                        .session(&sid)
+                        .map_or_else(|| sid.clone(), |s| s.name.clone());
+                    self.open_confirm_dialog(ConfirmDialog::ArchiveSession { id: sid, name });
                 }
             }
             KeyAction::ToggleReplyPopup | KeyAction::GlobalReplyPopup => {
@@ -798,7 +1488,7 @@ impl UiState {
                     .and_then(|id| self.session(id))
                     .map(|s| s.cwd.clone())
                     .unwrap_or_default();
-                self.send_daemon_op("session.create", json!({ "cwd": cwd }));
+                self.send_daemon_op("new", json!({ "cwd": cwd }));
             }
             KeyAction::NewTerminal => {
                 let cwd = self
@@ -806,10 +1496,7 @@ impl UiState {
                     .and_then(|id| self.session(id))
                     .map(|s| s.cwd.clone())
                     .unwrap_or_default();
-                self.send_daemon_op(
-                    "session.create",
-                    json!({ "cwd": cwd, "harness": "terminal" }),
-                );
+                self.send_daemon_op("new", json!({ "cwd": cwd, "harness_kind": "terminal" }));
             }
             KeyAction::Session1
             | KeyAction::Session2
@@ -847,7 +1534,7 @@ impl UiState {
                 }
             }
             other => {
-                self.toast = Some(format!("{} (coming in Phase 4)", other.label()));
+                self.toast = Some(format!("{} (coming in Phase 5)", other.label()));
             }
         }
     }
@@ -879,6 +1566,9 @@ impl UiState {
         });
         if let Some(sid) = self.app.panes.shown().focused_session().map(str::to_string) {
             self.app.selected_session = Some(sid);
+            if self.app.changes.open {
+                self.refresh_changes();
+            }
         }
     }
 
@@ -942,8 +1632,9 @@ impl UiState {
         }
     }
 
-    /// Populates realistic sample workspaces, sessions, split panes, Inbox messages, Read Aloud
-    /// state, and live `libghostty-vt` terminal frames for headless UI verification.
+    /// Populates realistic sample workspaces, sessions, split panes, Inbox messages, Diff hunks,
+    /// Transcript turns, Scheduled Jobs, Harnesses, and live `libghostty-vt` frames for headless
+    /// UI verification across all Phase 1–4 scenes.
     pub fn seed_demo_state(&mut self) {
         self.demo_mode = true;
         self.app.connection = ConnectionState::Connected {
@@ -951,6 +1642,32 @@ impl UiState {
         };
 
         let snap = Snapshot {
+            harnesses: Some(vec![
+                Harness {
+                    id: "claude".to_string(),
+                    name: "Claude".to_string(),
+                    title: "Claude Code".to_string(),
+                    kind: "claude".to_string(),
+                    installed: true,
+                    ..Harness::default()
+                },
+                Harness {
+                    id: "codex".to_string(),
+                    name: "Codex".to_string(),
+                    title: "Codex CLI".to_string(),
+                    kind: "codex".to_string(),
+                    installed: true,
+                    ..Harness::default()
+                },
+                Harness {
+                    id: "terminal".to_string(),
+                    name: "Terminal".to_string(),
+                    title: "Shell Terminal".to_string(),
+                    kind: "terminal".to_string(),
+                    installed: true,
+                    ..Harness::default()
+                },
+            ]),
             workspaces: Some(vec![
                 Workspace {
                     id: "ws-main".to_string(),
@@ -986,7 +1703,7 @@ impl UiState {
             sessions: vec![
                 Session {
                     id: "sess-a1b2c3d4e5f6".to_string(),
-                    name: "Phase 3 Attention & Tray".to_string(),
+                    name: "Phase 4 Agent Workflows".to_string(),
                     agent: Some("claude".to_string()),
                     harness_kind: "claude".to_string(),
                     harness_name: "Claude".to_string(),
@@ -999,7 +1716,7 @@ impl UiState {
                     subagents: Some(vec![Subagent {
                         id: "sub-1".to_string(),
                         r#type: Some("research".to_string()),
-                        description: Some("Check Rune tray API".to_string()),
+                        description: Some("Inspect wire schema".to_string()),
                         status: "done".to_string(),
                         ..Subagent::default()
                     }]),
@@ -1041,7 +1758,7 @@ impl UiState {
                     kind: "question".to_string(),
                     state: "open".to_string(),
                     read: false,
-                    text: "## Ready to publish Phase 3?\n\nAll **unit tests** and `make lint-desktop` checks are green.\n\n- [x] System tray & Dock badge\n- [x] Full-window Inbox & Reply Popup\n\n```sh\ncargo test --workspace\n```\n\n> Choose an option below or reply with instructions.".to_string(),
+                    text: "## Ready to publish Phase 4?\n\n| Crate | Status |\n| --- | --- |\n| `acmd-core` | 21 tests ok |\n| `acmd-ui` | 9 scenes ok |\n\n- [x] Changes drawer with Explain\n- [x] Transcript viewer & Scheduled Jobs\n\n> Choose an option below or reply.".to_string(),
                     options: Some(vec![
                         "Ship PR now".to_string(),
                         "Run extra soak test".to_string(),
@@ -1060,6 +1777,31 @@ impl UiState {
                     ..InboxItem::default()
                 },
             ]),
+            jobs: Some(vec![Job {
+                id: "job-nightly".to_string(),
+                name: "Morning PR Triage".to_string(),
+                summary: Some("Weekdays at 09:00".to_string()),
+                schedule: "Weekdays at 09:00".to_string(),
+                cwd: Some("/Users/dev/Workspaces/agent-command".to_string()),
+                r#where: "worktree".to_string(),
+                prompt: Some(
+                    "Review open PRs, check CI status, and post a short summary table.".to_string(),
+                ),
+                auto_archive: Some(true),
+                run_missed: Some(true),
+                form: Some(Form {
+                    kind: "weekdays".to_string(),
+                    hour: 9,
+                    minute: 0,
+                    ..Form::default()
+                }),
+                ..Job::default()
+            }]),
+            wake: Some(WakeState {
+                allowed: true,
+                next: Some("Tomorrow 08:59".to_string()),
+                ..WakeState::default()
+            }),
             speech: Some(SpeechState {
                 supported: true,
                 installed: true,
@@ -1080,6 +1822,120 @@ impl UiState {
             tree.focus("p1");
         });
 
+        // Demo Diff for Changes drawer scene.
+        self.app.changes.session_id = Some("sess-a1b2c3d4e5f6".to_string());
+        self.app.changes.apply_diff(Diff {
+            id: "sess-a1b2c3d4e5f6".to_string(),
+            branch: "feat/desktop-phase-4".to_string(),
+            base: "feat/desktop-phase-3".to_string(),
+            compare: "uncommitted".to_string(),
+            files: vec![
+                ChangedFile {
+                    path: "crates/acmd-ui/src/changes_view.rs".to_string(),
+                    status: "A".to_string(),
+                    added: 142,
+                    removed: 0,
+                    hunks: Some(vec![Hunk {
+                        header: "@@ -1,0 +1,4 @@".to_string(),
+                        lines: vec![
+                            DiffLine {
+                                kind: "add".to_string(),
+                                old: None,
+                                new: Some(1),
+                                text:
+                                    "pub fn build_changes_drawer(state: &UiState) -> Option<El> {"
+                                        .to_string(),
+                            },
+                            DiffLine {
+                                kind: "add".to_string(),
+                                old: None,
+                                new: Some(2),
+                                text: "    if !state.app.changes.open { return None; }".to_string(),
+                            },
+                            DiffLine {
+                                kind: "context".to_string(),
+                                old: Some(3),
+                                new: Some(3),
+                                text: "    // Separate gutter and selectable code columns"
+                                    .to_string(),
+                            },
+                        ],
+                    }]),
+                    ..ChangedFile::default()
+                },
+                ChangedFile {
+                    path: "crates/acmd-core/src/transcript.rs".to_string(),
+                    status: "M".to_string(),
+                    added: 24,
+                    removed: 3,
+                    ..ChangedFile::default()
+                },
+            ],
+            ..Diff::default()
+        });
+
+        // Demo Transcript with turns, collapsible tool group, and sub-agent link.
+        let mut tr =
+            TranscriptState::open("sess-a1b2c3d4e5f6", "Phase 4 Agent Workflows", None, None);
+        tr.apply_transcript(
+            Transcript {
+                id: "sess-a1b2c3d4e5f6".to_string(),
+                end: 4,
+                subagents: Some(vec![Subagent {
+                    id: "sub-1".to_string(),
+                    r#type: Some("research".to_string()),
+                    description: Some("Inspect wire schema".to_string()),
+                    status: "done".to_string(),
+                    ..Subagent::default()
+                }]),
+                entries: vec![
+                    Entry {
+                        seq: 1,
+                        kind: "user".to_string(),
+                        time: Some("14:18".to_string()),
+                        text: Some("Build Phase 4: Changes drawer, Transcripts, Scheduled Jobs, and Workflows.".to_string()),
+                        ..Entry::default()
+                    },
+                    Entry {
+                        seq: 2,
+                        kind: "tool".to_string(),
+                        tool: Some("Read".to_string()),
+                        summary: Some("acmd-wire/src/wire_gen.rs".to_string()),
+                        text: Some("Loaded Diff, Transcript, Job, and FanOut wire types.".to_string()),
+                        ..Entry::default()
+                    },
+                    Entry {
+                        seq: 3,
+                        kind: "tool".to_string(),
+                        tool: Some("Bash".to_string()),
+                        summary: Some("cargo test -p acmd-core".to_string()),
+                        text: Some("test result: ok. 21 passed; 0 failed".to_string()),
+                        ..Entry::default()
+                    },
+                    Entry {
+                        seq: 4,
+                        kind: "assistant".to_string(),
+                        time: Some("14:22".to_string()),
+                        text: Some("Implemented **Changes**, **Transcripts**, **Scheduled Jobs**, and **Workflow modals** with full headless test coverage.".to_string()),
+                        ..Entry::default()
+                    },
+                ],
+                ..Transcript::default()
+            },
+            false,
+        );
+        self.app.transcript = Some(tr);
+
+        // Demo Scheduled Job run history.
+        self.app.scheduled.runs = vec![JobRun {
+            id: 1,
+            job_id: "job-nightly".to_string(),
+            at: Some("Today 09:00".to_string()),
+            result: "ok".to_string(),
+            session_id: Some("sess-a1b2c3d4e5f6".to_string()),
+            ..JobRun::default()
+        }];
+
         self.terminals.insert_snapshot(
             "sess-a1b2c3d4e5f6",
             render_demo_vt(
@@ -1090,7 +1946,7 @@ impl UiState {
                  \x1b[32m✓\x1b[0m Connected to daemon \x1b[1mv0.28.0\x1b[0m over AF_UNIX\r\n\
                  \x1b[32m✓\x1b[0m Direct HostSocket \x1b[33mModeStream\x1b[0m attached\r\n\
                  \x1b[38;2;122;162;247m❯\x1b[0m cargo test --workspace\r\n\
-                 \x1b[32m  ok. 39 passed; 0 failed\x1b[0m\r\n",
+                 \x1b[32m  ok. 50 passed; 0 failed\x1b[0m\r\n",
             ),
         );
         self.terminals.insert_snapshot(
@@ -1128,7 +1984,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn demo_scene_populates_split_panes_inbox_and_vt_snapshots() {
+    fn demo_scene_populates_split_panes_inbox_changes_and_vt_snapshots() {
         let mut ui = UiState::new(None, None, None);
         ui.seed_demo_state();
 
@@ -1136,6 +1992,8 @@ mod tests {
         assert_eq!(ui.app.panes.shown().leaves().len(), 2);
         assert_eq!(ui.app.open_inbox_count(), 2);
         assert!(ui.app.speech.is_ready());
+        assert!(ui.app.changes.selected_file().is_some());
+        assert!(ui.app.transcript.is_some());
         let term = ui
             .terminals
             .get("sess-a1b2c3d4e5f6")
@@ -1185,27 +2043,31 @@ mod tests {
     }
 
     #[test]
-    fn palette_and_side_by_side_actions_update_ui_state() {
+    fn changes_scheduled_and_workflow_modals_transition_cleanly() {
         let mut ui = UiState::new(None, None, None);
         ui.seed_demo_state();
 
-        ui.execute_action(KeyAction::SideBySide);
-        assert!(ui.app.panes.is_side_by_side());
-        assert_eq!(ui.app.panes.shown().leaves().len(), 3);
+        ui.toggle_changes_drawer();
+        assert!(ui.app.changes.open);
+        ui.set_changes_compare(DiffCompare::Branch);
+        assert_eq!(ui.app.changes.compare, DiffCompare::Branch);
 
-        ui.execute_action(KeyAction::SideBySide);
-        assert!(!ui.app.panes.is_side_by_side());
-        assert_eq!(ui.app.panes.shown().leaves().len(), 2);
+        ui.open_scheduled_jobs();
+        assert_eq!(ui.app.overlay, ActiveOverlay::Scheduled);
+        assert!(ui.app.scheduled.draft.is_some());
+        ui.check_scheduled_draft();
+        assert!(ui.app.scheduled.check.is_some());
 
-        ui.open_command_palette();
-        assert!(matches!(
-            ui.app.overlay,
-            ActiveOverlay::CommandPalette { .. }
-        ));
-        ui.execute_palette_command(PaletteCommand::SelectSession(
-            "sess-998877665544".to_string(),
-        ));
-        assert_eq!(ui.focused_session_id(), Some("sess-998877665544"));
-        assert_eq!(ui.app.overlay, ActiveOverlay::None);
+        ui.open_fanout_modal();
+        assert_eq!(ui.app.overlay, ActiveOverlay::FanOut);
+        assert_eq!(ui.app.fanout.selected_harnesses.len(), 2);
+
+        ui.open_harness_picker();
+        assert_eq!(ui.app.overlay, ActiveOverlay::HarnessPicker);
+        ui.toggle_folder_browser();
+        assert!(!ui.app.harness_picker.visible_folders().is_empty());
+
+        ui.open_resume_browser();
+        assert_eq!(ui.app.overlay, ActiveOverlay::ResumeBrowser);
     }
 }

@@ -1,17 +1,21 @@
 //! Agent Command cross-platform desktop UI (Rune + `libghostty-vt`).
 
+mod changes_view;
 mod inbox_view;
 mod markdown_view;
 mod overlays;
 mod pane_view;
 mod platform_bridge;
 mod reply_popup_view;
+mod scheduled_view;
 mod sidebar_view;
 mod state;
 mod status_bar;
 mod terminal_host;
 mod terminal_view;
 mod theme;
+mod transcript_view;
+mod workflows_view;
 
 use std::sync::Arc;
 use std::thread;
@@ -22,6 +26,7 @@ use acmd_ipc::{ClientIdentity, DaemonClient, Paths, SnapshotAssembler};
 use acmd_platform::PlatformCaps;
 use rune::{App, AppSpec, Cx, El, Key, KeyEvent, Tx, col, el, row};
 
+use crate::changes_view::build_changes_drawer;
 use crate::overlays::build_overlay;
 use crate::pane_view::build_pane_workspace;
 use crate::platform_bridge::{APP_ID, DesktopBridge};
@@ -33,7 +38,7 @@ use crate::theme::JETBRAINS_MONO_TTF;
 fn view(state: &UiState, _cx: &mut Cx<UiState>) -> El {
     let t = state.ui_theme;
 
-    let main_row = row()
+    let mut main_row = row()
         .key("main-shell")
         .w_full()
         .grow(1.0)
@@ -41,6 +46,10 @@ fn view(state: &UiState, _cx: &mut Cx<UiState>) -> El {
         .min_h(0.0)
         .child(build_sidebar(state))
         .child(build_pane_workspace(state));
+
+    if let Some(drawer) = build_changes_drawer(state) {
+        main_row = main_row.child(drawer);
+    }
 
     let shell = col()
         .key("window-column")
@@ -133,7 +142,14 @@ fn handle_key_preview(ui: &mut UiState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
             }
             _ => {}
         },
-        ActiveOverlay::Inbox | ActiveOverlay::ReplyPopup => {
+        ActiveOverlay::Inbox
+        | ActiveOverlay::ReplyPopup
+        | ActiveOverlay::Transcript
+        | ActiveOverlay::Scheduled
+        | ActiveOverlay::HarnessPicker
+        | ActiveOverlay::FanOut
+        | ActiveOverlay::ResumeBrowser
+        | ActiveOverlay::Confirm(_) => {
             if matches!(ev.key, Key::Escape) {
                 ui.close_overlay();
                 return true;
@@ -216,6 +232,27 @@ fn seed_popup_scene(ui: &mut UiState) {
     ui.open_reply_popup();
 }
 
+fn seed_changes_scene(ui: &mut UiState) {
+    ui.seed_demo_state();
+    ui.app.changes.open = true;
+}
+
+fn seed_transcript_scene(ui: &mut UiState) {
+    ui.seed_demo_state();
+    ui.app.overlay = ActiveOverlay::Transcript;
+}
+
+fn seed_scheduled_scene(ui: &mut UiState) {
+    ui.seed_demo_state();
+    ui.open_scheduled_jobs();
+    ui.check_scheduled_draft();
+}
+
+fn seed_fanout_scene(ui: &mut UiState) {
+    ui.seed_demo_state();
+    ui.open_fanout_modal();
+}
+
 type SceneEntry = (&'static str, fn(&mut UiState));
 
 static SCENES: &[SceneEntry] = &[
@@ -224,6 +261,10 @@ static SCENES: &[SceneEntry] = &[
     ("theme", seed_theme_scene),
     ("inbox", seed_inbox_scene),
     ("popup", seed_popup_scene),
+    ("changes", seed_changes_scene),
+    ("transcript", seed_transcript_scene),
+    ("scheduled", seed_scheduled_scene),
+    ("fanout", seed_fanout_scene),
 ];
 
 fn main() {
@@ -289,7 +330,7 @@ fn main() {
         ui.bridge.init_tray(handle_init, tray_enabled);
     });
 
-    // Background daemon subscriber + 30s presence heartbeat (skipped in demo or headless mode).
+    // Background daemon subscriber + visibility-gated pollers (skipped in demo/headless mode).
     if !demo_flag && !rune::is_headless() {
         let stream_client = Arc::clone(&client);
         let h_stream = handle.clone();
@@ -327,11 +368,24 @@ fn main() {
             }
         });
 
-        let h_presence = handle;
+        let h_poll = handle;
         thread::spawn(move || {
+            let mut tick: u64 = 0;
             loop {
-                thread::sleep(Duration::from_secs(15));
-                h_presence.update(|ui, _| ui.flush_presence_if_due());
+                thread::sleep(Duration::from_millis(500));
+                tick = tick.wrapping_add(1);
+                if tick.is_multiple_of(3) {
+                    // 1.5 s live Transcript poll when open.
+                    h_poll.update(|ui, _| ui.poll_transcript_if_open());
+                }
+                if tick.is_multiple_of(4) {
+                    // 2.0 s visibility-gated Changes poll when open & window focused.
+                    h_poll.update(|ui, _| ui.poll_changes_if_visible());
+                }
+                if tick.is_multiple_of(30) {
+                    // 15 s presence heartbeat check.
+                    h_poll.update(|ui, _| ui.flush_presence_if_due());
+                }
             }
         });
     }
