@@ -1,5 +1,18 @@
 //! Thin OS capability metadata and platform abstractions (tray, notifications,
-//! Reply Popup overlay support, global hotkeys, Open at Login).
+//! Reply Popup overlay support, presence tracking, global hotkeys, Open at Login).
+
+pub mod notifications;
+pub mod presence;
+pub mod tray;
+
+pub use notifications::{
+    AlertUrgency, NotificationButton, NotificationOp, NotificationRouter, PendingNotification,
+};
+pub use presence::{HEARTBEAT_INTERVAL, IDLE_THRESHOLD, PresenceTracker};
+pub use tray::{
+    TRAY_ACT_INBOX, TRAY_ACT_NEW_SESSION, TRAY_ACT_OPEN, TRAY_ACT_QUIT, TRAY_ACT_REPLY_POPUP,
+    TRAY_ACT_THEME_PICKER, TrayEntry, build_tray_entries, render_tray_icon_rgba,
+};
 
 /// Primary shortcut modifier convention for the current OS.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

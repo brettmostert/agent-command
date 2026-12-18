@@ -60,7 +60,9 @@ dependencies = [
 name = "acmd-platform"
 version = "0.1.0"
 dependencies = [
+ "acmd-core",
  "acmd-ipc",
+ "acmd-wire",
 ]
 
 [[package]]

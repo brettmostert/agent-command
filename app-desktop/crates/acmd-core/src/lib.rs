@@ -1,23 +1,34 @@
 //! Headless desktop UI state, models, and local preferences.
 
+pub mod inbox;
 pub mod keymap;
+pub mod mute;
 pub mod palette;
 pub mod pane_sets;
 pub mod pane_tree;
+pub mod reply_popup;
 pub mod sidebar;
+pub mod speech;
 pub mod status;
 
+pub use inbox::{
+    InboxEntry, InboxFilter, InboxLayout, InboxState, is_item_open, next_inbox_selection,
+    visible_inbox_items,
+};
 pub use keymap::{KeyAction, KeyCombo, KeySection, Keymap};
+pub use mute::{is_group_muted, is_session_muted, toggle_mute_id};
 pub use palette::{PaletteCommand, PaletteItem, filter_palette};
 pub use pane_sets::PaneSets;
 pub use pane_tree::{
     DividerPlacement, FocusDirection, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO, PaneNode, PanePlacement,
     PaneTree, Rect, SplitDirection,
 };
+pub use reply_popup::{PopupOpens, PopupStyle, ReplyPopupState};
 pub use sidebar::{
     HostFilter, SetLink, SidebarOptions, SidebarRow, SidebarSort, SidebarViewMode, StripBucket,
     build_sidebar_rows, build_strip_buckets,
 };
+pub use speech::SpeechController;
 pub use status::{is_agent_session, status_symbol, status_urgency, summarize_sessions};
 
 use std::collections::BTreeMap;
@@ -53,6 +64,8 @@ pub enum ActiveOverlay {
         selected: usize,
         original_theme: String,
     },
+    Inbox,
+    ReplyPopup,
 }
 
 /// App-local UI preferences stored in `<ConfigDir>/desktop-ui.json`.
@@ -74,6 +87,20 @@ pub struct DesktopPrefs {
     pub muted_sessions: Vec<String>,
     #[serde(default)]
     pub muted_groups: Vec<String>,
+    #[serde(default)]
+    pub inbox_layout: InboxLayout,
+    #[serde(default)]
+    pub popup_style: PopupStyle,
+    #[serde(default)]
+    pub popup_opens: PopupOpens,
+    #[serde(default)]
+    pub auto_read_aloud: bool,
+    #[serde(default = "default_speech_speed")]
+    pub speech_speed: f32,
+    #[serde(default = "default_true")]
+    pub tray_enabled: bool,
+    #[serde(default)]
+    pub open_at_login: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_release_notes_version: Option<String>,
 }
@@ -90,6 +117,14 @@ const fn default_font_size() -> f32 {
     13.0
 }
 
+const fn default_speech_speed() -> f32 {
+    1.0
+}
+
+const fn default_true() -> bool {
+    true
+}
+
 impl Default for DesktopPrefs {
     fn default() -> Self {
         Self {
@@ -100,6 +135,13 @@ impl Default for DesktopPrefs {
             font_size: default_font_size(),
             muted_sessions: Vec::new(),
             muted_groups: Vec::new(),
+            inbox_layout: InboxLayout::default(),
+            popup_style: PopupStyle::default(),
+            popup_opens: PopupOpens::default(),
+            auto_read_aloud: false,
+            speech_speed: default_speech_speed(),
+            tray_enabled: true,
+            open_at_login: false,
             last_release_notes_version: None,
         }
     }
@@ -137,6 +179,9 @@ pub struct AppState {
     pub panes: PaneSets,
     pub sidebar: SidebarOptions,
     pub overlay: ActiveOverlay,
+    pub inbox: InboxState,
+    pub popup: ReplyPopupState,
+    pub speech: SpeechController,
     pub keymap: Keymap,
     pub prefs: DesktopPrefs,
 }
@@ -150,6 +195,9 @@ impl Default for AppState {
             panes: PaneSets::new(),
             sidebar: SidebarOptions::default(),
             overlay: ActiveOverlay::None,
+            inbox: InboxState::default(),
+            popup: ReplyPopupState::default(),
+            speech: SpeechController::default(),
             keymap: Keymap::defaults(cfg!(target_os = "macos")),
             prefs: DesktopPrefs::default(),
         }
@@ -201,7 +249,70 @@ impl AppState {
             self.panes.select(id);
         }
 
+        let first_snapshot = self.snapshot.is_none();
+        self.speech.apply_state(snap.speech.clone());
+        if first_snapshot {
+            self.popup.seed_seen(&snap);
+        }
+
         self.snapshot = Some(snap);
+    }
+
+    /// Synchronizes local attention state (`inbox`, `popup`, `speech`) from `self.prefs`.
+    pub fn sync_from_prefs(&mut self) {
+        self.inbox.layout = self.prefs.inbox_layout;
+        self.popup.style = self.prefs.popup_style;
+        self.popup.opens = self.prefs.popup_opens;
+        self.popup.auto_read_aloud = self.prefs.auto_read_aloud;
+        self.speech.set_speed(self.prefs.speech_speed);
+    }
+
+    /// Returns `true` when `session_id` is muted directly or through an ancestor group.
+    #[must_use]
+    pub fn is_session_muted(&self, session_id: &str) -> bool {
+        is_session_muted(
+            session_id,
+            self.snapshot.as_ref(),
+            &self.prefs.muted_sessions,
+            &self.prefs.muted_groups,
+        )
+    }
+
+    /// Toggles direct mute on `session_id` and returns the new muted state.
+    pub fn toggle_session_mute(&mut self, session_id: &str) -> bool {
+        toggle_mute_id(&mut self.prefs.muted_sessions, session_id)
+    }
+
+    /// Toggles mute on `group_id` (inherited by child groups and sessions).
+    pub fn toggle_group_mute(&mut self, group_id: &str) -> bool {
+        toggle_mute_id(&mut self.prefs.muted_groups, group_id)
+    }
+
+    /// Number of open (actionable) Inbox items awaiting a reply or approval.
+    #[must_use]
+    pub fn open_inbox_count(&self) -> usize {
+        self.snapshot
+            .as_ref()
+            .and_then(|s| s.inbox.as_ref())
+            .map_or(0, |items| items.iter().filter(|i| is_item_open(i)).count())
+    }
+
+    /// Total attention count shown on Dock / taskbar badges (open inbox + waiting sessions).
+    #[must_use]
+    pub fn attention_badge_count(&self) -> u32 {
+        let open_inbox = self.open_inbox_count();
+        let waiting_sessions = self.snapshot.as_ref().map_or(0, |s| {
+            s.sessions
+                .iter()
+                .filter(|sess| {
+                    sess.archived_at.is_none()
+                        && matches!(sess.status.as_str(), "waiting" | "error")
+                        && !self.is_session_muted(&sess.id)
+                })
+                .count()
+        });
+        let total = open_inbox.max(waiting_sessions);
+        u32::try_from(total).unwrap_or(u32::MAX)
     }
 
     /// Selects a session from the sidebar or palette, updating both `selected_session` and panes.
@@ -275,6 +386,7 @@ mod tests {
             muted_sessions: vec!["s1".to_string()],
             muted_groups: vec!["g1".to_string()],
             last_release_notes_version: Some("0.128.0".to_string()),
+            ..DesktopPrefs::default()
         };
         prefs.save(&path).expect("save prefs");
         assert_eq!(DesktopPrefs::load(&path), prefs);

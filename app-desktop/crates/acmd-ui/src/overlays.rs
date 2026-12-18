@@ -1,9 +1,11 @@
-//! Centered modal overlays: Command Palette and live Ghostty Theme Picker.
+//! Centered modal overlays: Command Palette, Theme Picker, Full-Window Inbox, and Reply Popup.
 
 use acmd_core::{ActiveOverlay, filter_palette};
 use rune::tok::{Family, TextStyle};
 use rune::{Cursor, El, ScrollSpec, col, el, row, spacer, text, text_input};
 
+use crate::inbox_view::build_inbox_view;
+use crate::reply_popup_view::build_reply_popup;
 use crate::state::UiState;
 
 /// Builds the currently active modal overlay (if any), pinned full-bleed over the window.
@@ -15,6 +17,8 @@ pub fn build_overlay(state: &UiState) -> Option<El> {
             Some(build_command_palette(state, query, *selected))
         }
         ActiveOverlay::ThemePicker { selected, .. } => Some(build_theme_picker(state, *selected)),
+        ActiveOverlay::Inbox => Some(build_inbox_view(state)),
+        ActiveOverlay::ReplyPopup => Some(build_reply_popup(state)),
     }
 }
 

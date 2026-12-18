@@ -1,0 +1,291 @@
+//! Full-window Inbox state, filtering, pagination, drafts, multi-mark, and quick answers.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use acmd_wire::{InboxItem, Snapshot};
+use serde::{Deserialize, Serialize};
+
+use crate::mute::is_session_muted;
+
+/// Visual arrangement of the full-window Inbox.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum InboxLayout {
+    #[default]
+    Columns,
+    Stacked,
+}
+
+/// Active Inbox scope filter in the left filter rail.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum InboxFilter {
+    /// Open / unanswered items needing attention.
+    #[default]
+    Queue,
+    /// All inbox messages (including handled/read).
+    All,
+    /// Messages belonging to sessions in a specific pane set.
+    Set(String),
+    /// Messages belonging to one session.
+    Session(String),
+}
+
+/// Enriched Inbox row ready for rendering.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InboxEntry {
+    pub item: InboxItem,
+    pub session_name: String,
+    pub session_status: String,
+    pub harness_name: String,
+    pub host: Option<String>,
+    pub muted: bool,
+    pub marked: bool,
+    pub needs_answer: bool,
+}
+
+/// Headless state for the full-window Inbox.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InboxState {
+    pub layout: InboxLayout,
+    pub filter: InboxFilter,
+    pub selected_id: Option<i64>,
+    pub marked_ids: BTreeSet<i64>,
+    /// Per-session unsent reply drafts (`session_id -> draft text`).
+    pub drafts: BTreeMap<String, String>,
+    pub page_limit: usize,
+}
+
+impl Default for InboxState {
+    fn default() -> Self {
+        Self {
+            layout: InboxLayout::Columns,
+            filter: InboxFilter::Queue,
+            selected_id: None,
+            marked_ids: BTreeSet::new(),
+            drafts: BTreeMap::new(),
+            page_limit: 50,
+        }
+    }
+}
+
+impl InboxState {
+    /// Toggles multi-mark on an inbox item (`x` shortcut).
+    pub fn toggle_mark(&mut self, id: i64) -> bool {
+        if !self.marked_ids.remove(&id) {
+            self.marked_ids.insert(id);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Clears all marked item IDs.
+    pub fn clear_marks(&mut self) {
+        self.marked_ids.clear();
+    }
+
+    /// Returns the saved reply draft for `session_id` (or empty string).
+    #[must_use]
+    pub fn draft(&self, session_id: &str) -> &str {
+        self.drafts.get(session_id).map_or("", String::as_str)
+    }
+
+    /// Stores or clears a reply draft for `session_id`.
+    pub fn set_draft(&mut self, session_id: &str, text: String) {
+        if text.is_empty() {
+            self.drafts.remove(session_id);
+        } else {
+            self.drafts.insert(session_id.to_string(), text);
+        }
+    }
+
+    /// Transfers active filter and draft when a session is replaced (e.g. Resume / Take Over).
+    pub fn follow_replacement(&mut self, old_session_id: &str, new_session_id: &str) {
+        if let InboxFilter::Session(cur) = &mut self.filter
+            && cur == old_session_id
+        {
+            *cur = new_session_id.to_string();
+        }
+        if let Some(draft) = self.drafts.remove(old_session_id) {
+            self.drafts
+                .entry(new_session_id.to_string())
+                .or_insert(draft);
+        }
+    }
+
+    /// Loads another page of messages.
+    pub fn load_more(&mut self) {
+        self.page_limit = self.page_limit.saturating_add(50);
+    }
+
+    /// Toggles between 3-pane Columns and Stacked layouts.
+    pub fn toggle_layout(&mut self) {
+        self.layout = match self.layout {
+            InboxLayout::Columns => InboxLayout::Stacked,
+            InboxLayout::Stacked => InboxLayout::Columns,
+        };
+    }
+}
+
+/// True when an inbox item is open / actionable (waiting for a reply or permission).
+#[must_use]
+pub fn is_item_open(item: &InboxItem) -> bool {
+    item.handled_at.is_none()
+        && !matches!(item.state.as_str(), "handled" | "dismissed" | "answered")
+}
+
+/// Computes filtered, enriched inbox entries for the current [`InboxState`].
+#[must_use]
+pub fn visible_inbox_items(
+    snap: Option<&Snapshot>,
+    state: &InboxState,
+    muted_sessions: &[String],
+    muted_groups: &[String],
+) -> Vec<InboxEntry> {
+    let Some(snap) = snap else {
+        return Vec::new();
+    };
+    let Some(items) = snap.inbox.as_deref() else {
+        return Vec::new();
+    };
+
+    let set_members: Option<BTreeSet<&str>> = match &state.filter {
+        InboxFilter::Set(set_id) => Some(
+            snap.sessions
+                .iter()
+                .filter(|s| s.parent.as_deref() == Some(set_id.as_str()))
+                .map(|s| s.id.as_str())
+                .collect(),
+        ),
+        _ => None,
+    };
+
+    let mut out = Vec::new();
+    for item in items {
+        let keep = match &state.filter {
+            InboxFilter::Queue => is_item_open(item),
+            InboxFilter::All => true,
+            InboxFilter::Session(sid) => item.session_id == *sid,
+            InboxFilter::Set(_) => set_members
+                .as_ref()
+                .is_some_and(|m| m.contains(item.session_id.as_str())),
+        };
+        if !keep {
+            continue;
+        }
+
+        let sess = snap.sessions.iter().find(|s| s.id == item.session_id);
+        let session_name = sess
+            .and_then(|s| {
+                s.display_name
+                    .as_deref()
+                    .filter(|n| !n.trim().is_empty())
+                    .or_else(|| (!s.name.trim().is_empty()).then_some(s.name.as_str()))
+            })
+            .map_or_else(|| item.session_id.clone(), ToString::to_string);
+        let session_status = sess.map_or_else(|| "idle".to_string(), |s| s.status.clone());
+        let harness_name = sess.map_or_else(String::new, |s| s.harness_name.clone());
+        let host = item
+            .host
+            .clone()
+            .or_else(|| sess.and_then(|s| s.host.clone()));
+        let muted = is_session_muted(&item.session_id, Some(snap), muted_sessions, muted_groups);
+
+        out.push(InboxEntry {
+            needs_answer: is_item_open(item),
+            marked: state.marked_ids.contains(&item.id),
+            item: item.clone(),
+            session_name,
+            session_status,
+            harness_name,
+            host,
+            muted,
+        });
+    }
+
+    // Open items first, then unread, then highest ID (newest) first.
+    out.sort_by(|a, b| {
+        b.needs_answer
+            .cmp(&a.needs_answer)
+            .then_with(|| a.item.read.cmp(&b.item.read))
+            .then_with(|| b.item.id.cmp(&a.item.id))
+    });
+    out.truncate(state.page_limit);
+    out
+}
+
+/// Picks the next inbox item ID to select after dismissing or answering `current_id`.
+#[must_use]
+pub fn next_inbox_selection(entries: &[InboxEntry], current_id: i64) -> Option<i64> {
+    let pos = entries.iter().position(|e| e.item.id == current_id)?;
+    entries
+        .get(pos + 1)
+        .or_else(|| pos.checked_sub(1).and_then(|p| entries.get(p)))
+        .map(|e| e.item.id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use acmd_wire::Session;
+
+    fn mk_item(id: i64, session_id: &str, state: &str, read: bool) -> InboxItem {
+        InboxItem {
+            id,
+            session_id: session_id.to_string(),
+            kind: "question".to_string(),
+            state: state.to_string(),
+            text: format!("Question #{id}"),
+            options: Some(vec!["Approve".to_string(), "Deny".to_string()]),
+            read,
+            ..InboxItem::default()
+        }
+    }
+
+    #[test]
+    fn queue_filters_open_items_and_ranks_unread_newest_first() {
+        let snap = Snapshot {
+            sessions: vec![Session {
+                id: "s1".to_string(),
+                name: "Planner".to_string(),
+                harness_name: "Claude".to_string(),
+                status: "waiting".to_string(),
+                ..Session::default()
+            }],
+            inbox: Some(vec![
+                mk_item(1, "s1", "open", true),
+                mk_item(2, "s1", "handled", true),
+                mk_item(3, "s1", "open", false),
+            ]),
+            ..Snapshot::default()
+        };
+
+        let mut st = InboxState::default();
+        let queue = visible_inbox_items(Some(&snap), &st, &[], &[]);
+        assert_eq!(queue.len(), 2);
+        assert_eq!(queue[0].item.id, 3);
+        assert_eq!(queue[1].item.id, 1);
+
+        st.filter = InboxFilter::All;
+        let all = visible_inbox_items(Some(&snap), &st, &[], &[]);
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[2].item.id, 2);
+    }
+
+    #[test]
+    fn drafts_multi_mark_and_follow_replacement_work() {
+        let mut st = InboxState {
+            filter: InboxFilter::Session("old".to_string()),
+            ..InboxState::default()
+        };
+        st.set_draft("old", "Sounds good, proceed".to_string());
+        assert!(st.toggle_mark(10));
+        assert!(st.marked_ids.contains(&10));
+        assert!(!st.toggle_mark(10));
+
+        st.follow_replacement("old", "new");
+        assert_eq!(st.filter, InboxFilter::Session("new".to_string()));
+        assert_eq!(st.draft("new"), "Sounds good, proceed");
+        assert_eq!(st.draft("old"), "");
+    }
+}

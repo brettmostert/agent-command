@@ -1,7 +1,11 @@
 //! Agent Command cross-platform desktop UI (Rune + `libghostty-vt`).
 
+mod inbox_view;
+mod markdown_view;
 mod overlays;
 mod pane_view;
+mod platform_bridge;
+mod reply_popup_view;
 mod sidebar_view;
 mod state;
 mod status_bar;
@@ -20,6 +24,7 @@ use rune::{App, AppSpec, Cx, El, Key, KeyEvent, Tx, col, el, row};
 
 use crate::overlays::build_overlay;
 use crate::pane_view::build_pane_workspace;
+use crate::platform_bridge::{APP_ID, DesktopBridge};
 use crate::sidebar_view::build_sidebar;
 use crate::state::UiState;
 use crate::status_bar::build_status_bar;
@@ -65,6 +70,8 @@ fn view(state: &UiState, _cx: &mut Cx<UiState>) -> El {
 }
 
 fn handle_key_preview(ui: &mut UiState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
+    ui.record_user_activity();
+
     match &ui.app.overlay {
         ActiveOverlay::CommandPalette { query, selected: _ } => match ev.key {
             Key::Escape => {
@@ -126,6 +133,12 @@ fn handle_key_preview(ui: &mut UiState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
             }
             _ => {}
         },
+        ActiveOverlay::Inbox | ActiveOverlay::ReplyPopup => {
+            if matches!(ev.key, Key::Escape) {
+                ui.close_overlay();
+                return true;
+            }
+        }
         ActiveOverlay::None => {}
     }
 
@@ -193,12 +206,24 @@ fn seed_theme_scene(ui: &mut UiState) {
     ui.open_theme_picker();
 }
 
+fn seed_inbox_scene(ui: &mut UiState) {
+    ui.seed_demo_state();
+    ui.open_inbox();
+}
+
+fn seed_popup_scene(ui: &mut UiState) {
+    ui.seed_demo_state();
+    ui.open_reply_popup();
+}
+
 type SceneEntry = (&'static str, fn(&mut UiState));
 
 static SCENES: &[SceneEntry] = &[
     ("demo", seed_demo_scene),
     ("palette", seed_palette_scene),
     ("theme", seed_theme_scene),
+    ("inbox", seed_inbox_scene),
+    ("popup", seed_popup_scene),
 ];
 
 fn main() {
@@ -245,17 +270,29 @@ fn main() {
         }
         ui
     })
+    .app_id(APP_ID)
     .keep_running();
 
     let handle = app.handle();
-    let handle_attach = handle.clone();
-    handle.update(move |ui, _| {
-        ui.handle = Some(handle_attach);
+    let handle_focus = handle.clone();
+    let app = app.on_window_focus(move |ev| {
+        let focused = ev.focused();
+        handle_focus.update(move |ui, _| ui.set_window_focused(focused));
     });
 
-    // Background daemon subscriber (skipped in demo or Rune headless tooling mode).
+    // Wire AppHandle + native tray and OS notifications on the UI thread.
+    let handle_init = handle.clone();
+    handle.update(move |ui, _| {
+        let tray_enabled = ui.app.prefs.tray_enabled;
+        ui.handle = Some(handle_init.clone());
+        DesktopBridge::init_notifications(handle_init.clone());
+        ui.bridge.init_tray(handle_init, tray_enabled);
+    });
+
+    // Background daemon subscriber + 30s presence heartbeat (skipped in demo or headless mode).
     if !demo_flag && !rune::is_headless() {
         let stream_client = Arc::clone(&client);
+        let h_stream = handle.clone();
         thread::spawn(move || {
             let mut assembler = SnapshotAssembler::new();
             loop {
@@ -263,16 +300,17 @@ fn main() {
                 match stream_client.connect_stream(since) {
                     Ok(mut stream) => {
                         let ver = stream.hello().version.clone();
-                        handle.update(move |ui, _| {
+                        h_stream.update(move |ui, _| {
                             ui.app.connection = ConnectionState::Connected {
                                 daemon_version: ver,
                             };
+                            ui.flush_presence_if_due();
                         });
                         while let Ok(ev) = stream.next_event_raw() {
                             if assembler.apply(&ev)
                                 && let Ok(snap) = assembler.snapshot()
                             {
-                                handle.update(move |ui, _| {
+                                h_stream.update(move |ui, _| {
                                     ui.apply_snapshot(snap);
                                 });
                             }
@@ -280,12 +318,20 @@ fn main() {
                     }
                     Err(err) => {
                         let msg = err.to_string();
-                        handle.update(move |ui, _| {
+                        h_stream.update(move |ui, _| {
                             ui.app.connection = ConnectionState::Error(msg);
                         });
                     }
                 }
                 thread::sleep(Duration::from_secs(2));
+            }
+        });
+
+        let h_presence = handle;
+        thread::spawn(move || {
+            loop {
+                thread::sleep(Duration::from_secs(15));
+                h_presence.update(|ui, _| ui.flush_presence_if_due());
             }
         });
     }

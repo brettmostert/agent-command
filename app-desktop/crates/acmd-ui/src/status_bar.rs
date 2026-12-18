@@ -1,4 +1,5 @@
-//! Bottom status bar showing daemon connection, session counts, theme picker, and palette triggers.
+//! Bottom status bar showing daemon connection, session counts, Inbox/Popup/Speech controls,
+//! theme picker, and palette triggers.
 
 use acmd_core::{ConnectionState, KeyAction, summarize_sessions};
 use rune::tok::{Family, TextStyle};
@@ -72,20 +73,81 @@ pub fn build_status_bar(state: &UiState) -> El {
 
     bar = bar.child(spacer());
 
-    let unread = state.app.unread_inbox_count();
-    if unread > 0 {
+    if state.app.speech.is_supported() {
+        let speaking = state.app.speech.is_speaking();
+        let speech_lbl = if speaking { "🔊 Speaking" } else { "🔊" };
         bar = bar.child(
-            el().px(6.0)
+            el().key("status-speech-btn")
+                .role("button")
+                .label(state.app.speech.status_label())
+                .px(6.0)
                 .py(1.0)
                 .radius(4.0)
-                .fill(t.status_waiting.alpha(0.20))
+                .fill(if speaking {
+                    t.accent.alpha(0.24)
+                } else {
+                    rune::Color::TRANSPARENT
+                })
+                .hover(t.hover)
+                .cursor(Cursor::Pointer)
+                .on_press(|ui: &mut UiState| ui.toggle_read_aloud_current())
                 .child(
-                    text(format!("Inbox {unread}"))
-                        .font(TextStyle::new(10.5, 600.0))
-                        .color(t.status_waiting),
+                    text(speech_lbl)
+                        .font(TextStyle::new(10.5, 550.0))
+                        .color(if speaking { t.accent } else { t.text_secondary }),
                 ),
         );
     }
+
+    let open_inbox = state.app.open_inbox_count();
+    let unread = state.app.unread_inbox_count();
+    let inbox_count = open_inbox.max(unread);
+    bar = bar
+        .child(
+            el().key("status-inbox-btn")
+                .role("button")
+                .label(format!("Inbox ({inbox_count})"))
+                .px(6.0)
+                .py(1.0)
+                .radius(4.0)
+                .fill(if inbox_count > 0 {
+                    t.status_waiting.alpha(0.20)
+                } else {
+                    rune::Color::TRANSPARENT
+                })
+                .hover(t.hover)
+                .cursor(Cursor::Pointer)
+                .on_press(|ui: &mut UiState| ui.open_inbox())
+                .child(
+                    text(if inbox_count > 0 {
+                        format!("Inbox {inbox_count}")
+                    } else {
+                        "Inbox".to_string()
+                    })
+                    .font(TextStyle::new(10.5, 600.0))
+                    .color(if inbox_count > 0 {
+                        t.status_waiting
+                    } else {
+                        t.text_secondary
+                    }),
+                ),
+        )
+        .child(
+            el().key("status-popup-btn")
+                .role("button")
+                .label("Reply Popup")
+                .px(6.0)
+                .py(1.0)
+                .radius(4.0)
+                .hover(t.hover)
+                .cursor(Cursor::Pointer)
+                .on_press(|ui: &mut UiState| ui.toggle_reply_popup())
+                .child(
+                    text("Popup")
+                        .font(TextStyle::new(10.5, 500.0))
+                        .color(t.text_secondary),
+                ),
+        );
 
     let font_label = format!("{}pt", state.app.prefs.font_size.round() as i32);
     let theme_label = state

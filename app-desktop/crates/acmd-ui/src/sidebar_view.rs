@@ -495,6 +495,13 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
                 )
                 .child(spacer());
 
+            if state.app.is_session_muted(&id) {
+                top = top.child(
+                    text("⊘")
+                        .font(TextStyle::new(10.0, 600.0))
+                        .color(t.text_muted),
+                );
+            }
             if set_link.is_some() && !is_selected {
                 top = top.child(el().size(5.0, 5.0).radius(2.5).fill(t.accent));
             }

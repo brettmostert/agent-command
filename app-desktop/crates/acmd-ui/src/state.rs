@@ -1,18 +1,22 @@
-//! Top-level UI state, shortcut dispatch, daemon actions, and demo scene seeding.
+//! Top-level UI state, shortcut dispatch, daemon actions, attention flows, and demo seeding.
 
 use std::sync::Arc;
 use std::thread;
+use std::time::Instant;
 
 use acmd_core::{
-    ActiveOverlay, AppState, ConnectionState, DesktopPrefs, FocusDirection, KeyAction,
-    PaletteCommand, SidebarSort, SidebarViewMode, SplitDirection, filter_palette,
+    ActiveOverlay, AppState, ConnectionState, DesktopPrefs, FocusDirection, InboxFilter, KeyAction,
+    PaletteCommand, PopupOpens, PopupStyle, SidebarSort, SidebarViewMode, SplitDirection,
+    filter_palette, next_inbox_selection, visible_inbox_items,
 };
 use acmd_ipc::{DaemonClient, Paths};
+use acmd_platform::PresenceTracker;
 use acmd_vt::{RenderSnapshot, RenderState, Terminal, ThemePalette};
-use acmd_wire::{Group, Session, Snapshot, Subagent, Workspace};
+use acmd_wire::{Group, InboxItem, Session, Snapshot, SpeechState, Subagent, Workspace};
 use rune::{AppHandle, TextEdit};
 use serde_json::json;
 
+use crate::platform_bridge::DesktopBridge;
 use crate::terminal_host::TerminalManager;
 use crate::theme::{
     BUILTIN_THEME_NAME, UiTheme, list_available_themes, load_palette_by_name, resolve_initial_theme,
@@ -25,11 +29,15 @@ pub struct UiState {
     pub daemon_client: Option<Arc<DaemonClient>>,
     pub handle: Option<AppHandle<UiState>>,
     pub terminals: TerminalManager,
+    pub bridge: DesktopBridge,
+    pub presence: PresenceTracker,
     pub palette: ThemePalette,
     pub ui_theme: UiTheme,
     pub available_themes: Vec<String>,
     pub palette_edit: TextEdit,
     pub theme_edit: TextEdit,
+    pub inbox_reply_edit: TextEdit,
+    pub popup_reply_edit: TextEdit,
     pub socket_display: String,
     pub toast: Option<String>,
     pub demo_mode: bool,
@@ -63,6 +71,7 @@ impl UiState {
             ..AppState::default()
         };
         app.prefs.theme_name = Some(theme_name);
+        app.sync_from_prefs();
 
         Self {
             app,
@@ -70,11 +79,15 @@ impl UiState {
             daemon_client,
             handle,
             terminals: TerminalManager::default(),
+            bridge: DesktopBridge::default(),
+            presence: PresenceTracker::default(),
             palette,
             ui_theme,
             available_themes,
             palette_edit: TextEdit::default(),
             theme_edit: TextEdit::default(),
+            inbox_reply_edit: TextEdit::default(),
+            popup_reply_edit: TextEdit::default(),
             socket_display,
             toast: None,
             demo_mode: false,
@@ -151,12 +164,47 @@ impl UiState {
         };
     }
 
+    /// Opens the full-window Inbox and loads the selected session's saved draft.
+    pub fn open_inbox(&mut self) {
+        self.app.popup.open = false;
+        self.app.overlay = ActiveOverlay::Inbox;
+        let entries = visible_inbox_items(
+            self.app.snapshot.as_ref(),
+            &self.app.inbox,
+            &self.app.prefs.muted_sessions,
+            &self.app.prefs.muted_groups,
+        );
+        if self.app.inbox.selected_id.is_none()
+            && let Some(first) = entries.first()
+        {
+            self.app.inbox.selected_id = Some(first.item.id);
+        }
+        self.sync_inbox_draft_editor();
+    }
+
+    /// Opens the floating Reply Popup and loads the current item's draft.
+    pub fn open_reply_popup(&mut self) {
+        self.app.popup.open = true;
+        self.app.overlay = ActiveOverlay::ReplyPopup;
+        self.sync_popup_draft_editor();
+    }
+
+    /// Toggles the floating Reply Popup open or closed.
+    pub fn toggle_reply_popup(&mut self) {
+        if matches!(self.app.overlay, ActiveOverlay::ReplyPopup) {
+            self.close_overlay();
+        } else {
+            self.open_reply_popup();
+        }
+    }
+
     /// Closes any active modal overlay; restores the original theme if Theme Picker was cancelled.
     pub fn close_overlay(&mut self) {
         if let ActiveOverlay::ThemePicker { original_theme, .. } = &self.app.overlay {
             let orig = original_theme.clone();
             self.apply_theme(&orig, false);
         }
+        self.app.popup.open = false;
         self.app.overlay = ActiveOverlay::None;
     }
 
@@ -199,9 +247,12 @@ impl UiState {
         }
     }
 
-    /// Selects a session in the active pane tree and attaches its live terminal socket.
+    /// Selects a session in the active pane tree, updates presence, and attaches its terminal socket.
     pub fn select_session(&mut self, session_id: &str) {
         self.app.select_session(session_id);
+        self.presence
+            .set_focused_session(Some(session_id.to_string()));
+        self.flush_presence_if_due();
         self.ensure_visible_terminals_attached();
     }
 
@@ -243,9 +294,29 @@ impl UiState {
         self.ensure_visible_terminals_attached();
     }
 
-    /// Applies an incoming daemon snapshot and prunes stale terminal handles.
+    /// Applies an incoming daemon snapshot, prunes stale terminals, evaluates Reply Popup triggers,
+    /// and syncs tray, badge, and OS notifications.
     pub fn apply_snapshot(&mut self, snap: Snapshot) {
+        let had_snapshot = self.app.snapshot.is_some();
         self.app.apply_snapshot(snap);
+
+        if had_snapshot
+            && let Some(current_snap) = self.app.snapshot.clone()
+            && let Some(triggered) = self.app.popup.observe_snapshot(
+                &current_snap,
+                &self.app.prefs.muted_sessions,
+                &self.app.prefs.muted_groups,
+            )
+        {
+            if !matches!(self.app.overlay, ActiveOverlay::Inbox) {
+                self.app.overlay = ActiveOverlay::ReplyPopup;
+                self.sync_popup_draft_editor();
+            }
+            if self.app.popup.auto_read_aloud && self.app.speech.is_ready() {
+                self.speak_text(&triggered.text);
+            }
+        }
+
         let live_ids: Vec<String> = self
             .app
             .snapshot
@@ -255,6 +326,55 @@ impl UiState {
         self.terminals
             .prune_missing(|id| live_ids.iter().any(|live| live == id));
         self.ensure_visible_terminals_attached();
+        self.sync_platform_surfaces();
+    }
+
+    /// Synchronizes Dock/taskbar badge, system tray menu/icon, and OS notifications.
+    pub fn sync_platform_surfaces(&mut self) {
+        if self.demo_mode {
+            return;
+        }
+        let Some(snap) = self.app.snapshot.as_ref() else {
+            return;
+        };
+        let waiting_count = self.app.open_inbox_count();
+        let badge_count = self.app.attention_badge_count();
+        let popup_open = self.app.popup.open;
+        let popup = &self.app.popup;
+        let muted_sessions = &self.app.prefs.muted_sessions;
+        let muted_groups = &self.app.prefs.muted_groups;
+
+        self.bridge.sync(
+            snap,
+            waiting_count,
+            badge_count,
+            popup_open,
+            muted_sessions,
+            muted_groups,
+            |sid| popup.suppresses_banner(sid, Some(snap)),
+        );
+    }
+
+    /// Updates OS window focus state and sends a presence update to the daemon if changed.
+    pub fn set_window_focused(&mut self, focused: bool) {
+        self.presence.set_window_focused(focused, Instant::now());
+        self.flush_presence_if_due();
+    }
+
+    /// Records user interaction to keep idle detection accurate.
+    pub fn record_user_activity(&mut self) {
+        self.presence.record_activity(Instant::now());
+    }
+
+    /// Sends `client.presence` to the daemon whenever presence transitioned or heartbeat elapsed.
+    pub fn flush_presence_if_due(&mut self) {
+        if self.demo_mode || rune::is_headless() {
+            return;
+        }
+        if let Some(update) = self.presence.poll_update(Instant::now()) {
+            let args = serde_json::to_value(update).unwrap_or_else(|_| json!({}));
+            self.send_daemon_op("client.presence", args);
+        }
     }
 
     /// Sends an asynchronous one-shot RPC to the daemon.
@@ -281,6 +401,297 @@ impl UiState {
         });
     }
 
+    // ── Inbox, Reply Popup, Mute, and Read Aloud actions ───────────────────────
+
+    /// Selects an Inbox item by ID and loads its session's draft into the reply composer.
+    pub fn select_inbox_item(&mut self, id: i64) {
+        self.app.inbox.selected_id = Some(id);
+        self.sync_inbox_draft_editor();
+    }
+
+    /// Changes the active Inbox filter rail selection.
+    pub fn set_inbox_filter(&mut self, filter: InboxFilter) {
+        self.app.inbox.filter = filter;
+        let entries = visible_inbox_items(
+            self.app.snapshot.as_ref(),
+            &self.app.inbox,
+            &self.app.prefs.muted_sessions,
+            &self.app.prefs.muted_groups,
+        );
+        self.app.inbox.selected_id = entries.first().map(|e| e.item.id);
+        self.sync_inbox_draft_editor();
+    }
+
+    /// Toggles between 3-pane Columns and Stacked Inbox layouts and persists to prefs.
+    pub fn toggle_inbox_layout(&mut self) {
+        self.app.inbox.toggle_layout();
+        self.app.prefs.inbox_layout = self.app.inbox.layout;
+        self.save_prefs();
+    }
+
+    /// Answers an Inbox item using a numbered quick-answer option (`1..=9`).
+    pub fn answer_inbox_option(&mut self, id: i64, option: i64) {
+        let host = self.inbox_item_host(id);
+        self.send_daemon_op(
+            "inbox.answer",
+            json!({ "id": id, "option": option, "host": host }),
+        );
+        self.mark_demo_item_handled(id);
+        self.advance_after_inbox_action(id);
+    }
+
+    /// Sends the typed reply in the Inbox composer for item `id`.
+    pub fn submit_inbox_reply(&mut self, id: i64) {
+        let text = self.inbox_reply_edit.text.trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        let host = self.inbox_item_host(id);
+        if let Some(sid) = self.inbox_item_session(id) {
+            self.app.inbox.set_draft(&sid, String::new());
+        }
+        self.inbox_reply_edit = TextEdit::default();
+        self.send_daemon_op(
+            "inbox.answer",
+            json!({ "id": id, "text": text, "host": host }),
+        );
+        self.mark_demo_item_handled(id);
+        self.advance_after_inbox_action(id);
+    }
+
+    /// Sends the typed reply in the Reply Popup composer for item `id`.
+    pub fn submit_popup_reply(&mut self, id: i64) {
+        let text = self.popup_reply_edit.text.trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        let host = self.inbox_item_host(id);
+        if let Some(sid) = self.inbox_item_session(id) {
+            self.app.inbox.set_draft(&sid, String::new());
+        }
+        self.popup_reply_edit = TextEdit::default();
+        self.send_daemon_op(
+            "inbox.answer",
+            json!({ "id": id, "text": text, "host": host }),
+        );
+        self.mark_demo_item_handled(id);
+        self.sync_popup_draft_editor();
+    }
+
+    /// Dismisses a single Inbox item.
+    pub fn dismiss_inbox_item(&mut self, id: i64) {
+        let host = self.inbox_item_host(id);
+        self.send_daemon_op("inbox.dismiss", json!({ "id": id, "host": host }));
+        self.mark_demo_item_handled(id);
+        self.advance_after_inbox_action(id);
+    }
+
+    /// Dismisses every multi-marked Inbox item (`x` selection).
+    pub fn dismiss_marked_inbox(&mut self) {
+        let ids: Vec<i64> = self.app.inbox.marked_ids.iter().copied().collect();
+        self.app.inbox.clear_marks();
+        for id in ids {
+            let host = self.inbox_item_host(id);
+            self.send_daemon_op("inbox.dismiss", json!({ "id": id, "host": host }));
+            self.mark_demo_item_handled(id);
+        }
+        self.sync_inbox_draft_editor();
+    }
+
+    /// Toggles read/unread state on an Inbox item.
+    pub fn toggle_inbox_read(&mut self, id: i64, read: bool) {
+        let host = self.inbox_item_host(id);
+        self.send_daemon_op(
+            "inbox.read",
+            json!({ "id": id, "read": read, "host": host }),
+        );
+        if self.demo_mode
+            && let Some(snap) = &mut self.app.snapshot
+            && let Some(items) = &mut snap.inbox
+            && let Some(item) = items.iter_mut().find(|i| i.id == id)
+        {
+            item.read = read;
+        }
+    }
+
+    /// Steps through the Reply Popup queue by `delta` (+1 or -1).
+    pub fn step_popup_queue(&mut self, delta: isize) {
+        let total = self.app.popup.queue_items(self.app.snapshot.as_ref()).len();
+        self.app.popup.step(delta, total);
+        self.sync_popup_draft_editor();
+    }
+
+    /// Toggles Reply Popup style between `Window` and dimmed `Overlay`.
+    pub fn toggle_popup_style(&mut self) {
+        self.app.popup.style = match self.app.popup.style {
+            PopupStyle::Window => PopupStyle::Overlay,
+            PopupStyle::Overlay => PopupStyle::Window,
+        };
+        self.app.prefs.popup_style = self.app.popup.style;
+        self.save_prefs();
+    }
+
+    /// Cycles Reply Popup auto-open policy (`NeedsYou` -> `Everything` -> `Never`) and syncs `client.profile`.
+    pub fn cycle_popup_opens(&mut self) {
+        self.app.popup.opens = match self.app.popup.opens {
+            PopupOpens::NeedsYou => PopupOpens::Everything,
+            PopupOpens::Everything => PopupOpens::Never,
+            PopupOpens::Never => PopupOpens::NeedsYou,
+        };
+        self.app.prefs.popup_opens = self.app.popup.opens;
+        self.save_prefs();
+        let mode = self.app.popup.opens.as_wire();
+        self.send_daemon_op("client.profile", json!({ "popup_opens": mode }));
+    }
+
+    /// Toggles Auto Read Aloud on incoming Reply Popup items.
+    pub fn toggle_auto_read_aloud(&mut self) {
+        self.app.popup.auto_read_aloud = !self.app.popup.auto_read_aloud;
+        self.app.prefs.auto_read_aloud = self.app.popup.auto_read_aloud;
+        self.save_prefs();
+    }
+
+    /// Toggles notification mute on `session_id` and persists preferences.
+    pub fn toggle_session_mute(&mut self, session_id: &str) {
+        let now_muted = self.app.toggle_session_mute(session_id);
+        self.save_prefs();
+        self.toast = Some(if now_muted {
+            "Session muted".to_string()
+        } else {
+            "Session unmuted".to_string()
+        });
+        self.sync_platform_surfaces();
+    }
+
+    /// Speaks `text` via daemon `speech.say` (if supported and installed) or triggers `speech.install`.
+    pub fn speak_text(&mut self, text: &str) {
+        if !self.app.speech.is_supported() {
+            self.toast = Some("Read Aloud is unavailable on this platform".to_string());
+            return;
+        }
+        if !self.app.speech.state.installed {
+            self.send_daemon_op("speech.install", json!({}));
+            self.toast = Some("Installing Read Aloud engine…".to_string());
+            return;
+        }
+        if text.trim().is_empty() {
+            return;
+        }
+        self.send_daemon_op("speech.say", json!({ "text": text }));
+        if self.demo_mode {
+            self.app.speech.state.speaking = Some(true);
+        }
+    }
+
+    /// Stops active speech playback via `speech.stop`.
+    pub fn stop_speaking(&mut self) {
+        self.send_daemon_op("speech.stop", json!({}));
+        if self.demo_mode {
+            self.app.speech.state.speaking = Some(false);
+        }
+    }
+
+    /// Toggles Read Aloud for the currently viewed Inbox / Reply Popup message.
+    pub fn toggle_read_aloud_current(&mut self) {
+        if self.app.speech.is_speaking() {
+            self.stop_speaking();
+            return;
+        }
+        let text = match self.app.overlay {
+            ActiveOverlay::ReplyPopup => self
+                .app
+                .popup
+                .current_item(self.app.snapshot.as_ref())
+                .map(|i| i.text),
+            ActiveOverlay::Inbox => self
+                .app
+                .inbox
+                .selected_id
+                .and_then(|id| self.inbox_item_text(id)),
+            _ => self
+                .app
+                .popup
+                .current_item(self.app.snapshot.as_ref())
+                .map(|i| i.text),
+        };
+        if let Some(body) = text {
+            self.speak_text(&body);
+        } else {
+            self.toast = Some("No message to read aloud".to_string());
+        }
+    }
+
+    fn inbox_item_host(&self, id: i64) -> Option<String> {
+        self.app
+            .snapshot
+            .as_ref()
+            .and_then(|s| s.inbox.as_ref())
+            .and_then(|items| items.iter().find(|i| i.id == id))
+            .and_then(|i| i.host.clone())
+    }
+
+    fn inbox_item_session(&self, id: i64) -> Option<String> {
+        self.app
+            .snapshot
+            .as_ref()
+            .and_then(|s| s.inbox.as_ref())
+            .and_then(|items| items.iter().find(|i| i.id == id))
+            .map(|i| i.session_id.clone())
+    }
+
+    fn inbox_item_text(&self, id: i64) -> Option<String> {
+        self.app
+            .snapshot
+            .as_ref()
+            .and_then(|s| s.inbox.as_ref())
+            .and_then(|items| items.iter().find(|i| i.id == id))
+            .map(|i| i.text.clone())
+    }
+
+    fn mark_demo_item_handled(&mut self, id: i64) {
+        if self.demo_mode
+            && let Some(snap) = &mut self.app.snapshot
+            && let Some(items) = &mut snap.inbox
+            && let Some(item) = items.iter_mut().find(|i| i.id == id)
+        {
+            item.state = "handled".to_string();
+            item.read = true;
+        }
+    }
+
+    fn advance_after_inbox_action(&mut self, handled_id: i64) {
+        let entries = visible_inbox_items(
+            self.app.snapshot.as_ref(),
+            &self.app.inbox,
+            &self.app.prefs.muted_sessions,
+            &self.app.prefs.muted_groups,
+        );
+        self.app.inbox.selected_id = next_inbox_selection(&entries, handled_id)
+            .or_else(|| entries.first().map(|e| e.item.id));
+        self.sync_inbox_draft_editor();
+    }
+
+    fn sync_inbox_draft_editor(&mut self) {
+        let draft = self
+            .app
+            .inbox
+            .selected_id
+            .and_then(|id| self.inbox_item_session(id))
+            .map(|sid| self.app.inbox.draft(&sid).to_string())
+            .unwrap_or_default();
+        self.inbox_reply_edit = TextEdit::new(&draft);
+    }
+
+    fn sync_popup_draft_editor(&mut self) {
+        let draft = self
+            .app
+            .popup
+            .current_item(self.app.snapshot.as_ref())
+            .map(|item| self.app.inbox.draft(&item.session_id).to_string())
+            .unwrap_or_default();
+        self.popup_reply_edit = TextEdit::new(&draft);
+    }
+
     /// Executes a Command Palette item (session jump or command).
     pub fn execute_palette_command(&mut self, cmd: PaletteCommand) {
         self.app.overlay = ActiveOverlay::None;
@@ -294,7 +705,7 @@ impl UiState {
             PaletteCommand::EqualizePanes => self.execute_action(KeyAction::EqualizePanes),
             PaletteCommand::ToggleSideBySide => self.execute_action(KeyAction::SideBySide),
             PaletteCommand::NextNeedsYou => self.execute_action(KeyAction::NextNeedsYou),
-            PaletteCommand::OpenInbox => self.execute_action(KeyAction::OpenInbox),
+            PaletteCommand::OpenInbox => self.open_inbox(),
             PaletteCommand::OpenScheduled => self.execute_action(KeyAction::OpenScheduled),
             PaletteCommand::OpenSettings => self.execute_action(KeyAction::OpenSettings),
             PaletteCommand::Quit => std::process::exit(0),
@@ -317,6 +728,19 @@ impl UiState {
                 } else {
                     self.open_theme_picker();
                 }
+            }
+            KeyAction::OpenInbox => {
+                if matches!(self.app.overlay, ActiveOverlay::Inbox) {
+                    self.close_overlay();
+                } else {
+                    self.open_inbox();
+                }
+            }
+            KeyAction::ToggleReplyPopup | KeyAction::GlobalReplyPopup => {
+                self.toggle_reply_popup();
+            }
+            KeyAction::ReadAloud => {
+                self.toggle_read_aloud_current();
             }
             KeyAction::ToggleSidebar => {
                 self.app.prefs.sidebar_collapsed = !self.app.prefs.sidebar_collapsed;
@@ -423,7 +847,7 @@ impl UiState {
                 }
             }
             other => {
-                self.toast = Some(format!("{} (coming in Phase 3)", other.label()));
+                self.toast = Some(format!("{} (coming in Phase 4)", other.label()));
             }
         }
     }
@@ -518,8 +942,8 @@ impl UiState {
         }
     }
 
-    /// Populates realistic sample workspaces, sessions, split panes, and a live
-    /// `libghostty-vt` rendered terminal frame for headless UI verification (`--scene demo`).
+    /// Populates realistic sample workspaces, sessions, split panes, Inbox messages, Read Aloud
+    /// state, and live `libghostty-vt` terminal frames for headless UI verification.
     pub fn seed_demo_state(&mut self) {
         self.demo_mode = true;
         self.app.connection = ConnectionState::Connected {
@@ -562,7 +986,7 @@ impl UiState {
             sessions: vec![
                 Session {
                     id: "sess-a1b2c3d4e5f6".to_string(),
-                    name: "Phase 2 Terminal Grid".to_string(),
+                    name: "Phase 3 Attention & Tray".to_string(),
                     agent: Some("claude".to_string()),
                     harness_kind: "claude".to_string(),
                     harness_name: "Claude".to_string(),
@@ -575,7 +999,7 @@ impl UiState {
                     subagents: Some(vec![Subagent {
                         id: "sub-1".to_string(),
                         r#type: Some("research".to_string()),
-                        description: Some("Check Rune grid API".to_string()),
+                        description: Some("Check Rune tray API".to_string()),
                         status: "done".to_string(),
                         ..Subagent::default()
                     }]),
@@ -610,6 +1034,39 @@ impl UiState {
                     ..Session::default()
                 },
             ],
+            inbox: Some(vec![
+                InboxItem {
+                    id: 102,
+                    session_id: "sess-a1b2c3d4e5f6".to_string(),
+                    kind: "question".to_string(),
+                    state: "open".to_string(),
+                    read: false,
+                    text: "## Ready to publish Phase 3?\n\nAll **unit tests** and `make lint-desktop` checks are green.\n\n- [x] System tray & Dock badge\n- [x] Full-window Inbox & Reply Popup\n\n```sh\ncargo test --workspace\n```\n\n> Choose an option below or reply with instructions.".to_string(),
+                    options: Some(vec![
+                        "Ship PR now".to_string(),
+                        "Run extra soak test".to_string(),
+                        "Hold for manual review".to_string(),
+                    ]),
+                    ..InboxItem::default()
+                },
+                InboxItem {
+                    id: 101,
+                    session_id: "sess-998877665544".to_string(),
+                    host: Some("linux-box".to_string()),
+                    kind: "notice".to_string(),
+                    state: "open".to_string(),
+                    read: false,
+                    text: "Remote runner `linux-box` finished building **libghostty-vt** for Linux x86_64.".to_string(),
+                    ..InboxItem::default()
+                },
+            ]),
+            speech: Some(SpeechState {
+                supported: true,
+                installed: true,
+                enabled: true,
+                voice: Some("af_heart".to_string()),
+                ..SpeechState::default()
+            }),
             ..Snapshot::default()
         };
 
@@ -633,7 +1090,7 @@ impl UiState {
                  \x1b[32m✓\x1b[0m Connected to daemon \x1b[1mv0.28.0\x1b[0m over AF_UNIX\r\n\
                  \x1b[32m✓\x1b[0m Direct HostSocket \x1b[33mModeStream\x1b[0m attached\r\n\
                  \x1b[38;2;122;162;247m❯\x1b[0m cargo test --workspace\r\n\
-                 \x1b[32m  ok. 19 passed; 0 failed\x1b[0m\r\n",
+                 \x1b[32m  ok. 39 passed; 0 failed\x1b[0m\r\n",
             ),
         );
         self.terminals.insert_snapshot(
@@ -671,12 +1128,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn demo_scene_populates_split_panes_and_vt_snapshots() {
+    fn demo_scene_populates_split_panes_inbox_and_vt_snapshots() {
         let mut ui = UiState::new(None, None, None);
         ui.seed_demo_state();
 
         assert_eq!(ui.app.active_session_count(), 3);
         assert_eq!(ui.app.panes.shown().leaves().len(), 2);
+        assert_eq!(ui.app.open_inbox_count(), 2);
+        assert!(ui.app.speech.is_ready());
         let term = ui
             .terminals
             .get("sess-a1b2c3d4e5f6")
@@ -699,6 +1158,30 @@ mod tests {
         ui.close_overlay();
         assert_eq!(ui.app.prefs.theme_name.as_deref(), Some("Default Dark"));
         assert_eq!(ui.app.overlay, ActiveOverlay::None);
+    }
+
+    #[test]
+    fn inbox_quick_answer_popup_stepping_and_mute_work() {
+        let mut ui = UiState::new(None, None, None);
+        ui.seed_demo_state();
+
+        ui.open_inbox();
+        assert_eq!(ui.app.overlay, ActiveOverlay::Inbox);
+        assert_eq!(ui.app.inbox.selected_id, Some(102));
+
+        ui.answer_inbox_option(102, 1);
+        assert_eq!(ui.app.open_inbox_count(), 1);
+        assert_eq!(ui.app.inbox.selected_id, Some(101));
+
+        ui.toggle_session_mute("sess-998877665544");
+        assert!(ui.app.is_session_muted("sess-998877665544"));
+
+        ui.open_reply_popup();
+        assert_eq!(ui.app.overlay, ActiveOverlay::ReplyPopup);
+        ui.toggle_popup_style();
+        assert_eq!(ui.app.popup.style, PopupStyle::Overlay);
+        ui.cycle_popup_opens();
+        assert_eq!(ui.app.popup.opens, PopupOpens::Everything);
     }
 
     #[test]
