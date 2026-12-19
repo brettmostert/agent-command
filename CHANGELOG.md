@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.134.0](https://github.com/brettmostert/agent-command/compare/v0.133.0...v0.134.0) (2026-12-19)
+
+
+### Features
+
+* support local sessions on windows with ConPTY and libghostty-vt ([#348](https://github.com/brettmostert/agent-command/issues/348)) ([57d2111](https://github.com/brettmostert/agent-command/commit/57d21113983704653db44a1d2a49d9143202ce8f))
+
 ## [0.133.0](https://github.com/brettmostert/agent-command/compare/v0.132.0...v0.133.0) (2026-12-19)
 
 
