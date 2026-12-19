@@ -276,7 +276,8 @@ fn render_turn(state: &UiState, tr: &acmd_core::TranscriptState, turn: Transcrip
             .child(
                 text(note)
                     .font(TextStyle::new(11.0, 500.0))
-                    .color(t.text_muted),
+                    .color(t.text_muted)
+                    .selectable(true),
             ),
         TranscriptTurn::ToolGroup {
             first_seq,
@@ -419,7 +420,7 @@ fn render_turn(state: &UiState, tr: &acmd_core::TranscriptState, turn: Transcrip
                         .child(hdr);
 
                     if let Some(inp) = entry.input.as_deref().filter(|s| !s.trim().is_empty()) {
-                        let (shown, _, _) = fold_transcript_output(inp, unfolded);
+                        let (shown, inp_lines, inp_folded) = fold_transcript_output(inp, unfolded);
                         entry_box = entry_box
                             .child(
                                 text("Input")
@@ -430,8 +431,30 @@ fn render_turn(state: &UiState, tr: &acmd_core::TranscriptState, turn: Transcrip
                                 text(shown)
                                     .font(TextStyle::new(10.5, 400.0).family(Family::Mono))
                                     .color(t.text_secondary)
+                                    .selectable(true)
                                     .wrap(),
                             );
+                        if entry.cut.unwrap_or(false) {
+                            entry_box = entry_box.child(
+                                text("Cut: it was longer.")
+                                    .font(TextStyle::new(10.0, 500.0))
+                                    .color(t.text_muted),
+                            );
+                        }
+                        if inp_folded && inp_lines > acmd_core::TRANSCRIPT_FOLD_LINES {
+                            entry_box = entry_box.child(tr_btn(
+                                format!("tr-fold-in-{seq}"),
+                                format!("Show all {inp_lines} input lines"),
+                                t.elevated,
+                                t.hover,
+                                t.accent,
+                                move |ui: &mut UiState| {
+                                    if let Some(tr_mut) = &mut ui.app.transcript {
+                                        tr_mut.toggle_unfold_entry(seq);
+                                    }
+                                },
+                            ));
+                        }
                     }
 
                     let output_src = tc
@@ -442,6 +465,7 @@ fn render_turn(state: &UiState, tr: &acmd_core::TranscriptState, turn: Transcrip
                         .unwrap_or("");
                     let (shown, total_lines, is_folded) =
                         fold_transcript_output(output_src, unfolded);
+                    let result_cut = tc.result.as_ref().and_then(|r| r.cut).unwrap_or(false);
 
                     if !shown.is_empty() {
                         entry_box = entry_box
@@ -454,7 +478,27 @@ fn render_turn(state: &UiState, tr: &acmd_core::TranscriptState, turn: Transcrip
                                 text(shown)
                                     .font(TextStyle::new(11.0, 400.0).family(Family::Mono))
                                     .color(t.text_primary)
+                                    .selectable(true)
                                     .wrap(),
+                            );
+                        if result_cut {
+                            entry_box = entry_box.child(
+                                text("Cut: it was longer.")
+                                    .font(TextStyle::new(10.0, 500.0))
+                                    .color(t.text_muted),
+                            );
+                        }
+                    } else if tc.result.is_some() {
+                        entry_box = entry_box
+                            .child(
+                                text(if is_err { "Failed" } else { "Result" })
+                                    .font(TextStyle::new(9.5, 650.0))
+                                    .color(if is_err { t.status_error } else { t.text_muted }),
+                            )
+                            .child(
+                                text("(nothing)")
+                                    .font(TextStyle::new(10.5, 400.0).family(Family::Mono))
+                                    .color(t.text_muted),
                             );
                     }
 

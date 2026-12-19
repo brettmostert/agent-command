@@ -308,6 +308,48 @@ pub fn read_configured_theme(ghostty_conf: &Path) -> Option<String> {
     theme
 }
 
+/// Updates or removes `key = value` in `ghostty.conf`, preserving unrelated lines and comments.
+pub fn write_configured_key(
+    ghostty_conf: &Path,
+    key: &str,
+    value: Option<&str>,
+) -> std::io::Result<()> {
+    let existing = fs::read_to_string(ghostty_conf).unwrap_or_default();
+    let mut lines: Vec<String> = Vec::new();
+    let mut replaced = false;
+    for line in existing.lines() {
+        let trimmed = line.trim();
+        let matches_key = !trimmed.is_empty()
+            && !trimmed.starts_with('#')
+            && trimmed
+                .split_once('=')
+                .is_some_and(|(k, _)| k.trim() == key);
+        if matches_key {
+            if !replaced {
+                if let Some(val) = value.filter(|v| !v.is_empty()) {
+                    lines.push(format!("{key} = {val}"));
+                }
+                replaced = true;
+            }
+        } else {
+            lines.push(line.to_string());
+        }
+    }
+    if !replaced && let Some(val) = value.filter(|v| !v.is_empty()) {
+        lines.push(format!("{key} = {val}"));
+    }
+    if let Some(parent) = ghostty_conf.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut out = lines.join("\n");
+    if !out.is_empty() {
+        out.push('\n');
+    }
+    let tmp = ghostty_conf.with_extension("conf.tmp");
+    fs::write(&tmp, out)?;
+    fs::rename(tmp, ghostty_conf)
+}
+
 fn scan_theme_dir(dir: &Path, out: &mut BTreeMap<String, PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;

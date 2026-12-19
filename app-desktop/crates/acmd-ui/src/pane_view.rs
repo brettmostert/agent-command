@@ -244,7 +244,7 @@ fn handle_split_drag(
         SplitDirection::Horizontal => drag.dx / 720.0,
         SplitDirection::Vertical => drag.dy / 480.0,
     };
-    let next = (drag.data + delta).clamp(0.15, 0.85);
+    let next = (drag.data + delta).clamp(acmd_core::MIN_SPLIT_RATIO, acmd_core::MAX_SPLIT_RATIO);
     ui.app.panes.edit_shown(|tree| {
         tree.set_ratio(path, next);
     });
@@ -320,9 +320,7 @@ fn render_pane_leaf(
             },
         )
         .on_press(move |ui: &mut UiState| {
-            ui.app.panes.edit_shown(|tree| {
-                tree.focus(&pid_hdr);
-            });
+            ui.focus_pane_by_id(&pid_hdr);
         })
         .child(session_mark(harness_kind, harness, status, status_color))
         .child(
@@ -754,9 +752,7 @@ fn render_terminal_surface(
         .focusable(true)
         .ime_purpose(ImePurpose::Terminal)
         .on_press(move |ui: &mut UiState| {
-            ui.app.panes.edit_shown(|tree| {
-                tree.focus(&pid_focus);
-            });
+            ui.focus_pane_by_id(&pid_focus);
             ui.ensure_visible_terminals_attached();
         })
         .on_layout(move |ui: &mut UiState, rect: [f32; 4]| {
@@ -782,7 +778,7 @@ fn render_terminal_surface(
                 if let Some(clip) = read_from_clipboard()
                     && !clip.is_empty()
                 {
-                    let bytes = acmd_vt::encode_paste(&clip, true);
+                    let bytes = acmd_vt::encode_paste(&clip, false);
                     ui.terminals.send_input(&sid_key, bytes);
                 }
                 return true;

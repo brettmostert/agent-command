@@ -134,6 +134,26 @@ pub fn is_item_open(item: &InboxItem) -> bool {
         && !matches!(item.state.as_str(), "handled" | "dismissed" | "answered")
 }
 
+/// Checks whether an inbox entry can be answered directly from Inbox / Reply Popup.
+pub fn is_item_answerable(entry: &InboxEntry) -> Result<(), &'static str> {
+    if !entry.needs_answer {
+        return Err("Already handled.");
+    }
+    if entry.item.multipart.unwrap_or(false) {
+        return Err("This question has several parts. Answer it in the session.");
+    }
+    if entry.session_status == "busy" {
+        return Err("Agent is busy — wait for it to finish or answer in the session.");
+    }
+    if matches!(
+        entry.session_status.as_str(),
+        "exited" | "stopped" | "finished" | "archived" | "paused"
+    ) {
+        return Err("This session is no longer running.");
+    }
+    Ok(())
+}
+
 /// Computes filtered, enriched inbox entries for the current [`InboxState`].
 #[must_use]
 pub fn visible_inbox_items(
@@ -142,12 +162,39 @@ pub fn visible_inbox_items(
     muted_sessions: &[String],
     muted_groups: &[String],
 ) -> Vec<InboxEntry> {
+    visible_inbox_items_with_history(snap, &[], state, muted_sessions, muted_groups)
+}
+
+/// Computes filtered, enriched inbox entries merging live snapshot queue items with
+/// historical pages fetched from the daemon `inbox` RPC.
+#[must_use]
+pub fn visible_inbox_items_with_history(
+    snap: Option<&Snapshot>,
+    history: &[InboxItem],
+    state: &InboxState,
+    muted_sessions: &[String],
+    muted_groups: &[String],
+) -> Vec<InboxEntry> {
     let Some(snap) = snap else {
         return Vec::new();
     };
-    let Some(items) = snap.inbox.as_deref() else {
-        return Vec::new();
-    };
+    let live_items = snap.inbox.as_deref().unwrap_or(&[]);
+
+    // Merge live queue items with history (live snapshot items win on duplicate (host, id)).
+    let mut merged: Vec<&InboxItem> = Vec::with_capacity(live_items.len() + history.len());
+    let mut seen: BTreeSet<(Option<&str>, i64)> = BTreeSet::new();
+    for item in live_items {
+        if seen.insert((item.host.as_deref(), item.id)) {
+            merged.push(item);
+        }
+    }
+    if !matches!(state.filter, InboxFilter::Queue) {
+        for item in history {
+            if seen.insert((item.host.as_deref(), item.id)) {
+                merged.push(item);
+            }
+        }
+    }
 
     let set_members: Option<BTreeSet<&str>> = match &state.filter {
         InboxFilter::Set(set_id) => Some(
@@ -161,7 +208,7 @@ pub fn visible_inbox_items(
     };
 
     let mut out = Vec::new();
-    for item in items {
+    for item in merged {
         let keep = match &state.filter {
             InboxFilter::Queue => is_item_open(item),
             InboxFilter::All => true,
@@ -203,13 +250,17 @@ pub fn visible_inbox_items(
         });
     }
 
-    // Open items first, then unread, then highest ID (newest) first.
-    out.sort_by(|a, b| {
-        b.needs_answer
-            .cmp(&a.needs_answer)
-            .then_with(|| a.item.read.cmp(&b.item.read))
-            .then_with(|| b.item.id.cmp(&a.item.id))
-    });
+    // Session threads read chronologically (oldest first); Queue/All/Set put open -> unread -> newest.
+    if matches!(state.filter, InboxFilter::Session(_)) {
+        out.sort_by_key(|a| a.item.id);
+    } else {
+        out.sort_by(|a, b| {
+            b.needs_answer
+                .cmp(&a.needs_answer)
+                .then_with(|| a.item.read.cmp(&b.item.read))
+                .then_with(|| b.item.id.cmp(&a.item.id))
+        });
+    }
     out.truncate(state.page_limit);
     out
 }

@@ -94,15 +94,16 @@ impl UiTheme {
         }
     }
 
-    /// Maps an `acmd` session status string to its semantic badge color.
+    /// Maps an `acmd` session status string to its semantic badge color (matching `SessionMarks.swift`).
     #[must_use]
     pub fn status_color(&self, status: &str) -> Color {
         match status {
-            "waiting" => self.status_waiting,
+            "busy" | "starting" => self.status_waiting,
+            "waiting" => self.accent,
             "permission" => self.status_permission,
             "error" => self.status_error,
-            "running" => self.status_running,
-            "exited" => self.status_exited,
+            "running" | "done" => self.status_running,
+            "exited" | "paused" | "finished" => self.status_exited,
             _ => self.status_idle,
         }
     }

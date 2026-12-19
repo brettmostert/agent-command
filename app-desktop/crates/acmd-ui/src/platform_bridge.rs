@@ -22,6 +22,7 @@ pub const APP_ID: &str = "com.brettmostert.agent-command";
 #[derive(Default)]
 pub struct DesktopBridge {
     tray: Option<Tray>,
+    tray_handle: Option<AppHandle<UiState>>,
     notifications: NotificationRouter,
     last_badge: Option<u32>,
     last_tray_state: Option<(usize, bool)>,
@@ -38,6 +39,7 @@ impl DesktopBridge {
         rune_notify::on_click(move |click| {
             let action = click.action().map(str::to_string);
             let session_id = click.get("session_id").map(str::to_string);
+            let request_id = click.get("request_id").map(str::to_string);
             let h = handle.clone();
             if let Some(tok) = click.activation_token() {
                 h.activate(tok);
@@ -46,13 +48,23 @@ impl DesktopBridge {
             }
             h.update(move |ui, _| match action.as_deref() {
                 Some("open_popup") => ui.open_reply_popup(),
-                Some("remote_approve") | Some("remote_settings") => {
+                Some("remote_approve") => {
+                    if let Some(rid) = request_id {
+                        ui.approve_remote_request(&rid);
+                    }
+                    ui.open_settings(acmd_core::SettingsSection::Remote);
+                }
+                Some("remote_settings") => {
                     ui.open_settings(acmd_core::SettingsSection::Remote);
                 }
                 _ => {
                     if let Some(sid) = session_id {
                         ui.close_overlay();
-                        ui.select_session(&sid);
+                        if ui.session(&sid).is_some() {
+                            ui.select_session(&sid);
+                        } else {
+                            ui.pending_open_session = Some(sid);
+                        }
                     }
                 }
             });
@@ -64,6 +76,7 @@ impl DesktopBridge {
         if !enabled || rune::is_headless() || self.tray.is_some() {
             return;
         }
+        self.tray_handle = Some(handle.clone());
         let (w, h, rgba) = render_tray_icon_rgba(false);
         let icon = TrayIcon::rgba(w, h, rgba).template(true);
         let menu = to_rune_tray_items(&build_tray_entries(0, false));
@@ -122,6 +135,19 @@ impl DesktopBridge {
             self.tray = Some(tray);
             self.last_tray_state = Some((0, false));
         }
+    }
+
+    /// Re-creates the tray icon using the stored app handle (e.g. after toggling Settings).
+    pub fn ensure_tray(&mut self) {
+        if let Some(h) = self.tray_handle.clone() {
+            self.init_tray(h, true);
+        }
+    }
+
+    /// Removes the live system tray icon immediately.
+    pub fn destroy_tray(&mut self) {
+        self.tray = None;
+        self.last_tray_state = None;
     }
 
     /// Synchronizes Dock/taskbar badge, system tray icon/menu, and OS notifications.

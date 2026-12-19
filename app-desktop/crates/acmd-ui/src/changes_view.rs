@@ -3,9 +3,7 @@
 //! line stripes, Flat vs Folders tree toggle, gutter-separated selectable diff lines,
 //! and Explain File / Block / Selection.
 
-use acmd_core::{
-    diff_since, diff_status_badge, diff_summary, diff_why_empty, diff_worktree_label,
-};
+use acmd_core::{diff_since, diff_status_badge, diff_summary, diff_why_empty, diff_worktree_label};
 use rune::tok::{Family, TextStyle};
 use rune::{Cursor, Drag, El, Phase, ScrollSpec, col, el, row, spacer, text};
 
@@ -24,19 +22,13 @@ pub fn build_changes_drawer(state: &UiState) -> Option<El> {
     let changes = &state.app.changes;
     let (total_add, total_del) = changes.totals();
     let uncommitted_count = changes.uncommitted_count();
-    let summary_text = changes
-        .diff
-        .as_ref()
-        .map_or_else(String::new, diff_summary);
+    let summary_text = changes.diff.as_ref().map_or_else(String::new, diff_summary);
     let worktrees = changes
         .diff
         .as_ref()
         .and_then(|d| d.worktrees.as_deref())
         .unwrap_or(&[]);
-    let active_root = changes
-        .diff
-        .as_ref()
-        .map_or("", |d| d.root.as_str());
+    let active_root = changes.diff.as_ref().map_or("", |d| d.root.as_str());
     let has_worktree_switcher = worktrees.len() > 1;
 
     let resize_handle = el()
@@ -87,21 +79,22 @@ pub fn build_changes_drawer(state: &UiState) -> Option<El> {
                     .shrink(),
             )
             .child(
-                text(if changes.worktree_menu_open { "▴" } else { "▾" })
-                    .font(TextStyle::new(9.5, 600.0))
-                    .color(t.text_muted),
+                text(if changes.worktree_menu_open {
+                    "▴"
+                } else {
+                    "▾"
+                })
+                .font(TextStyle::new(9.5, 600.0))
+                .color(t.text_muted),
             )
     } else {
-        el().grow(1.0)
-            .min_w(0.0)
-            .help(summary_text.clone())
-            .child(
-                text(summary_text)
-                    .font(TextStyle::new(11.0, 450.0))
-                    .color(t.text_muted)
-                    .truncate()
-                    .shrink(),
-            )
+        el().grow(1.0).min_w(0.0).help(summary_text.clone()).child(
+            text(summary_text)
+                .font(TextStyle::new(11.0, 450.0))
+                .color(t.text_muted)
+                .truncate()
+                .shrink(),
+        )
     };
 
     let header = row()
@@ -304,17 +297,24 @@ fn build_file_list(state: &UiState) -> El {
         .border_sides([0.0, 0.0, 1.0, 0.0], t.border_subtle)
         .scroll(ScrollSpec::default());
 
+    if let Some(err) = &state.app.changes.error {
+        list = list.child(
+            el().w_full().px(8.0).py(5.0).child(
+                text(err.clone())
+                    .font(TextStyle::new(11.0, 500.0))
+                    .color(t.status_error)
+                    .wrap(),
+            ),
+        );
+    }
+
     let Some(diff) = &state.app.changes.diff else {
-        let msg = if state.app.changes.loading {
-            "Reading the changes…"
-        } else if let Some(err) = &state.app.changes.error {
-            err.as_str()
-        } else {
-            "Reading the changes…"
-        };
+        if state.app.changes.error.is_some() {
+            return list;
+        }
         return list.child(
             el().padding(10.0).child(
-                text(msg.to_string())
+                text("Reading the changes…")
                     .font(TextStyle::new(11.5, 400.0))
                     .color(t.text_muted),
             ),
@@ -517,8 +517,18 @@ fn build_diff_body(state: &UiState) -> El {
             );
     };
 
-    let can_explain = state.focused_session_is_agent();
+    let can_explain = state
+        .focused_session_id()
+        .and_then(|sid| state.session(sid))
+        .is_some_and(|s| {
+            if let Some(caps) = &s.capabilities {
+                caps.iter().any(|c| c == "explain")
+            } else {
+                state.focused_session_is_agent()
+            }
+        });
     let sel_count = state.app.changes.selected_lines.len();
+    let copy_path = file.path.clone();
     let mut actions = row()
         .key("changes-file-actions")
         .w_full()
@@ -529,15 +539,32 @@ fn build_diff_body(state: &UiState) -> El {
         .fill(t.surface)
         .border_sides([0.0, 0.0, 1.0, 0.0], t.border_subtle)
         .child(
-            el().grow(1.0)
-                .min_w(0.0)
-                .help(file.path.clone())
+            el().grow(1.0).min_w(0.0).help(file.path.clone()).child(
+                text(file.path.clone())
+                    .font(TextStyle::new(11.0, 600.0).family(Family::Mono))
+                    .color(t.text_primary)
+                    .truncate()
+                    .shrink(),
+            ),
+        )
+        .child(
+            el().key("changes-copy-path")
+                .role("button")
+                .label("Copy Path")
+                .help("Copy file path to clipboard")
+                .px(6.0)
+                .py(3.0)
+                .radius(5.0)
+                .fill(t.surface)
+                .hover(t.hover)
+                .cursor(Cursor::Pointer)
+                .on_press(move |ui: &mut UiState| {
+                    ui.copy_text_with_tag("changes-path", "path", &copy_path);
+                })
                 .child(
-                    text(file.path.clone())
-                        .font(TextStyle::new(11.0, 600.0).family(Family::Mono))
-                        .color(t.text_primary)
-                        .truncate()
-                        .shrink(),
+                    text("Copy")
+                        .font(TextStyle::new(10.5, 550.0))
+                        .color(t.text_secondary),
                 ),
         );
 
@@ -630,9 +657,9 @@ fn build_diff_body(state: &UiState) -> El {
             }
             scroll = scroll.child(hunk_hdr);
 
-            // Render separate gutter and selectable code columns so copy never grabs gutter chars.
-            let mut gutter_col = col().w(68.0).fill(t.sidebar_bg);
-            let mut code_col = col().grow(1.0).min_w(0.0).selection_group(true);
+            // Render each diff line as one row (non-selectable gutter + selectable code)
+            // so wrapped code lines always stay vertically aligned with their line numbers.
+            let mut hunk_lines = col().w_full().min_w(0.0).selection_group(true);
 
             for (l_idx, line) in hunk.lines.iter().enumerate() {
                 let is_line_sel = state.app.changes.selected_lines.contains(&(h_idx, l_idx));
@@ -658,57 +685,63 @@ fn build_diff_body(state: &UiState) -> El {
                     .map_or_else(|| "   ".to_string(), |n| format!("{n:>3}"));
                 let gutter_text = format!("{old_no} {new_no} {sign}");
 
-                let mut gutter_row = el()
+                let mut gutter_cell = el()
                     .key(format!("dg-{h_idx}-{l_idx}"))
                     .role("button")
                     .label(format!("Select diff line {}", l_idx + 1))
-                    .w_full()
+                    .w(68.0)
                     .min_h(18.0)
                     .px(5.0)
-                    .center_y()
-                    .fill(row_bg)
+                    .py(1.0)
+                    .fill(t.sidebar_bg)
                     .hover(t.hover)
                     .cursor(Cursor::Pointer)
                     .on_press(move |ui: &mut UiState| ui.app.changes.toggle_line(h_idx, l_idx));
                 if is_uncommitted {
-                    gutter_row = gutter_row.border_sides([0.0, 0.0, 0.0, 3.0], t.status_waiting);
+                    gutter_cell = gutter_cell.border_sides([0.0, 0.0, 0.0, 3.0], t.status_waiting);
                 }
-                gutter_col = gutter_col.child(
-                    gutter_row.child(
-                        text(gutter_text)
-                            .font(TextStyle::new(10.0, 450.0).family(Family::Mono))
-                            .color(if is_line_sel { t.accent } else { fg }),
-                    ),
+                let gutter_cell = gutter_cell.child(
+                    text(gutter_text)
+                        .font(TextStyle::new(10.0, 450.0).family(Family::Mono))
+                        .color(if is_line_sel { t.accent } else { fg }),
                 );
 
-                code_col = code_col.child(
-                    el().w_full()
+                let code_cell = el()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .min_h(18.0)
+                    .px(6.0)
+                    .py(1.0)
+                    .fill(row_bg)
+                    .child(
+                        text(if line.text.is_empty() {
+                            " ".to_string()
+                        } else {
+                            line.text.clone()
+                        })
+                        .w_full()
                         .min_w(0.0)
-                        .min_h(18.0)
-                        .px(6.0)
-                        .center_y()
+                        .font(TextStyle::new(11.0, 400.0).family(Family::Mono))
+                        .color(if line.kind == "note" {
+                            t.text_muted
+                        } else {
+                            t.text_primary
+                        })
+                        .selectable(true)
+                        .wrap(),
+                    );
+
+                hunk_lines = hunk_lines.child(
+                    row()
+                        .w_full()
+                        .min_w(0.0)
                         .fill(row_bg)
-                        .child(
-                            text(if line.text.is_empty() {
-                                " ".to_string()
-                            } else {
-                                line.text.clone()
-                            })
-                            .w_full()
-                            .min_w(0.0)
-                            .font(TextStyle::new(11.0, 400.0).family(Family::Mono))
-                            .color(if line.kind == "note" {
-                                t.text_muted
-                            } else {
-                                t.text_primary
-                            })
-                            .selectable(true)
-                            .wrap(),
-                        ),
+                        .child(gutter_cell)
+                        .child(code_cell),
                 );
             }
 
-            scroll = scroll.child(row().w_full().min_w(0.0).child(gutter_col).child(code_col));
+            scroll = scroll.child(hunk_lines);
         }
         if file.truncated.unwrap_or(false) {
             scroll = scroll.child(

@@ -100,6 +100,7 @@ pub struct JobDraft {
     pub workspace_id: Option<String>,
     pub group_id: Option<String>,
     pub harness_id: Option<String>,
+    pub settings: Option<std::collections::BTreeMap<String, Vec<String>>>,
     pub cwd: String,
     pub where_mode: String,
     pub auto_archive: bool,
@@ -130,6 +131,7 @@ impl Default for JobDraft {
             workspace_id: None,
             group_id: None,
             harness_id: None,
+            settings: None,
             cwd: String::new(),
             where_mode: "folder".to_string(),
             auto_archive: false,
@@ -194,6 +196,7 @@ impl JobDraft {
             workspace_id: job.workspace_id.clone(),
             group_id: job.group_id.clone(),
             harness_id: job.harness_id.clone(),
+            settings: job.settings.clone(),
             cwd: job.cwd.clone().unwrap_or_default(),
             where_mode: if job.r#where.is_empty() {
                 "folder".to_string()
@@ -222,6 +225,19 @@ impl JobDraft {
     /// Converts the draft into a wire [`JobCheckRequest`] for `job.check` and `job.save`.
     #[must_use]
     pub fn to_request(&self) -> JobCheckRequest {
+        let once_date = if self.schedule_kind == ScheduleKind::Once {
+            let trimmed = self.once.trim();
+            if trimmed.len() >= 10 && trimmed.as_bytes()[4] == b'-' && trimmed.as_bytes()[7] == b'-'
+            {
+                Some(trimmed[..10].to_string())
+            } else if !trimmed.is_empty() {
+                Some(trimmed.to_string())
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let form = Form {
             kind: self.schedule_kind.as_wire().to_string(),
             every: matches!(
@@ -234,8 +250,7 @@ impl JobDraft {
             week_days: (self.schedule_kind == ScheduleKind::Weekly).then(|| self.week_days.clone()),
             month_days: (self.schedule_kind == ScheduleKind::Monthly)
                 .then(|| self.month_days.clone()),
-            date: (self.schedule_kind == ScheduleKind::Once && !self.once.trim().is_empty())
-                .then(|| self.once.trim().to_string()),
+            date: once_date,
             cron: (self.schedule_kind == ScheduleKind::Custom && !self.cron.trim().is_empty())
                 .then(|| self.cron.trim().to_string()),
         };
@@ -245,19 +260,29 @@ impl JobDraft {
             PromptSource::File => (None, Some(self.prompt_file.clone())),
         };
 
+        // Only populate `schedule` when Custom cron is used; otherwise the daemon gives
+        // non-empty `schedule` precedence over `form`.
+        let schedule = if self.schedule_kind == ScheduleKind::Custom {
+            self.cron.trim().to_string()
+        } else {
+            String::new()
+        };
+
         JobCheckRequest {
             id: self.id.clone(),
             name: self.name.clone(),
             description: (!self.description.trim().is_empty()).then(|| self.description.clone()),
             form: Some(form),
             cron: (self.schedule_kind == ScheduleKind::Custom).then(|| self.cron.clone()),
-            once: (self.schedule_kind == ScheduleKind::Once).then(|| self.once.clone()),
-            schedule: self.schedule_preview(),
+            once: (self.schedule_kind == ScheduleKind::Once && !self.once.trim().is_empty())
+                .then(|| self.once.clone()),
+            schedule,
             prompt,
             prompt_file,
             workspace_id: self.workspace_id.clone(),
             group_id: self.group_id.clone(),
             harness_id: self.harness_id.clone(),
+            settings: self.settings.clone(),
             cwd: (!self.cwd.trim().is_empty()).then(|| self.cwd.clone()),
             r#where: self.where_mode.clone(),
             auto_archive: Some(self.auto_archive),

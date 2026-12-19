@@ -32,7 +32,7 @@ pub fn build_status_bar(state: &UiState) -> El {
         .border_sides([1.0, 0.0, 0.0, 0.0], t.border);
 
     // 1. Left: Health Warnings triangle button (opens inline Warnings popover).
-    let all_warnings = state
+    let raw_warnings = state
         .app
         .snapshot
         .as_ref()
@@ -44,15 +44,20 @@ pub fn build_status_bar(state: &UiState) -> El {
         .as_ref()
         .and_then(|s| s.dismissed.as_deref())
         .unwrap_or(&[]);
-    let active_warning_count = all_warnings
+    let active_warnings =
+        acmd_core::visible_health_warnings(raw_warnings, dismissed, &state.app.upgrade);
+    let non_setup_warnings: Vec<_> = raw_warnings
         .iter()
-        .filter(|h| !dismissed.contains(&h.id))
-        .count();
+        .filter(|h| {
+            h.id != acmd_core::HEALTH_SETUP_OFFER && h.id != acmd_core::HEALTH_SETUP_REFRESH
+        })
+        .collect();
+    let active_warning_count = active_warnings.len();
     let has_upgrade_issue = matches!(
         state.app.upgrade,
         AcmdUpgradeState::ManualRequired(_) | AcmdUpgradeState::Failed(_)
     );
-    if !all_warnings.is_empty() || has_upgrade_issue {
+    if !non_setup_warnings.is_empty() || has_upgrade_issue {
         let warn_active = active_warning_count > 0 || has_upgrade_issue;
         let warn_tip = if warn_active {
             format!(
@@ -62,7 +67,7 @@ pub fn build_status_bar(state: &UiState) -> El {
         } else {
             format!(
                 "{} dismissed warning(s) — click to view or restore",
-                all_warnings.len()
+                non_setup_warnings.len()
             )
         };
         bar = bar.child(
@@ -188,26 +193,30 @@ pub fn build_status_bar(state: &UiState) -> El {
         );
     }
 
-    // 5. Left: Speech setup progress / Upgrading acmd / Speech failure / Toast.
+    // 5. Left: Independent Speech setup progress, Upgrading acmd, Speech failure, Toast.
     if state.app.speech.is_installing() {
         let pct = state.app.speech.state.progress.unwrap_or(0).clamp(0, 100);
-        bar = bar.child(
-            text(format!("Setting up speech {pct}%"))
-                .font(TextStyle::new(10.5, 500.0))
-                .color(t.accent),
-        );
-    } else if state.app.upgrade == AcmdUpgradeState::Upgrading {
+        let msg = if pct >= 100 {
+            "Finishing speech setup…".to_string()
+        } else {
+            format!("Setting up speech {pct}%")
+        };
+        bar = bar.child(text(msg).font(TextStyle::new(10.5, 500.0)).color(t.accent));
+    }
+    if state.app.upgrade == AcmdUpgradeState::Upgrading {
         bar = bar.child(
             text("Upgrading acmd…")
                 .font(TextStyle::new(10.5, 500.0))
                 .color(t.accent),
         );
-    } else if let Some(err) = state.app.speech.failure.as_deref().or(state
-        .app
-        .speech
-        .state
-        .failure
-        .as_deref())
+    }
+    if !inbox_open
+        && let Some(err) = state.app.speech.failure.as_deref().or(state
+            .app
+            .speech
+            .state
+            .failure
+            .as_deref())
     {
         bar = bar.child(
             el().key("status-speech-err")
@@ -221,6 +230,8 @@ pub fn build_status_bar(state: &UiState) -> El {
                 .cursor(Cursor::Pointer)
                 .on_press(|ui: &mut UiState| {
                     ui.app.speech.failure = None;
+                    ui.app.speech.state.failure = None;
+                    ui.stop_speaking();
                 })
                 .child(
                     text(format!("⚠ {err}"))
@@ -450,10 +461,8 @@ pub fn build_status_bar(state: &UiState) -> El {
             ),
     );
 
-    // 10. Right: Inbox (or bold blue "Inbox N").
-    let unread = state.app.unread_inbox_count();
-    let open_inbox = state.app.open_inbox_count();
-    let inbox_badge = unread.max(open_inbox);
+    // 10. Right: Inbox (or bold blue "Inbox N" for unread open unmuted items).
+    let inbox_badge = state.app.unread_open_unmuted_inbox_count();
     let inbox_sc = state
         .app
         .keymap
@@ -568,7 +577,7 @@ pub fn build_status_popovers(state: &UiState) -> Option<El> {
 
 fn build_warnings_popover(state: &UiState) -> El {
     let t = state.ui_theme;
-    let warnings = state
+    let raw_warnings = state
         .app
         .snapshot
         .as_ref()
@@ -580,6 +589,18 @@ fn build_warnings_popover(state: &UiState) -> El {
         .as_ref()
         .and_then(|s| s.dismissed.as_deref())
         .unwrap_or(&[]);
+    let warnings: Vec<_> = raw_warnings
+        .iter()
+        .filter(|h| {
+            h.id != acmd_core::HEALTH_SETUP_OFFER
+                && h.id != acmd_core::HEALTH_SETUP_REFRESH
+                && !(h.id == acmd_core::HEALTH_ACMD_OLDER
+                    && matches!(
+                        state.app.upgrade,
+                        AcmdUpgradeState::Upgrading | AcmdUpgradeState::Upgraded(_)
+                    ))
+        })
+        .collect();
 
     let mut body = col()
         .w_full()
@@ -783,6 +804,29 @@ fn build_popup_menu_popover(state: &UiState) -> El {
                 t,
                 |ui| ui.toggle_auto_read_aloud(),
             ));
+        } else {
+            card = card.child(
+                row()
+                    .key("pm-auto-read-disabled")
+                    .w_full()
+                    .px(7.0)
+                    .py(4.0)
+                    .radius(5.0)
+                    .center_y()
+                    .gap(7.0)
+                    .child(
+                        text(" ")
+                            .font(TextStyle::new(11.0, 700.0).family(Family::Mono))
+                            .color(t.text_muted),
+                    )
+                    .child(
+                        text("Read messages aloud in the popup")
+                            .font(TextStyle::new(11.0, 450.0))
+                            .color(t.text_muted)
+                            .truncate()
+                            .shrink(),
+                    ),
+            );
         }
     }
 

@@ -147,6 +147,8 @@ pub struct ChangesState {
     pub selected_lines: BTreeSet<(usize, usize)>,
     pub loading: bool,
     pub error: Option<String>,
+    /// Monotonic token to discard stale out-of-order `session.diff` responses.
+    pub request_gen: u64,
 }
 
 impl ChangesState {

@@ -358,17 +358,53 @@ fn parse_list_item(line: &str) -> Option<(String, &str)> {
     None
 }
 
-/// Parses inline `**bold**`, `*italic*`, `` `code` ``, and `[label](url)` into Rune [`Span`]s.
+/// Parses inline `**bold**`, `__bold__`, `*italic*`, `_italic_`, `~~strike~~`, `` `code` ``,
+/// and `[label](url)` into Rune [`Span`]s, attaching clickable buttons for any links.
 fn render_inline(src: &str, t: UiTheme, base_color: rune::Color) -> El {
-    let (plain, spans) = parse_inline_spans(src, t);
-    rich(plain, spans)
+    let (plain, spans, links) = parse_inline_spans_with_links(src, t);
+    let body = rich(plain, spans)
         .font(TextStyle::new(12.5, 400.0).lh(18.0))
-        .color(base_color)
+        .color(base_color);
+    if links.is_empty() {
+        return body;
+    }
+    let mut link_row = row().w_full().gap(6.0).flex_wrap().center_y();
+    for (label, url) in links {
+        let open_url = url.clone();
+        link_row = link_row.child(
+            el().role("link")
+                .label(format!("Open {label}"))
+                .help(url)
+                .px(6.0)
+                .py(2.0)
+                .radius(4.0)
+                .fill(t.surface)
+                .hover(t.hover)
+                .cursor(Cursor::Pointer)
+                .on_press(move |ui: &mut crate::state::UiState| ui.open_url(&open_url))
+                .child(
+                    text(format!("↗ {label}"))
+                        .font(TextStyle::new(10.5, 550.0))
+                        .color(t.accent),
+                ),
+        );
+    }
+    col().w_full().gap(4.0).child(body).child(link_row)
 }
 
+#[cfg(test)]
 fn parse_inline_spans(src: &str, t: UiTheme) -> (String, Vec<Span>) {
+    let (plain, spans, _) = parse_inline_spans_with_links(src, t);
+    (plain, spans)
+}
+
+fn parse_inline_spans_with_links(
+    src: &str,
+    t: UiTheme,
+) -> (String, Vec<Span>, Vec<(String, String)>) {
     let mut plain = String::with_capacity(src.len());
     let mut spans = Vec::new();
+    let mut links = Vec::new();
     let bytes = src.as_bytes();
     let mut i = 0usize;
 
@@ -393,9 +429,10 @@ fn parse_inline_spans(src: &str, t: UiTheme) -> (String, Vec<Span>) {
             continue;
         }
 
-        // Bold: **...**
-        if src[i..].starts_with("**")
-            && let Some(end_rel) = src[i + 2..].find("**")
+        // Bold: **...** or __...__
+        if (src[i..].starts_with("**") || src[i..].starts_with("__"))
+            && let Some(end_rel) = src[i + 2..].find(&src[i..i + 2])
+            && end_rel > 0
         {
             let content = &src[i + 2..i + 2 + end_rel];
             let start = plain.len();
@@ -408,6 +445,22 @@ fn parse_inline_spans(src: &str, t: UiTheme) -> (String, Vec<Span>) {
             continue;
         }
 
+        // Strikethrough: ~~...~~
+        if src[i..].starts_with("~~")
+            && let Some(end_rel) = src[i + 2..].find("~~")
+            && end_rel > 0
+        {
+            let content = &src[i + 2..i + 2 + end_rel];
+            let start = plain.len();
+            plain.push_str(content);
+            let end = plain.len();
+            if end > start {
+                spans.push(Span::new(start, end).color(t.text_muted));
+            }
+            i += end_rel + 4;
+            continue;
+        }
+
         // Link: [label](url)
         if bytes[i] == b'['
             && let Some(close_bracket) = src[i + 1..].find("](")
@@ -415,20 +468,24 @@ fn parse_inline_spans(src: &str, t: UiTheme) -> (String, Vec<Span>) {
             let after_open = i + 1 + close_bracket + 2;
             if let Some(close_paren) = src[after_open..].find(')') {
                 let label = &src[i + 1..i + 1 + close_bracket];
+                let url = &src[after_open..after_open + close_paren];
                 let start = plain.len();
                 plain.push_str(label);
                 let end = plain.len();
                 if end > start {
                     spans.push(Span::new(start, end).color(t.accent).underline(t.accent));
                 }
+                if !url.trim().is_empty() {
+                    links.push((label.to_string(), url.trim().to_string()));
+                }
                 i = after_open + close_paren + 1;
                 continue;
             }
         }
 
-        // Italic: *...*
-        if bytes[i] == b'*'
-            && let Some(end_rel) = src[i + 1..].find('*')
+        // Italic: *...* or _..._
+        if (bytes[i] == b'*' || bytes[i] == b'_')
+            && let Some(end_rel) = src[i + 1..].find(bytes[i] as char)
             && end_rel > 0
         {
             let content = &src[i + 1..i + 1 + end_rel];
@@ -451,7 +508,7 @@ fn parse_inline_spans(src: &str, t: UiTheme) -> (String, Vec<Span>) {
         }
     }
 
-    (plain, spans)
+    (plain, spans, links)
 }
 
 #[cfg(test)]

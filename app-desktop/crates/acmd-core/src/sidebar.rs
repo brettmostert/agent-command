@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use acmd_wire::{Group, Session, Snapshot, Workspace};
+use serde::{Deserialize, Serialize};
 
 use crate::inbox::is_item_open;
 use crate::status::{is_agent_session, status_urgency};
@@ -14,7 +15,7 @@ use crate::status::{is_agent_session, status_urgency};
 const MAX_CHILD_DEPTH: u8 = 4;
 
 /// Sidebar display mode.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SidebarViewMode {
     #[default]
     Groups,
@@ -22,7 +23,7 @@ pub enum SidebarViewMode {
 }
 
 /// Session sort order.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SidebarSort {
     #[default]
     Created,
@@ -33,7 +34,7 @@ pub enum SidebarSort {
 }
 
 /// Host filter in the sidebar.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HostFilter {
     #[default]
     All,
@@ -43,22 +44,57 @@ pub enum HostFilter {
 }
 
 /// Sidebar options owned by the app UI.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SidebarOptions {
+    #[serde(default)]
     pub view: SidebarViewMode,
+    #[serde(default)]
     pub sort: SidebarSort,
+    #[serde(default = "default_sort_ascending")]
     pub sort_ascending: bool,
+    #[serde(default)]
     pub host_filter: HostFilter,
     /// `None` means "All workspaces"; `Some(key)` shows one workspace (`host/id` or `id`).
+    #[serde(default)]
     pub workspace: Option<String>,
+    #[serde(default)]
     pub collapsed_workspaces: BTreeSet<String>,
+    #[serde(default)]
     pub collapsed_groups: BTreeSet<String>,
+    #[serde(default)]
     pub collapsed_parents: BTreeSet<String>,
+    #[serde(default)]
     pub expanded_subagents: BTreeSet<String>,
+    #[serde(default)]
     pub archived_expanded: bool,
     /// Focused group key (if Focus mode is active) and collapse state to restore.
+    #[serde(default)]
     pub focused_group: Option<String>,
+    #[serde(skip)]
     saved_collapsed_groups: Option<BTreeSet<String>>,
+}
+
+const fn default_sort_ascending() -> bool {
+    true
+}
+
+impl Default for SidebarOptions {
+    fn default() -> Self {
+        Self {
+            view: SidebarViewMode::default(),
+            sort: SidebarSort::default(),
+            sort_ascending: true,
+            host_filter: HostFilter::default(),
+            workspace: None,
+            collapsed_workspaces: BTreeSet::new(),
+            collapsed_groups: BTreeSet::new(),
+            collapsed_parents: BTreeSet::new(),
+            expanded_subagents: BTreeSet::new(),
+            archived_expanded: false,
+            focused_group: None,
+            saved_collapsed_groups: None,
+        }
+    }
 }
 
 impl SidebarOptions {
@@ -737,15 +773,34 @@ fn most_urgent(sessions: &[&Session]) -> Option<String> {
 }
 
 fn sort_sessions(list: &mut [&Session], sort: SidebarSort, asc: bool) {
+    let display_key = |s: &Session| {
+        s.display_name
+            .as_deref()
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or(&s.name)
+            .to_lowercase()
+    };
+    let folder_key = |s: &Session| {
+        s.cwd
+            .rsplit(['/', '\\'])
+            .find(|p| !p.is_empty())
+            .unwrap_or(&s.cwd)
+            .to_lowercase()
+    };
     list.sort_by(|a, b| {
         let ord = match sort {
             SidebarSort::Created => a.created_at.cmp(&b.created_at),
-            SidebarSort::Name => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+            SidebarSort::Name => display_key(a).cmp(&display_key(b)),
             SidebarSort::Activity => a.last_event_at.cmp(&b.last_event_at),
-            SidebarSort::Status => status_urgency(&a.status).cmp(&status_urgency(&b.status)),
-            SidebarSort::Folder => a.cwd.cmp(&b.cwd),
+            SidebarSort::Status => status_urgency(&a.status)
+                .cmp(&status_urgency(&b.status))
+                .then_with(|| display_key(a).cmp(&display_key(b))),
+            SidebarSort::Folder => folder_key(a)
+                .cmp(&folder_key(b))
+                .then_with(|| display_key(a).cmp(&display_key(b))),
         };
-        if asc { ord } else { ord.reverse() }
+        let ord = if asc { ord } else { ord.reverse() };
+        ord.then_with(|| a.id.cmp(&b.id))
     });
 }
 

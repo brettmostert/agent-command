@@ -79,6 +79,7 @@ pub enum KeyAction {
     ToggleMute,
     Rename,
     Archive,
+    Quit,
     // Panes
     SplitRight,
     SplitDown,
@@ -155,6 +156,7 @@ impl KeyAction {
             Self::ToggleMute,
             Self::Rename,
             Self::Archive,
+            Self::Quit,
             Self::SplitRight,
             Self::SplitDown,
             Self::SplitRightAgent,
@@ -231,6 +233,7 @@ impl KeyAction {
             Self::ToggleMute => "session.mute",
             Self::Rename => "session.rename",
             Self::Archive => "session.archive",
+            Self::Quit => "app.quit",
             Self::SplitRight => "pane.split_right",
             Self::SplitDown => "pane.split_down",
             Self::SplitRightAgent => "pane.split_right_agent",
@@ -300,6 +303,7 @@ impl KeyAction {
             Self::ToggleMute => "Mute or Unmute Session",
             Self::Rename => "Rename",
             Self::Archive => "Archive",
+            Self::Quit => "Quit Agent Command",
             Self::SplitRight => "Split Right",
             Self::SplitDown => "Split Down",
             Self::SplitRightAgent => "Split Right with Agent",
@@ -439,7 +443,7 @@ impl KeyCombo {
             if self.cmd {
                 s.push('⌘');
             }
-            s.push_str(&self.key.to_uppercase());
+            s.push_str(&macos_key_glyph(&self.key));
             s
         } else {
             let mut parts = Vec::new();
@@ -696,6 +700,7 @@ impl Keymap {
                 shift: true,
             }],
         );
+        b.insert(KeyAction::Quit, vec![KeyCombo::primary("q", macos)]);
         b.insert(
             KeyAction::FocusLeft,
             vec![KeyCombo {
@@ -831,10 +836,7 @@ impl Keymap {
         {
             b.insert(action, vec![KeyCombo::primary(&(i + 1).to_string(), macos)]);
         }
-        b.insert(
-            KeyAction::EditBold,
-            vec![KeyCombo::primary_shift("b", macos)],
-        );
+        b.insert(KeyAction::EditBold, vec![KeyCombo::primary("b", macos)]);
         b.insert(KeyAction::EditItalic, vec![KeyCombo::primary("i", macos)]);
         b.insert(KeyAction::EditCode, vec![KeyCombo::primary("e", macos)]);
         b.insert(
@@ -855,6 +857,22 @@ impl Keymap {
         let norm = normalize(combo);
         self.bindings
             .iter()
+            .find(|(_, combos)| combos.iter().any(|c| normalize(c) == norm))
+            .map(|(&action, _)| action)
+    }
+
+    /// Resolves a global/app/panes/goto shortcut (ignoring modal-scoped List/Inbox/Scheduled/Editing keys).
+    #[must_use]
+    pub fn lookup_global(&self, combo: &KeyCombo) -> Option<KeyAction> {
+        let norm = normalize(combo);
+        self.bindings
+            .iter()
+            .filter(|(action, _)| {
+                matches!(
+                    action.section(),
+                    KeySection::AnyApp | KeySection::App | KeySection::Panes | KeySection::GoTo
+                )
+            })
             .find(|(_, combos)| combos.iter().any(|c| normalize(c) == norm))
             .map(|(&action, _)| action)
     }
@@ -941,7 +959,7 @@ impl Keymap {
         *self = Self::defaults(self.macos);
     }
 
-    /// Serializes the keymap to the wire format accepted by `keys.set`.
+    /// Serializes the keymap to a flat `id -> [wire_combo]` map for tests & local prefs.
     #[must_use]
     pub fn to_wire_map(&self) -> serde_json::Value {
         let mut obj = serde_json::Map::new();
@@ -954,6 +972,77 @@ impl Keymap {
             obj.insert(action.id().to_string(), serde_json::Value::Array(list));
         }
         serde_json::Value::Object(obj)
+    }
+
+    /// Serializes the keymap to the `{ "sections": [...], "fixed": [...] }` payload expected by `keys.set` (`acmd keys`).
+    #[must_use]
+    pub fn to_daemon_keys_set(&self) -> serde_json::Value {
+        let mut sections = Vec::new();
+        for &sec in KeySection::all() {
+            let mut items = Vec::new();
+            for &action in KeyAction::all() {
+                if action.section() != sec {
+                    continue;
+                }
+                let keys: Vec<String> = self
+                    .bindings_for(action)
+                    .iter()
+                    .map(|c| c.display(self.macos))
+                    .collect();
+                items.push(serde_json::json!({
+                    "id": action.id(),
+                    "name": action.label(),
+                    "keys": keys,
+                    "custom": self.is_custom(action),
+                }));
+            }
+            sections.push(serde_json::json!({
+                "name": sec.title(),
+                "items": items,
+            }));
+        }
+        serde_json::json!({
+            "sections": sections,
+            "fixed": [
+                { "name": "Close popup / Return to terminal", "keys": ["⎋"] },
+                { "name": "Copy", "keys": [if self.macos { "⌘C" } else { "Ctrl+Shift+C" }] },
+                { "name": "Paste", "keys": [if self.macos { "⌘V" } else { "Ctrl+Shift+V" }] },
+                { "name": "Select All", "keys": [if self.macos { "⌘A" } else { "Ctrl+Shift+A" }] },
+            ],
+        })
+    }
+
+    /// Exports only customized bindings for persistence in `DesktopPrefs`.
+    #[must_use]
+    pub fn to_prefs_map(&self) -> BTreeMap<String, Vec<String>> {
+        let mut out = BTreeMap::new();
+        for &action in KeyAction::all() {
+            if self.is_custom(action) {
+                let list = self
+                    .bindings_for(action)
+                    .iter()
+                    .map(KeyCombo::wire_string)
+                    .collect();
+                out.insert(action.id().to_string(), list);
+            }
+        }
+        out
+    }
+
+    /// Applies saved custom bindings loaded from `DesktopPrefs`.
+    pub fn apply_prefs_map(&mut self, map: &BTreeMap<String, Vec<String>>) {
+        for (id, raw) in map {
+            let Some(action) = KeyAction::from_id(id) else {
+                continue;
+            };
+            let combos: Vec<KeyCombo> =
+                raw.iter().filter_map(|s| KeyCombo::parse_wire(s)).collect();
+            if combos.is_empty() {
+                self.bindings.remove(&action);
+            } else {
+                self.bindings.insert(action, combos);
+            }
+        }
     }
 
     /// Applies overrides loaded from the daemon's `keys` op.
@@ -978,6 +1067,20 @@ impl Keymap {
                 self.bindings.insert(action, combos);
             }
         }
+    }
+}
+
+fn macos_key_glyph(key: &str) -> String {
+    match key.to_ascii_lowercase().as_str() {
+        "enter" | "return" => "↩".to_string(),
+        "backspace" | "delete" => "⌫".to_string(),
+        "left" => "←".to_string(),
+        "right" => "→".to_string(),
+        "up" => "↑".to_string(),
+        "down" => "↓".to_string(),
+        "tab" => "⇥".to_string(),
+        "escape" | "esc" => "⎋".to_string(),
+        other => other.to_uppercase(),
     }
 }
 

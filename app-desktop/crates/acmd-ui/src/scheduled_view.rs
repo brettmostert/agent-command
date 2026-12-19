@@ -877,6 +877,8 @@ fn build_prompt_section(state: &UiState, draft: &acmd_core::JobDraft) -> El {
             },
         ));
 
+    let mut prompt_col = col().w_full().gap(6.0).child(source_bar);
+
     if draft.prompt_source == PromptSource::File {
         let file_input = text_input(
             &state.job_prompt_file_edit,
@@ -896,7 +898,7 @@ fn build_prompt_section(state: &UiState, draft: &acmd_core::JobDraft) -> El {
                 d.prompt_file = txt;
             }
         });
-        return col().w_full().gap(6.0).child(source_bar).child(
+        prompt_col = prompt_col.child(
             row()
                 .w_full()
                 .center_y()
@@ -974,12 +976,7 @@ fn build_prompt_section(state: &UiState, draft: &acmd_core::JobDraft) -> El {
             .child(prompt_input)
     };
 
-    col()
-        .w_full()
-        .gap(6.0)
-        .child(source_bar)
-        .child(toolbar)
-        .child(editor_or_preview)
+    prompt_col.child(toolbar).child(editor_or_preview)
 }
 
 fn field_box(label: &'static str, input: El, t: crate::theme::UiTheme) -> El {

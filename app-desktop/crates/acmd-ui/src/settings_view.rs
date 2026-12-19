@@ -522,6 +522,31 @@ fn build_harnesses_section(state: &UiState) -> El {
                     |ui| &mut ui.harness_args_edit,
                     |ui| ui.save_harness_form(),
                 ))
+                .child(
+                    row()
+                        .w_full()
+                        .center_y()
+                        .gap(6.0)
+                        .child(
+                            text("Kind")
+                                .font(TextStyle::new(11.5, 550.0))
+                                .color(t.text_secondary),
+                        )
+                        .child(pill_btn(
+                            "har-kind-claude",
+                            "Claude",
+                            state.harness_kind != "antigravity",
+                            t,
+                            |ui| ui.harness_kind = "claude".to_string(),
+                        ))
+                        .child(pill_btn(
+                            "har-kind-agy",
+                            "Antigravity",
+                            state.harness_kind == "antigravity",
+                            t,
+                            |ui| ui.harness_kind = "antigravity".to_string(),
+                        )),
+                )
                 .child(text_setting_row(
                     "har-f-cfg",
                     "Config folder",
@@ -541,6 +566,14 @@ fn build_harnesses_section(state: &UiState) -> El {
                 .color(t.text_muted),
         );
     } else {
+        let default_harness = state
+            .app
+            .snapshot
+            .as_ref()
+            .and_then(|s| s.settings.as_ref())
+            .and_then(|m| m.get("default_harness"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
         for h in harnesses {
             let status_txt = if h.installed {
                 "Installed"
@@ -552,8 +585,10 @@ fn build_harnesses_section(state: &UiState) -> El {
             } else {
                 t.text_muted
             };
+            let is_default = !default_harness.is_empty() && default_harness == h.id;
             let hid_def = h.id.clone();
             let hid_rm = h.id.clone();
+            let h_edit = h.clone();
             let is_custom = h.r#type == "custom";
             let mut hrow = row()
                 .key(format!("set-harness-{}", h.id))
@@ -598,19 +633,29 @@ fn build_harnesses_section(state: &UiState) -> El {
                             .color(status_col),
                     ),
                 )
-                .child(action_btn(
-                    &format!("har-def-{}", h.id),
-                    "Make Default",
-                    t,
-                    move |ui| ui.set_daemon_setting("default_harness", json!(hid_def)),
-                ));
+                .child(if is_default {
+                    action_btn(&format!("har-undef-{}", h.id), "No Default", t, |ui| {
+                        ui.set_daemon_setting("default_harness", json!(""))
+                    })
+                } else {
+                    action_btn(&format!("har-def-{}", h.id), "Make Default", t, move |ui| {
+                        ui.set_daemon_setting("default_harness", json!(hid_def))
+                    })
+                });
             if is_custom {
-                hrow = hrow.child(action_btn(
-                    &format!("har-rm-{}", h.id),
-                    "Remove",
-                    t,
-                    move |ui| ui.remove_harness(&hid_rm),
-                ));
+                hrow = hrow
+                    .child(action_btn(
+                        &format!("har-edit-{}", h.id),
+                        "Edit",
+                        t,
+                        move |ui| ui.open_edit_harness(&h_edit),
+                    ))
+                    .child(action_btn(
+                        &format!("har-rm-{}", h.id),
+                        "Remove",
+                        t,
+                        move |ui| ui.remove_harness(&hid_rm),
+                    ));
             }
             list = list.child(hrow);
         }
@@ -793,7 +838,7 @@ fn build_notifications_section(state: &UiState) -> El {
                     .child(pill_btn(
                         "n-snd-def",
                         "Default",
-                        v.notify_sound != "none",
+                        !v.notify_sound.is_empty() && v.notify_sound != "none",
                         t,
                         |ui| {
                             ui.set_daemon_setting("notify.sound", json!("default"));
@@ -802,10 +847,10 @@ fn build_notifications_section(state: &UiState) -> El {
                     .child(pill_btn(
                         "n-snd-none",
                         "Silent",
-                        v.notify_sound == "none",
+                        v.notify_sound.is_empty() || v.notify_sound == "none",
                         t,
                         |ui| {
-                            ui.set_daemon_setting("notify.sound", json!("none"));
+                            ui.set_daemon_setting("notify.sound", json!(""));
                         },
                     )),
             ),
@@ -1345,63 +1390,6 @@ fn build_remote_section(state: &UiState) -> El {
             );
         }
     }
-    let fixed_shortcuts = [
-        (
-            "Quit Agent Command",
-            if state.app.keymap.is_macos() {
-                "⌘Q"
-            } else {
-                "Ctrl+Q"
-            },
-        ),
-        (
-            "Copy",
-            if state.app.keymap.is_macos() {
-                "⌘C"
-            } else {
-                "Ctrl+Shift+C"
-            },
-        ),
-        (
-            "Paste",
-            if state.app.keymap.is_macos() {
-                "⌘V"
-            } else {
-                "Ctrl+Shift+V"
-            },
-        ),
-        (
-            "Clear Screen",
-            if state.app.keymap.is_macos() {
-                "⌘K"
-            } else {
-                "Ctrl+L"
-            },
-        ),
-    ];
-    let mut fixed_rows = col().w_full().gap(4.0);
-    for (lbl, sc) in fixed_shortcuts {
-        fixed_rows = fixed_rows.child(
-            row()
-                .w_full()
-                .px(8.0)
-                .py(4.0)
-                .center_y()
-                .child(
-                    text(lbl)
-                        .font(TextStyle::new(12.0, 450.0))
-                        .color(t.text_secondary),
-                )
-                .child(spacer())
-                .child(
-                    text(sc)
-                        .font(TextStyle::new(11.0, 550.0).family(Family::Mono))
-                        .color(t.text_muted),
-                ),
-        );
-    }
-    page = page.child(section_card("Can't be changed here", t, fixed_rows));
-
     page = page.child(section_card(
         &format!("Pending Requests ({})", rs.pending_requests.len()),
         t,
@@ -1472,63 +1460,6 @@ fn build_remote_section(state: &UiState) -> El {
             );
         }
     }
-    let fixed_shortcuts = [
-        (
-            "Quit Agent Command",
-            if state.app.keymap.is_macos() {
-                "⌘Q"
-            } else {
-                "Ctrl+Q"
-            },
-        ),
-        (
-            "Copy",
-            if state.app.keymap.is_macos() {
-                "⌘C"
-            } else {
-                "Ctrl+Shift+C"
-            },
-        ),
-        (
-            "Paste",
-            if state.app.keymap.is_macos() {
-                "⌘V"
-            } else {
-                "Ctrl+Shift+V"
-            },
-        ),
-        (
-            "Clear Screen",
-            if state.app.keymap.is_macos() {
-                "⌘K"
-            } else {
-                "Ctrl+L"
-            },
-        ),
-    ];
-    let mut fixed_rows = col().w_full().gap(4.0);
-    for (lbl, sc) in fixed_shortcuts {
-        fixed_rows = fixed_rows.child(
-            row()
-                .w_full()
-                .px(8.0)
-                .py(4.0)
-                .center_y()
-                .child(
-                    text(lbl)
-                        .font(TextStyle::new(12.0, 450.0))
-                        .color(t.text_secondary),
-                )
-                .child(spacer())
-                .child(
-                    text(sc)
-                        .font(TextStyle::new(11.0, 550.0).family(Family::Mono))
-                        .color(t.text_muted),
-                ),
-        );
-    }
-    page = page.child(section_card("Can't be changed here", t, fixed_rows));
-
     page = page.child(section_card(
         "Authorized & Connected Clients",
         t,
@@ -1572,6 +1503,16 @@ fn build_remote_section(state: &UiState) -> El {
                 ui.refresh_tailscale_peers();
             })),
     );
+    if ts_enabled {
+        ts_col = ts_col.child(row().w_full().gap(6.0).child(spacer()).child(action_btn(
+            "ts-logout-btn",
+            "Sign out",
+            t,
+            |ui| {
+                ui.logout_tailscale();
+            },
+        )));
+    }
     for peer in &rs.tailscale_peers {
         let p_machine = peer.machine.clone();
         let p_name = peer.name.clone();
@@ -1606,66 +1547,10 @@ fn build_remote_section(state: &UiState) -> El {
                         "Add Host"
                     },
                     t,
-                    move |ui| ui.add_tailscale_peer(&p_machine, &p_name),
+                    move |ui| ui.add_tailscale_peer(&p_name, &p_machine),
                 )),
         );
     }
-    let fixed_shortcuts = [
-        (
-            "Quit Agent Command",
-            if state.app.keymap.is_macos() {
-                "⌘Q"
-            } else {
-                "Ctrl+Q"
-            },
-        ),
-        (
-            "Copy",
-            if state.app.keymap.is_macos() {
-                "⌘C"
-            } else {
-                "Ctrl+Shift+C"
-            },
-        ),
-        (
-            "Paste",
-            if state.app.keymap.is_macos() {
-                "⌘V"
-            } else {
-                "Ctrl+Shift+V"
-            },
-        ),
-        (
-            "Clear Screen",
-            if state.app.keymap.is_macos() {
-                "⌘K"
-            } else {
-                "Ctrl+L"
-            },
-        ),
-    ];
-    let mut fixed_rows = col().w_full().gap(4.0);
-    for (lbl, sc) in fixed_shortcuts {
-        fixed_rows = fixed_rows.child(
-            row()
-                .w_full()
-                .px(8.0)
-                .py(4.0)
-                .center_y()
-                .child(
-                    text(lbl)
-                        .font(TextStyle::new(12.0, 450.0))
-                        .color(t.text_secondary),
-                )
-                .child(spacer())
-                .child(
-                    text(sc)
-                        .font(TextStyle::new(11.0, 550.0).family(Family::Mono))
-                        .color(t.text_muted),
-                ),
-        );
-    }
-    page = page.child(section_card("Can't be changed here", t, fixed_rows));
 
     page = page.child(section_card("Tailscale", t, ts_col));
 
@@ -1740,6 +1625,26 @@ fn build_remote_section(state: &UiState) -> El {
                                 .on_edit(|ui: &mut UiState| &mut ui.remote_host_addr_edit),
                         ),
                 )
+                .child(
+                    el().grow(1.0)
+                        .min_w(0.0)
+                        .px(8.0)
+                        .py(5.0)
+                        .radius(5.0)
+                        .fill(t.surface)
+                        .border(1.0, t.border_subtle)
+                        .child(
+                            text_input(&state.remote_host_fp_edit, TextStyle::new(11.5, 450.0))
+                                .key("rem-new-fp")
+                                .label("Remote host fingerprint")
+                                .w_full()
+                                .single_line()
+                                .placeholder("SHA-256 fingerprint", t.text_muted)
+                                .color(t.text_primary)
+                                .caret(t.accent, t.selected)
+                                .on_edit(|ui: &mut UiState| &mut ui.remote_host_fp_edit),
+                        ),
+                )
                 .child(action_btn("rem-save-host", "Add", t, |ui| {
                     ui.submit_add_remote_host();
                 })),
@@ -1804,63 +1709,6 @@ fn build_remote_section(state: &UiState) -> El {
                 )),
         );
     }
-
-    let fixed_shortcuts = [
-        (
-            "Quit Agent Command",
-            if state.app.keymap.is_macos() {
-                "⌘Q"
-            } else {
-                "Ctrl+Q"
-            },
-        ),
-        (
-            "Copy",
-            if state.app.keymap.is_macos() {
-                "⌘C"
-            } else {
-                "Ctrl+Shift+C"
-            },
-        ),
-        (
-            "Paste",
-            if state.app.keymap.is_macos() {
-                "⌘V"
-            } else {
-                "Ctrl+Shift+V"
-            },
-        ),
-        (
-            "Clear Screen",
-            if state.app.keymap.is_macos() {
-                "⌘K"
-            } else {
-                "Ctrl+L"
-            },
-        ),
-    ];
-    let mut fixed_rows = col().w_full().gap(4.0);
-    for (lbl, sc) in fixed_shortcuts {
-        fixed_rows = fixed_rows.child(
-            row()
-                .w_full()
-                .px(8.0)
-                .py(4.0)
-                .center_y()
-                .child(
-                    text(lbl)
-                        .font(TextStyle::new(12.0, 450.0))
-                        .color(t.text_secondary),
-                )
-                .child(spacer())
-                .child(
-                    text(sc)
-                        .font(TextStyle::new(11.0, 550.0).family(Family::Mono))
-                        .color(t.text_muted),
-                ),
-        );
-    }
-    page = page.child(section_card("Can't be changed here", t, fixed_rows));
 
     page.child(section_card("Known Hosts", t, hosts_col))
 }
@@ -1984,63 +1832,6 @@ fn build_keyboard_section(state: &UiState) -> El {
 
     if let Some(clash) = &state.app.shortcuts.clash {
         let names: Vec<&str> = clash.others.iter().map(|a| a.label()).collect();
-        let fixed_shortcuts = [
-            (
-                "Quit Agent Command",
-                if state.app.keymap.is_macos() {
-                    "⌘Q"
-                } else {
-                    "Ctrl+Q"
-                },
-            ),
-            (
-                "Copy",
-                if state.app.keymap.is_macos() {
-                    "⌘C"
-                } else {
-                    "Ctrl+Shift+C"
-                },
-            ),
-            (
-                "Paste",
-                if state.app.keymap.is_macos() {
-                    "⌘V"
-                } else {
-                    "Ctrl+Shift+V"
-                },
-            ),
-            (
-                "Clear Screen",
-                if state.app.keymap.is_macos() {
-                    "⌘K"
-                } else {
-                    "Ctrl+L"
-                },
-            ),
-        ];
-        let mut fixed_rows = col().w_full().gap(4.0);
-        for (lbl, sc) in fixed_shortcuts {
-            fixed_rows = fixed_rows.child(
-                row()
-                    .w_full()
-                    .px(8.0)
-                    .py(4.0)
-                    .center_y()
-                    .child(
-                        text(lbl)
-                            .font(TextStyle::new(12.0, 450.0))
-                            .color(t.text_secondary),
-                    )
-                    .child(spacer())
-                    .child(
-                        text(sc)
-                            .font(TextStyle::new(11.0, 550.0).family(Family::Mono))
-                            .color(t.text_muted),
-                    ),
-            );
-        }
-        page = page.child(section_card("Can't be changed here", t, fixed_rows));
-
         page = page.child(
             row()
                 .key("shortcuts-clash-banner")
@@ -2157,63 +1948,6 @@ fn build_keyboard_section(state: &UiState) -> El {
             }
             rows = rows.child(r);
         }
-        let fixed_shortcuts = [
-            (
-                "Quit Agent Command",
-                if state.app.keymap.is_macos() {
-                    "⌘Q"
-                } else {
-                    "Ctrl+Q"
-                },
-            ),
-            (
-                "Copy",
-                if state.app.keymap.is_macos() {
-                    "⌘C"
-                } else {
-                    "Ctrl+Shift+C"
-                },
-            ),
-            (
-                "Paste",
-                if state.app.keymap.is_macos() {
-                    "⌘V"
-                } else {
-                    "Ctrl+Shift+V"
-                },
-            ),
-            (
-                "Clear Screen",
-                if state.app.keymap.is_macos() {
-                    "⌘K"
-                } else {
-                    "Ctrl+L"
-                },
-            ),
-        ];
-        let mut fixed_rows = col().w_full().gap(4.0);
-        for (lbl, sc) in fixed_shortcuts {
-            fixed_rows = fixed_rows.child(
-                row()
-                    .w_full()
-                    .px(8.0)
-                    .py(4.0)
-                    .center_y()
-                    .child(
-                        text(lbl)
-                            .font(TextStyle::new(12.0, 450.0))
-                            .color(t.text_secondary),
-                    )
-                    .child(spacer())
-                    .child(
-                        text(sc)
-                            .font(TextStyle::new(11.0, 550.0).family(Family::Mono))
-                            .color(t.text_muted),
-                    ),
-            );
-        }
-        page = page.child(section_card("Can't be changed here", t, fixed_rows));
-
         page = page.child(section_card(sec.title(), t, rows));
     }
 
@@ -2348,7 +2082,7 @@ fn build_editor_section(state: &UiState) -> El {
                 "set-editor-cmd",
                 "Custom command",
                 &state.settings_editor_cmd_edit,
-                "e.g. code {path} (placeholders: {path}, {file}, {line})",
+                "e.g. code {dir} (placeholders: {dir}, {file}, {line}, {col})",
                 t,
                 |ui| &mut ui.settings_editor_cmd_edit,
                 |ui| {

@@ -383,6 +383,7 @@ pub fn build_reply_popup(state: &UiState) -> El {
                     .cursor(Cursor::Pointer)
                     .on_press(move |ui: &mut UiState| {
                         ui.app.popup.queue_index = q_idx;
+                        ui.sync_popup_draft_editor();
                     })
                     .child(
                         text(q_name)

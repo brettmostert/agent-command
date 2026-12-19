@@ -215,8 +215,9 @@ fn handle_key_preview(ui: &mut UiState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
                 && !ev.mods.alt
                 && matches!(ev.key, Key::Down | Key::Up)
             {
-                let entries = acmd_core::visible_inbox_items(
+                let entries = acmd_core::visible_inbox_items_with_history(
                     ui.app.snapshot.as_ref(),
+                    &ui.inbox_history,
                     &ui.app.inbox,
                     &ui.app.prefs.muted_sessions,
                     &ui.app.prefs.muted_groups,
@@ -236,6 +237,69 @@ fn handle_key_preview(ui: &mut UiState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
                     ui.select_inbox_item(entries[next].item.id);
                 }
                 return true;
+            }
+            // Quick-action keys when reply composer is empty / unfocused (`1-9`, `u`, `d`, `g`, `x`).
+            if !ev.mods.cmd
+                && !ev.mods.ctrl
+                && !ev.mods.alt
+                && ui.inbox_reply_edit.text.is_empty()
+                && let Key::Text(ref ch) = ev.key
+                && let Some(sel_id) = ui.app.inbox.selected_id
+            {
+                match ch.as_str() {
+                    "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" => {
+                        if let Ok(num) = ch.parse::<i64>() {
+                            let entries = acmd_core::visible_inbox_items_with_history(
+                                ui.app.snapshot.as_ref(),
+                                &ui.inbox_history,
+                                &ui.app.inbox,
+                                &ui.app.prefs.muted_sessions,
+                                &ui.app.prefs.muted_groups,
+                            );
+                            if entries.iter().any(|e| {
+                                e.item.id == sel_id
+                                    && e.item
+                                        .options
+                                        .as_deref()
+                                        .is_some_and(|opts| (num as usize) <= opts.len())
+                            }) {
+                                ui.answer_inbox_option(sel_id, num);
+                                return true;
+                            }
+                        }
+                    }
+                    "u" => {
+                        ui.toggle_inbox_item_read(sel_id);
+                        return true;
+                    }
+                    "d" => {
+                        ui.dismiss_inbox_item(sel_id);
+                        return true;
+                    }
+                    "x" => {
+                        ui.app.inbox.toggle_mark(sel_id);
+                        return true;
+                    }
+                    "g" => {
+                        let entries = acmd_core::visible_inbox_items_with_history(
+                            ui.app.snapshot.as_ref(),
+                            &ui.inbox_history,
+                            &ui.app.inbox,
+                            &ui.app.prefs.muted_sessions,
+                            &ui.app.prefs.muted_groups,
+                        );
+                        if let Some(sid) = entries
+                            .iter()
+                            .find(|e| e.item.id == sel_id)
+                            .map(|e| e.item.session_id.clone())
+                        {
+                            ui.close_overlay();
+                            ui.select_session(&sid);
+                            return true;
+                        }
+                    }
+                    _ => {}
+                }
             }
         }
         ActiveOverlay::ReplyPopup => {
@@ -284,9 +348,9 @@ fn handle_key_preview(ui: &mut UiState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
         ActiveOverlay::None => {}
     }
 
-    // Intercept global app shortcuts before focused controls (such as terminals or search fields).
+    // Intercept global/app/pane/goto shortcuts before focused controls (ignoring modal-scoped Edit/List/Inbox/Scheduled keys).
     if let Some(combo) = key_event_to_combo(ev)
-        && let Some(action) = ui.app.keymap.lookup(&combo)
+        && let Some(action) = ui.app.keymap.lookup_global(&combo)
     {
         ui.execute_action(action);
         return true;
@@ -465,7 +529,16 @@ fn main() {
     // Register bundled JetBrains Mono alongside Rune's built-in Inter UI font.
     drop(rune::text::add_static_font(JETBRAINS_MONO_TTF));
 
-    let demo_flag = std::env::args().any(|a| a == "--demo");
+    let args: Vec<String> = std::env::args().collect();
+    let demo_flag = args.iter().any(|a| a == "--demo");
+    let initial_session: Option<String> = args
+        .windows(2)
+        .find(|w| w[0] == "--session")
+        .map(|w| w[1].clone())
+        .or_else(|| {
+            args.iter()
+                .find_map(|a| a.strip_prefix("--session=").map(ToString::to_string))
+        });
     let identity = ClientIdentity::load_or_create(&paths.client_id_file());
     let socket = paths.socket();
     let client = Arc::new(DaemonClient::new(
@@ -484,6 +557,7 @@ fn main() {
     let client_init = Arc::clone(&client);
     let app = App::new_with(spec, move || {
         let mut ui = UiState::new(Some(paths_init), Some(client_init), None);
+        ui.pending_open_session = initial_session;
         if demo_flag {
             ui.seed_demo_state();
         }
@@ -523,6 +597,7 @@ fn main() {
                             ui.app.connection = ConnectionState::Connected {
                                 daemon_version: ver,
                             };
+                            ui.sync_keymap_to_daemon();
                             ui.load_layout_from_daemon();
                             ui.flush_presence_if_due();
                         });

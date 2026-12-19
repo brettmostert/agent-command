@@ -1,7 +1,10 @@
 //! Full-window Inbox view (3-pane Columns and Stacked layouts, Markdown reader,
 //! numbered quick answers, persisted per-session drafts, multi-mark, mute, and Read Aloud).
 
-use acmd_core::{InboxEntry, InboxFilter, InboxLayout, status_symbol, visible_inbox_items};
+use acmd_core::{
+    InboxEntry, InboxFilter, InboxLayout, is_item_answerable, status_symbol,
+    visible_inbox_items_with_history,
+};
 use rune::tok::{Family, TextStyle};
 use rune::{Cursor, El, ScrollSpec, col, el, row, spacer, text, text_input};
 
@@ -12,8 +15,9 @@ use crate::state::UiState;
 #[must_use]
 pub fn build_inbox_view(state: &UiState) -> El {
     let t = state.ui_theme;
-    let entries = visible_inbox_items(
+    let entries = visible_inbox_items_with_history(
         state.app.snapshot.as_ref(),
+        &state.inbox_history,
         &state.app.inbox,
         &state.app.prefs.muted_sessions,
         &state.app.prefs.muted_groups,
@@ -420,14 +424,17 @@ fn build_message_list(state: &UiState, entries: &[InboxEntry], selected_id: Opti
         list = list.child(card);
     }
 
-    if entries.len() >= state.app.inbox.page_limit {
+    if !state.inbox_history_cursor.is_empty() || entries.len() >= state.app.inbox.page_limit {
         list = list.child(action_btn(
             "inbox-load-more",
             "Load more…".to_string(),
             t.surface,
             t.hover,
             t.text_secondary,
-            |ui: &mut UiState| ui.app.inbox.load_more(),
+            |ui: &mut UiState| {
+                ui.app.inbox.load_more();
+                ui.load_inbox_history(true);
+            },
         ));
     }
 
@@ -645,23 +652,19 @@ fn build_reader_pane(state: &UiState, selected: Option<&InboxEntry>) -> El {
             move |ui: &mut UiState| ui.submit_inbox_reply(item_id),
         ));
 
-    let answerable = acmd_core::is_item_open(&entry.item)
-        && !matches!(
-            entry.session_status.as_str(),
-            "finished" | "stopped" | "exited"
-        );
-    if !answerable {
-        let reason = if !acmd_core::is_item_open(&entry.item) {
-            "This message has already been handled."
-        } else {
-            "Session is not running — open it to resume."
-        };
+    let answer_check = is_item_answerable(entry);
+    let has_options = entry
+        .item
+        .options
+        .as_deref()
+        .is_some_and(|opts| !opts.is_empty());
+    if let Err(reason) = answer_check {
         composer_area = composer_area.child(
             text(reason)
                 .font(TextStyle::new(11.5, 450.0))
                 .color(t.text_muted),
         );
-    } else {
+    } else if !has_options {
         composer_area = composer_area
             .child(
                 el().w_full()

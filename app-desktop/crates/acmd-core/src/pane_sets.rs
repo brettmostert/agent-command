@@ -94,6 +94,20 @@ impl PaneSets {
         None
     }
 
+    /// Prunes sessions not in `keep` (e.g. deleted or archived) from all pane trees.
+    pub fn keep_sessions(&mut self, keep: &BTreeSet<String>) {
+        self.current.keep_sessions(keep);
+        for tree in self.by_set.values_mut() {
+            tree.keep_sessions(keep);
+        }
+        if let Some(sbs) = &mut self.side_by_side {
+            sbs.keep_sessions(keep);
+            if sbs.visible_sessions().len() <= 1 {
+                self.side_by_side = None;
+            }
+        }
+    }
+
     /// Sessions belonging to a set whose pane is currently hidden/closed.
     #[must_use]
     pub fn closed_sessions(&self) -> BTreeSet<String> {

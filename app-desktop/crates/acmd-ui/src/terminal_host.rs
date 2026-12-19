@@ -7,7 +7,6 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
 
@@ -221,14 +220,6 @@ pub enum TerminalUpdate {
     Disconnected(String),
 }
 
-fn pack_size(cols: u16, rows: u16) -> u32 {
-    (u32::from(cols) << 16) | u32::from(rows)
-}
-
-fn unpack_size(packed: u32) -> (u16, u16) {
-    ((packed >> 16) as u16, (packed & 0xffff) as u16)
-}
-
 fn run_host_worker<F>(
     session_id: String,
     host_socket: PathBuf,
@@ -239,8 +230,16 @@ fn run_host_worker<F>(
 ) where
     F: Fn(String, TerminalUpdate) + Send + Sync + 'static,
 {
-    let mut reader = match HostClient::attach(&host_socket, initial_rows, initial_cols, MODE_STREAM)
-    {
+    // Retry briefly while a newly created session host creates its socket (matching hostWait).
+    let mut reader_res = HostClient::attach(&host_socket, initial_rows, initial_cols, MODE_STREAM);
+    for _ in 0..40 {
+        if reader_res.is_ok() {
+            break;
+        }
+        thread::sleep(std::time::Duration::from_millis(50));
+        reader_res = HostClient::attach(&host_socket, initial_rows, initial_cols, MODE_STREAM);
+    }
+    let mut reader = match reader_res {
         Ok(client) => client,
         Err(err) => {
             notify(
@@ -264,8 +263,39 @@ fn run_host_worker<F>(
 
     notify(session_id.clone(), TerminalUpdate::Connected);
 
-    let desired_size = Arc::new(AtomicU32::new(pack_size(initial_cols, initial_rows)));
-    let writer_size = Arc::clone(&desired_size);
+    let terminal = match Terminal::new(initial_cols, initial_rows) {
+        Ok(t) => t,
+        Err(err) => {
+            notify(
+                session_id,
+                TerminalUpdate::Disconnected(format!("terminal init failed: {err}")),
+            );
+            drop(reader.detach());
+            return;
+        }
+    };
+
+    let render_state = match RenderState::new() {
+        Ok(rs) => rs,
+        Err(err) => {
+            notify(
+                session_id,
+                TerminalUpdate::Disconnected(format!("render state init failed: {err}")),
+            );
+            drop(reader.detach());
+            return;
+        }
+    };
+
+    let vt = Arc::new(std::sync::Mutex::new((
+        terminal,
+        render_state,
+        initial_cols,
+        initial_rows,
+    )));
+    let vt_writer = Arc::clone(&vt);
+    let sid_writer = session_id.clone();
+    let notify_writer = Arc::clone(&notify);
 
     let writer_thread = thread::spawn(move || {
         while let Ok(cmd) = rx.recv() {
@@ -276,9 +306,19 @@ fn run_host_worker<F>(
                     }
                 }
                 TerminalCmd::Resize { cols, rows } => {
-                    writer_size.store(pack_size(cols, rows), Ordering::Relaxed);
                     if writer.send_resize(rows, cols).is_err() {
                         break;
+                    }
+                    let mut guard = vt_writer.lock().unwrap_or_else(|e| e.into_inner());
+                    if guard.2 != cols || guard.3 != rows {
+                        drop(guard.0.resize(cols, rows));
+                        guard.2 = cols;
+                        guard.3 = rows;
+                        let (ref term, ref mut rs, _, _) = *guard;
+                        if let Ok(snap) = rs.capture(term) {
+                            drop(guard);
+                            notify_writer(sid_writer.clone(), TerminalUpdate::Frame(snap));
+                        }
                     }
                 }
                 TerminalCmd::Detach => {
@@ -289,34 +329,6 @@ fn run_host_worker<F>(
         }
     });
 
-    let mut terminal = match Terminal::new(initial_cols, initial_rows) {
-        Ok(t) => t,
-        Err(err) => {
-            notify(
-                session_id,
-                TerminalUpdate::Disconnected(format!("terminal init failed: {err}")),
-            );
-            drop(reader.detach());
-            drop(writer_thread.join());
-            return;
-        }
-    };
-
-    let mut render_state = match RenderState::new() {
-        Ok(rs) => rs,
-        Err(err) => {
-            notify(
-                session_id,
-                TerminalUpdate::Disconnected(format!("render state init failed: {err}")),
-            );
-            drop(reader.detach());
-            drop(writer_thread.join());
-            return;
-        }
-    };
-
-    let mut current_cols = initial_cols;
-    let mut current_rows = initial_rows;
     let mut buf = [0u8; 32 * 1024];
 
     loop {
@@ -329,14 +341,13 @@ fn run_host_worker<F>(
                 break;
             }
             Ok(n) => {
-                let (want_cols, want_rows) = unpack_size(desired_size.load(Ordering::Relaxed));
-                if want_cols != current_cols || want_rows != current_rows {
-                    drop(terminal.resize(want_cols, want_rows));
-                    current_cols = want_cols;
-                    current_rows = want_rows;
-                }
-                terminal.write(&buf[..n]);
-                if let Ok(snap) = render_state.capture(&terminal) {
+                let snap = {
+                    let mut guard = vt.lock().unwrap_or_else(|e| e.into_inner());
+                    guard.0.write(&buf[..n]);
+                    let (ref term, ref mut rs, _, _) = *guard;
+                    rs.capture(term).ok()
+                };
+                if let Some(snap) = snap {
                     notify(session_id.clone(), TerminalUpdate::Frame(snap));
                 }
             }

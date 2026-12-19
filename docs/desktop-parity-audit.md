@@ -92,3 +92,25 @@ Stylistic differences are fine; labels, icons, buttons, wire contracts, and func
   - *Release Notes:* load bundled `release-notes.json` at launch, auto-popup on version bump, `"NEW IN THIS VERSION"` / `"EARLIER VERSIONS"` headers, `BREAKING` badge + `"What to expect"`, clickable PR/version links, `scope:` prefix, `"Don't show again"` + `"Close"`.
   - *Report:* auto-copy full body to clipboard when `page.cut == true`, `Cancel` button, `⌘↩` submit, privacy notice, `"Include the last 200 lines of the daemon log"`, `"Continue on GitHub"`, multi-line return support.
   - *Tray:* add `Scheduled Jobs`, `New Session…`, `Settings…`, `Keyboard Shortcuts`, `Reply Popup` on/off toggle, live tray show/hide.
+
+---
+
+## Tier 4 — Post-Audit Verification (`v0.130.0` Parity Sweep)
+
+All Tier 1–3 items and `v0.130.0` features were audited file-by-file against the native macOS Swift app (`app/Sources/AgentCommand/`) and verified with `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, and all 16 headless Rune scenes (0 layout warnings):
+
+- **Changes panel (`v0.129.0` + `v0.130.0`):** unified branch+uncommitted diff view with Flat/Folders tree, yellow uncommitted dots & 3px left diff stripe, worktree switcher dropdown (`Diff.worktrees`, `DiffRequest.worktree`, `ExplainRequest.worktree`), per-line row layout so wrapped diff lines never misalign, `Copy` path button, error display, generation guard against stale responses, and `explain` capability gating.
+- **Wire contracts:** aligned `session.rename`, `session.archive`, `session.purge`, `ClearArchive`, `folders.list`, `remote.new`, `remote.scope`, `remote.revoke`, `remote.hosts.add` (with fingerprint), `remote.tailscale.enable` / `remote.tailscale.logout`, `job.save` / `job.check` (visual schedule form + `Once` date split + preserved `settings`), `speech.install` on voice change, `session.list` (`resumable: true, archived: true`), and `keys.set` (`{sections, fixed}` format for `acmd keys`).
+- **Sidebar, panes & terminal:** `SidebarOptions` & custom keybindings persisted in `DesktopPrefs`; pane sets prune gone sessions on snapshot; clicking any pane syncs `selected_session`, presence, `session.seen`, and Changes; split divider drag clamped to `0.1..=0.9`; terminal attach retries for 2s on startup race and resizes VT immediately; paste avoids raw bracketed-paste escapes when the app didn't enable mode 2004; status dot colors match macOS (`busy`/`starting` yellow, `waiting` blue, `done`/`running` green, `paused`/`finished` dimmed).
+- **Inbox, Reply Popup, Settings & Upkeep:** Inbox merges live queue + daemon history with `"Load more…"` pagination, chronological Session thread order, `is_item_answerable` gating, and quick keys (`1–9`, `u`, `d`, `g`, `x`); Reply Popup syncs drafts on queue click; Settings removes duplicate fixed-key blocks, sends `""` for Silent sound, adds Harness kind (`Claude`/`Antigravity`), Edit, No Default, and Tailscale Sign Out; Scheduled Jobs keeps loaded prompt file editable; Onboarding applies wake checkbox on Set Up; tray show/hide updates live; Windows autostart writes `HKCU\...\Run`; `--session <id>` CLI arg opens a session directly.
+- **Shortcuts:** wired `⌘Q` Quit, `EditBold`/`EditItalic`/`EditCode`/`EditTogglePreview`, `ListMarkSession`/`ListClearMarks`, `InboxNext`/`InboxPrev`/`InboxDismiss`/`InboxToggleRead`, `ScheduledNewJob`/`ScheduledRunNow`, and split global vs editor-local lookup so `⌘B`/`⌘I`/`⌘E` don't hijack text editing.
+
+### Remaining Rune / Platform Limits (Tracked for Phase 7 / Follow-ups)
+
+These are real toolkit or platform limits (not omissions) documented honestly for Phase 7:
+1. **Separate OS windows / non-activating floating panels:** Rune currently runs a single main window; Inbox, Reply Popup, Settings, Scheduled Jobs, and Report render as full-featured modal/panel overlays rather than independent OS windows (`NSPanel` floating over fullscreen apps).
+2. **Global OS hotkeys (`RegisterHotKey` / `CGEventTap`):** shortcuts work while the app window is focused; system-wide hotkeys while backgrounded require a platform hotkey crate in Phase 7.
+3. **Native OS menu bar (`NSMenu` / `Win32 HMENU`):** all commands are reachable via the Command Palette (`⇧⌘P`), toolbar buttons, tray menu, and keyboard shortcuts; native OS menu bar integration awaits Rune window-menu hooks.
+4. **Terminal mouse text selection & scrollback mouse-wheel:** `libghostty-vt` renders the live screen, keyboard navigation, and clipboard copy/paste (`⌘C`/`⌘V`), while Rune's custom draw surface does not yet expose drag-select cell highlights or scrollback viewport dragging.
+5. **macOS-only Speech Engine (`acmd-speech`):** Read Aloud works on macOS via the daemon's `acmd-speech` helper; Windows and Linux cleanly hide or note unsupported speech until a cross-platform TTS engine is added.
+

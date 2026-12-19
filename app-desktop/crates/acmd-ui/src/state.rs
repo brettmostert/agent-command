@@ -8,11 +8,11 @@ use std::time::{Duration, Instant};
 
 use acmd_core::{
     AcmdUpgradeState, ActiveOverlay, AppState, ConfirmDialog, ConnectionState, DesktopPrefs,
-    FocusDirection, HEALTH_ACMD_OLDER, HEALTH_SETUP_REFRESH, HostFilter, InboxFilter,
-    KeyAction, KeyCombo, PaletteCommand, PaletteContext, PaletteItem, PopupOpens, PopupStyle,
-    ReleaseChange, ReleaseEntry, ReportDraft, ReportKind, SettingsSection, SidebarSort,
-    SidebarViewMode, SplitDirection, TranscriptState, filter_palette, is_agent_session,
-    next_inbox_selection, visible_inbox_items,
+    FocusDirection, HEALTH_ACMD_OLDER, HEALTH_SETUP_REFRESH, HostFilter, InboxFilter, KeyAction,
+    KeyCombo, PaletteCommand, PaletteContext, PaletteItem, PopupOpens, PopupStyle, ReleaseChange,
+    ReleaseEntry, ReportDraft, ReportKind, SettingsSection, SidebarSort, SidebarViewMode,
+    SplitDirection, TranscriptState, filter_palette, is_agent_session, next_inbox_selection,
+    visible_inbox_items,
 };
 use acmd_ipc::{DaemonClient, Paths};
 use acmd_platform::{
@@ -78,14 +78,18 @@ pub struct UiState {
     pub harness_cmd_edit: TextEdit,
     pub harness_args_edit: TextEdit,
     pub harness_config_edit: TextEdit,
+    pub harness_kind: String,
     pub editing_harness_id: Option<String>,
     pub harness_form_open: bool,
     pub remote_host_name_edit: TextEdit,
     pub remote_host_addr_edit: TextEdit,
+    pub remote_host_fp_edit: TextEdit,
     pub remote_browser_search_edit: TextEdit,
     pub shortcuts_search_edit: TextEdit,
     pub report_title_edit: TextEdit,
     pub report_desc_edit: TextEdit,
+    pub onboarding_wake_requested: bool,
+    pub pending_open_session: Option<String>,
     pub status_warnings_open: bool,
     pub status_popup_menu_open: bool,
     pub sidebar_focused: bool,
@@ -174,14 +178,18 @@ impl UiState {
             harness_cmd_edit: TextEdit::default(),
             harness_args_edit: TextEdit::default(),
             harness_config_edit: TextEdit::default(),
+            harness_kind: "claude".to_string(),
             editing_harness_id: None,
             harness_form_open: false,
             remote_host_name_edit: TextEdit::default(),
             remote_host_addr_edit: TextEdit::default(),
+            remote_host_fp_edit: TextEdit::default(),
             remote_browser_search_edit: TextEdit::default(),
             shortcuts_search_edit: TextEdit::default(),
             report_title_edit: TextEdit::default(),
             report_desc_edit: TextEdit::default(),
+            onboarding_wake_requested: false,
+            pending_open_session: None,
             status_warnings_open: false,
             status_popup_menu_open: false,
             sidebar_focused: false,
@@ -221,16 +229,18 @@ impl UiState {
     }
 
     /// Saves current preferences to `<configDir>/desktop-ui.json`.
-    pub fn save_prefs(&self) {
+    pub fn save_prefs(&mut self) {
         if self.demo_mode {
             return;
         }
+        self.app.prefs.sidebar_options = self.app.sidebar.clone();
+        self.app.prefs.keybindings = self.app.keymap.to_prefs_map();
         if let Some(paths) = &self.paths {
             drop(self.app.prefs.save(&paths.desktop_prefs()));
         }
     }
 
-    /// Applies a theme palette immediately and optionally persists it to preferences.
+    /// Applies a theme palette immediately and optionally persists it to preferences and `ghostty.conf`.
     pub fn apply_theme(&mut self, name: &str, persist: bool) {
         let palette = load_palette_by_name(name);
         self.ui_theme = UiTheme::from_palette(&palette);
@@ -238,6 +248,10 @@ impl UiState {
         self.app.prefs.theme_name = Some(name.to_string());
         if persist {
             self.save_prefs();
+            if let Some(paths) = &self.paths {
+                let conf = paths.config_dir.join("ghostty.conf");
+                drop(acmd_vt::write_configured_key(&conf, "theme", Some(name)));
+            }
         }
     }
 
@@ -488,6 +502,8 @@ impl UiState {
         let badge_count = self.app.attention_badge_count();
         let popup_open = self.app.popup.open;
         let popup = &self.app.popup;
+        let window_focused = self.window_focused;
+        let visible_panes: Vec<String> = self.app.panes.shown().visible_sessions();
         let muted_sessions = &self.app.prefs.muted_sessions;
         let muted_groups = &self.app.prefs.muted_groups;
 
@@ -498,8 +514,18 @@ impl UiState {
             popup_open,
             muted_sessions,
             muted_groups,
-            |sid| popup.suppresses_banner(sid, Some(snap)),
+            |sid| {
+                (window_focused && visible_panes.iter().any(|v| v == sid))
+                    || popup.suppresses_banner(sid, Some(snap))
+            },
         );
+
+        if let Some(pending) = self.pending_open_session.clone()
+            && self.session(&pending).is_some()
+        {
+            self.pending_open_session = None;
+            self.select_session(&pending);
+        }
 
         self.consider_health_background_actions();
     }
@@ -721,6 +747,10 @@ impl UiState {
                 if let Some(s) = value.as_str() {
                     v.speech_voice = s.to_string();
                     self.app.speech.state.voice = Some(s.to_string());
+                    if self.app.speech.is_enabled() {
+                        self.app.speech.state.installed = false;
+                        self.send_daemon_op("speech.install", json!({}));
+                    }
                 }
             }
             "speech.speed" => {
@@ -798,10 +828,16 @@ impl UiState {
         self.save_prefs();
     }
 
-    /// Toggles system tray / menu bar visibility preference.
+    /// Toggles system tray / menu bar visibility preference and updates the live tray immediately.
     pub fn toggle_tray_enabled(&mut self) {
         self.app.prefs.tray_enabled = !self.app.prefs.tray_enabled;
         self.save_prefs();
+        if self.app.prefs.tray_enabled {
+            self.bridge.ensure_tray();
+            self.sync_platform_surfaces();
+        } else {
+            self.bridge.destroy_tray();
+        }
     }
 
     /// Toggles automatic Release Notes popup after updates.
@@ -927,7 +963,7 @@ impl UiState {
     pub fn set_remote_client_scope(&mut self, fingerprint: &str, scope: &str) {
         self.send_daemon_op(
             "remote.scope",
-            json!({ "fingerprint": fingerprint, "scope": scope }),
+            json!({ "client": fingerprint, "scope": scope }),
         );
         if self.demo_mode
             && let Some(c) = self
@@ -938,21 +974,25 @@ impl UiState {
                 .find(|c| c.fingerprint == fingerprint)
         {
             c.scope = Some(scope.to_string());
+        } else {
+            self.refresh_remote_settings();
         }
     }
 
     /// Revokes an authorized Remote client certificate.
     pub fn revoke_remote_client(&mut self, fingerprint: &str) {
-        self.send_daemon_op("remote.revoke", json!({ "fingerprint": fingerprint }));
+        self.send_daemon_op("remote.revoke", json!({ "client": fingerprint }));
         if self.demo_mode {
             self.app
                 .remote_settings
                 .authorized_clients
                 .retain(|c| c.fingerprint != fingerprint);
+        } else {
+            self.refresh_remote_settings();
         }
     }
 
-    /// Enables or logs out Tailscale integration.
+    /// Enables or disables Tailscale integration (without logging out).
     pub fn toggle_tailscale(&mut self) {
         let enabled = self
             .app
@@ -960,11 +1000,7 @@ impl UiState {
             .as_ref()
             .and_then(|s| s.tailscale.as_ref())
             .is_some_and(|t| t.enabled);
-        if enabled {
-            self.send_daemon_op("remote.tailscale.logout", json!({}));
-        } else {
-            self.send_daemon_op("remote.tailscale.enable", json!({ "enabled": true }));
-        }
+        self.send_daemon_op("remote.tailscale.enable", json!({ "enabled": !enabled }));
         if self.demo_mode
             && let Some(snap) = &mut self.app.snapshot
             && let Some(ts) = &mut snap.tailscale
@@ -975,7 +1011,15 @@ impl UiState {
             } else {
                 "Stopped".to_string()
             };
+        } else {
+            self.refresh_remote_settings();
         }
+    }
+
+    /// Signs out of Tailscale explicitly.
+    pub fn logout_tailscale(&mut self) {
+        self.send_daemon_op("remote.tailscale.logout", json!({}));
+        self.refresh_remote_settings();
     }
 
     /// Refreshes Tailscale peer discovery.
@@ -984,33 +1028,40 @@ impl UiState {
         self.toast = Some("Refreshed Tailscale peers".to_string());
     }
 
-    /// Adds a discovered Tailscale peer as a Known Remote Host.
-    pub fn add_tailscale_peer(&mut self, peer: &str, name: &str) {
-        self.send_daemon_op(
-            "remote.tailscale.add",
-            json!({ "peer": peer, "name": name }),
-        );
+    /// Adds a discovered Tailscale peer as a Known Remote Host (`peer` = peer's Tailscale name).
+    pub fn add_tailscale_peer(&mut self, peer_name: &str, alias: &str) {
+        let mut payload = json!({ "peer": peer_name });
+        if !alias.trim().is_empty() && alias != peer_name {
+            payload["name"] = json!(alias.trim());
+        }
+        self.send_daemon_op("remote.tailscale.add", payload);
         if self.demo_mode
             && let Some(p) = self
                 .app
                 .remote_settings
                 .tailscale_peers
                 .iter_mut()
-                .find(|p| p.machine == peer)
+                .find(|p| p.name == peer_name || p.machine == peer_name)
         {
-            p.known = Some(name.to_string());
+            p.known = Some(alias.to_string());
+        } else {
+            self.refresh_remote_settings();
         }
     }
 
-    /// Submits the inline Add Remote Host form.
+    /// Submits the inline Add Remote Host form (requires name, address, and fingerprint).
     pub fn submit_add_remote_host(&mut self) {
         let name = self.remote_host_name_edit.text.trim().to_string();
         let addr = self.remote_host_addr_edit.text.trim().to_string();
-        if name.is_empty() || addr.is_empty() {
-            self.toast = Some("Enter both a host name and address".to_string());
+        let fp = self.remote_host_fp_edit.text.trim().to_string();
+        if name.is_empty() || addr.is_empty() || fp.is_empty() {
+            self.toast = Some("Enter host name, address, and certificate fingerprint".to_string());
             return;
         }
-        self.send_daemon_op("remote.hosts.add", json!({ "name": name, "address": addr }));
+        self.send_daemon_op(
+            "remote.hosts.add",
+            json!({ "name": name, "address": addr, "fingerprint": fp }),
+        );
         if self.demo_mode
             && let Some(snap) = &mut self.app.snapshot
         {
@@ -1019,12 +1070,16 @@ impl UiState {
                 .push(RemoteHost {
                     name,
                     address: addr,
+                    fingerprint: fp,
                     state: "connecting".to_string(),
                     ..RemoteHost::default()
                 });
+        } else {
+            self.refresh_remote_settings();
         }
         self.remote_host_name_edit = TextEdit::default();
         self.remote_host_addr_edit = TextEdit::default();
+        self.remote_host_fp_edit = TextEdit::default();
         self.app.remote_settings.show_add_host = false;
     }
 
@@ -1153,10 +1208,10 @@ impl UiState {
         self.sync_keymap_to_daemon();
     }
 
-    fn sync_keymap_to_daemon(&mut self) {
-        let cid = self.client_id_string();
-        let map = self.app.keymap.to_wire_map();
-        self.send_daemon_op("keys.set", json!({ "client_id": cid, "map": map }));
+    pub fn sync_keymap_to_daemon(&mut self) {
+        self.save_prefs();
+        let payload = self.app.keymap.to_daemon_keys_set();
+        self.send_daemon_op("keys.set", payload);
     }
 
     /// Opens the First-Launch Onboarding modal.
@@ -1164,7 +1219,7 @@ impl UiState {
         self.app.overlay = ActiveOverlay::Onboarding;
     }
 
-    /// Runs `init` on the daemon from the Onboarding modal.
+    /// Runs `init` on the daemon from the Onboarding modal (and `wake.allow` if opted in).
     pub fn run_onboarding_setup(&mut self) {
         if self.app.onboarding.running {
             return;
@@ -1182,10 +1237,15 @@ impl UiState {
         let Some(handle) = self.handle.clone() else {
             return;
         };
+        let want_wake = self.onboarding_wake_requested;
         self.app.onboarding.running = true;
         self.app.onboarding.error = None;
         thread::spawn(move || {
             let res: Result<InitResult, _> = client.call("init", Some(&json!({})), None);
+            if res.as_ref().is_ok_and(|o| o.done) && want_wake {
+                let _wake: Result<serde_json::Value, _> =
+                    client.call("wake.allow", Some(&json!({ "allow": true })), None);
+            }
             handle.update(move |ui, _| {
                 ui.app.onboarding.running = false;
                 match res {
@@ -1216,14 +1276,10 @@ impl UiState {
         self.app.overlay = ActiveOverlay::None;
     }
 
-    /// Opens the Bug Report or Feature Request modal and loads `report.details`.
+    /// Opens the Bug Report or Feature Request modal with a fresh draft and loads `report.details`.
     pub fn open_report_modal(&mut self, kind: ReportKind) {
-        let keep_title = self.app.report.title.clone();
-        let keep_desc = self.app.report.description.clone();
         self.app.report = ReportDraft {
             kind,
-            title: keep_title.clone(),
-            description: keep_desc.clone(),
             details: if self.demo_mode {
                 self.app.report.details.clone()
             } else {
@@ -1231,8 +1287,8 @@ impl UiState {
             },
             ..ReportDraft::default()
         };
-        self.report_title_edit = TextEdit::new(&keep_title);
-        self.report_desc_edit = TextEdit::new(&keep_desc);
+        self.report_title_edit = TextEdit::default();
+        self.report_desc_edit = TextEdit::default();
         self.app.overlay = ActiveOverlay::Report;
 
         if self.demo_mode || rune::is_headless() {
@@ -1329,8 +1385,42 @@ impl UiState {
             } else {
                 self.toast = Some(format!("Unsupported fix op: {op}"));
             }
-        } else if let Some(cmd) = &fix.command {
-            self.toast = Some(format!("Run in terminal: {}", cmd.join(" ")));
+        } else if let Some(cmd) = &fix.command
+            && !cmd.is_empty()
+        {
+            if self.demo_mode || rune::is_headless() {
+                self.toast = Some(format!("Ran: {}", cmd.join(" ")));
+                return;
+            }
+            let args = cmd.clone();
+            let handle = self.handle.clone();
+            self.toast = Some(format!("Running {}…", args.join(" ")));
+            thread::spawn(move || {
+                let bin = if args[0] == "acmd" {
+                    acmd_ipc::find_acmd_binary().unwrap_or_else(|| std::path::PathBuf::from("acmd"))
+                } else {
+                    std::path::PathBuf::from(&args[0])
+                };
+                let res = std::process::Command::new(bin).args(&args[1..]).output();
+                if let Some(h) = handle {
+                    h.update(move |ui, _| match res {
+                        Ok(out) if out.status.success() => {
+                            ui.toast = Some("Fix completed".to_string());
+                        }
+                        Ok(out) => {
+                            let msg = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                            ui.toast = Some(if msg.is_empty() {
+                                format!("Fix failed ({})", out.status)
+                            } else {
+                                format!("Fix failed: {msg}")
+                            });
+                        }
+                        Err(e) => {
+                            ui.toast = Some(format!("Could not run fix: {e}"));
+                        }
+                    });
+                }
+            });
         }
     }
 
@@ -1396,11 +1486,19 @@ impl UiState {
             .unwrap_or_else(|| "desktop-ui".to_string())
     }
 
-    /// Updates OS window focus state and sends a presence update to the daemon if changed.
+    /// Updates OS window focus state, sends presence, and marks the focused unseen session seen.
     pub fn set_window_focused(&mut self, focused: bool) {
         self.window_focused = focused;
         self.presence.set_window_focused(focused, Instant::now());
         self.flush_presence_if_due();
+        if focused
+            && matches!(self.app.overlay, ActiveOverlay::None)
+            && let Some(sid) = self.focused_session_id().map(str::to_string)
+            && self.session(&sid).and_then(|s| s.unseen).unwrap_or(false)
+        {
+            let host = self.session(&sid).and_then(|s| s.host.clone());
+            self.send_daemon_op("session.seen", json!({ "id": sid, "host": host }));
+        }
     }
 
     /// Records user interaction to keep idle detection accurate.
@@ -1523,11 +1621,34 @@ impl UiState {
             handle.update(move |ui, _| {
                 ui.doctor_running = false;
                 match res {
-                    Ok(out) => ui.doctor_output = Some(out.output),
+                    Ok(out) => {
+                        ui.doctor_output = Some(out.output);
+                        ui.run_doctor();
+                    }
                     Err(e) => ui.doctor_output = Some(format!("Repair failed: {e}")),
                 }
             });
         });
+    }
+
+    /// Opens the Harness form prefilled to edit an existing custom harness.
+    pub fn open_edit_harness(&mut self, h: &Harness) {
+        self.editing_harness_id = Some(h.id.clone());
+        self.harness_kind = if h.kind.is_empty() {
+            "claude".to_string()
+        } else {
+            h.kind.clone()
+        };
+        self.harness_name_edit = TextEdit::new(&h.name);
+        self.harness_cmd_edit = TextEdit::new(h.command.as_deref().unwrap_or(""));
+        let args_str = h
+            .args
+            .as_deref()
+            .map(acmd_core::join_shell_words)
+            .unwrap_or_default();
+        self.harness_args_edit = TextEdit::new(&args_str);
+        self.harness_config_edit = TextEdit::new(h.config_dir.as_deref().unwrap_or(""));
+        self.harness_form_open = true;
     }
 
     /// Saves a new or edited custom harness via `harness.add` / `harness.update`.
@@ -1540,12 +1661,18 @@ impl UiState {
         }
         let args = acmd_core::split_shell_words(&self.harness_args_edit.text);
         let config_dir = self.harness_config_edit.text.trim().to_string();
+        let kind = if self.harness_kind.trim().is_empty() {
+            "claude".to_string()
+        } else {
+            self.harness_kind.clone()
+        };
         let host = self.app.settings.target_host.clone();
         if let Some(id) = self.editing_harness_id.clone() {
             self.send_daemon_op(
                 "harness.update",
                 json!({
                     "id": id,
+                    "kind": kind,
                     "name": name,
                     "command": command,
                     "args": args,
@@ -1557,6 +1684,7 @@ impl UiState {
             self.send_daemon_op(
                 "harness.add",
                 json!({
+                    "kind": kind,
                     "name": name,
                     "command": command,
                     "args": args,
@@ -1567,6 +1695,7 @@ impl UiState {
         }
         self.harness_form_open = false;
         self.editing_harness_id = None;
+        self.harness_kind = "claude".to_string();
         self.harness_name_edit = TextEdit::default();
         self.harness_cmd_edit = TextEdit::default();
         self.harness_args_edit = TextEdit::default();
@@ -1710,6 +1839,8 @@ impl UiState {
             return;
         };
         let worktree = self.app.changes.worktree.clone();
+        self.app.changes.request_gen = self.app.changes.request_gen.wrapping_add(1);
+        let req_gen = self.app.changes.request_gen;
         self.app.changes.loading = true;
         thread::spawn(move || {
             let mut req = json!({ "id": sid });
@@ -1720,23 +1851,34 @@ impl UiState {
                 req["worktree"] = json!(wt);
             }
             let res: Result<Diff, _> = client.call("session.diff", Some(&req), None);
-            handle.update(move |ui, _| match res {
-                Ok(diff) => {
-                    ui.app.changes.apply_diff(diff);
-                    if ui.app.changes.selected_path.is_some() {
-                        ui.fetch_selected_diff_hunks();
-                    }
+            handle.update(move |ui, _| {
+                if ui.app.changes.request_gen != req_gen {
+                    return;
                 }
-                Err(e) => {
-                    if worktree.is_some()
-                        && matches!(&e, acmd_ipc::IpcError::Daemon { code, .. } if code == "invalid")
-                    {
-                        ui.app.changes.set_worktree(None);
-                        ui.refresh_changes();
-                        return;
+                match res {
+                    Ok(diff) => {
+                        ui.app.changes.apply_diff(diff);
+                        if ui.app.changes.selected_path.is_some() {
+                            ui.fetch_selected_diff_hunks();
+                        }
                     }
-                    ui.app.changes.loading = false;
-                    ui.app.changes.error = Some(e.to_string());
+                    Err(e) => {
+                        if worktree.is_some()
+                            && matches!(&e, acmd_ipc::IpcError::Daemon { code, .. } if code == "invalid")
+                        {
+                            ui.app.changes.set_worktree(None);
+                            ui.refresh_changes();
+                            return;
+                        }
+                        if matches!(&e, acmd_ipc::IpcError::Daemon { code, .. } if code == "not_supported")
+                        {
+                            ui.app.changes.diff = None;
+                            ui.app.changes.selected_path = None;
+                            ui.app.changes.clear_selection();
+                        }
+                        ui.app.changes.loading = false;
+                        ui.app.changes.error = Some(e.to_string());
+                    }
                 }
             });
         });
@@ -1873,14 +2015,28 @@ impl UiState {
             });
             let res: Result<Transcript, _> = client.call("session.transcript", Some(&req), None);
             handle.update(move |ui, _| {
+                let mut refetch_fresh = false;
                 if let Some(tr_mut) = &mut ui.app.transcript {
                     match res {
-                        Ok(page) => tr_mut.apply_transcript(page, false),
+                        Ok(page) => {
+                            let conv_changed = after.is_some()
+                                && !page.conversation.is_empty()
+                                && !tr_mut.conversation.is_empty()
+                                && page.conversation != tr_mut.conversation;
+                            tr_mut.apply_transcript(page, false);
+                            if conv_changed {
+                                tr_mut.end = 0;
+                                refetch_fresh = true;
+                            }
+                        }
                         Err(e) => {
                             tr_mut.loading = false;
                             tr_mut.problem = Some(e.to_string());
                         }
                     }
+                }
+                if refetch_fresh {
+                    ui.refresh_transcript();
                 }
             });
         });
@@ -2218,7 +2374,7 @@ impl UiState {
         self.refresh_folder_browser();
     }
 
-    fn refresh_folder_browser(&mut self) {
+    pub fn refresh_folder_browser(&mut self) {
         if self.demo_mode || rune::is_headless() {
             self.app.harness_picker.folder_entries = vec![
                 ".git".to_string(),
@@ -2237,17 +2393,24 @@ impl UiState {
         };
         let host = self.app.harness_picker.host.clone();
         let path = self.app.harness_picker.cwd.clone();
+        let hidden = self.app.harness_picker.show_hidden;
         let op = if host.is_some() {
             "remote.folders.list"
         } else {
             "folders.list"
         };
         thread::spawn(move || {
-            let req = json!({ "host": host, "path": path });
+            let mut req = json!({ "path": path, "hidden": hidden });
+            if let Some(h) = host {
+                req["host"] = json!(h);
+            }
             let res: Result<serde_json::Value, _> = client.call(op, Some(&req), None);
             handle.update(move |ui, _| {
                 if let Ok(val) = res
-                    && let Some(arr) = val.get("entries").and_then(|v| v.as_array())
+                    && let Some(arr) = val
+                        .get("folders")
+                        .or_else(|| val.get("entries"))
+                        .and_then(|v| v.as_array())
                 {
                     ui.app.harness_picker.folder_entries = arr
                         .iter()
@@ -2272,19 +2435,26 @@ impl UiState {
             self.split_pane_with_harness(dir, None, p.harness_id.as_deref());
             return;
         }
-        let op = if p.host.is_some() {
-            "remote.new"
+        let is_remote = p.host.is_some();
+        let op = if is_remote { "remote.new" } else { "new" };
+        let mut payload = if is_remote {
+            json!({
+                "host": p.host,
+                "dir": p.cwd,
+                "harness_id": p.harness_id,
+                "workspace_id": p.workspace_id,
+                "group_id": p.group_id,
+                "worktree": p.worktree,
+            })
         } else {
-            "new"
+            json!({
+                "cwd": p.cwd,
+                "harness_id": p.harness_id,
+                "workspace_id": p.workspace_id,
+                "group_id": p.group_id,
+                "worktree": p.worktree,
+            })
         };
-        let mut payload = json!({
-            "host": p.host,
-            "cwd": p.cwd,
-            "harness_id": p.harness_id,
-            "workspace_id": p.workspace_id,
-            "group_id": p.group_id,
-            "worktree": p.worktree,
-        });
         if !p.branch.trim().is_empty() {
             payload["branch"] = json!(p.branch.trim());
         }
@@ -2349,7 +2519,7 @@ impl UiState {
         self.app.resume_browser.error = None;
         thread::spawn(move || {
             let req = json!({
-                "filter": { "resumable": true },
+                "filter": { "resumable": true, "archived": true },
                 "limit": 100,
             });
             let res: Result<SessionPage, _> = client.call("session.list", Some(&req), None);
@@ -2423,6 +2593,19 @@ impl UiState {
         self.app.overlay = ActiveOverlay::Confirm(dlg);
     }
 
+    /// Builds a `{ "id": id, "host": host }` target object for daemon session mutations.
+    fn session_target_json(&self, id: &str) -> serde_json::Value {
+        let mut t = json!({ "id": id });
+        if let Some(h) = self
+            .session(id)
+            .and_then(|s| s.host.as_deref())
+            .filter(|h| !h.is_empty())
+        {
+            t["host"] = json!(h);
+        }
+        t
+    }
+
     /// Executes the active confirmation / Rename dialog.
     pub fn confirm_active_dialog(&mut self) {
         let dlg = match &self.app.overlay {
@@ -2433,17 +2616,23 @@ impl UiState {
             ConfirmDialog::RenameSession { id, .. } => {
                 let name = self.rename_edit.text.trim().to_string();
                 if !name.is_empty() {
-                    self.send_daemon_op("session.rename", json!({ "id": id, "name": name }));
+                    let target = self.session_target_json(&id);
+                    self.send_daemon_op(
+                        "session.rename",
+                        json!({ "targets": [target], "text": name }),
+                    );
                 }
             }
             ConfirmDialog::ArchiveSession { id, .. } => {
-                self.send_daemon_op("session.archive", json!({ "id": id }));
+                let target = self.session_target_json(&id);
+                self.send_daemon_op("session.archive", json!({ "targets": [target] }));
             }
             ConfirmDialog::PurgeSession { id, .. } => {
-                self.send_daemon_op("session.purge", json!({ "id": id }));
+                let target = self.session_target_json(&id);
+                self.send_daemon_op("session.purge", json!({ "targets": [target] }));
             }
             ConfirmDialog::ClearArchive { .. } => {
-                let ids: Vec<String> = self
+                let targets: Vec<serde_json::Value> = self
                     .app
                     .snapshot
                     .as_ref()
@@ -2451,12 +2640,18 @@ impl UiState {
                         s.sessions
                             .iter()
                             .filter(|sess| sess.archived_at.is_some())
-                            .map(|sess| sess.id.clone())
+                            .map(|sess| {
+                                let mut t = json!({ "id": sess.id });
+                                if let Some(h) = sess.host.as_deref().filter(|h| !h.is_empty()) {
+                                    t["host"] = json!(h);
+                                }
+                                t
+                            })
                             .collect()
                     })
                     .unwrap_or_default();
-                for id in ids {
-                    self.send_daemon_op("session.purge", json!({ "id": id }));
+                if !targets.is_empty() {
+                    self.send_daemon_op("session.purge", json!({ "targets": targets }));
                 }
             }
             ConfirmDialog::TakeOver { id, host, .. } => {
@@ -2477,17 +2672,27 @@ impl UiState {
 
     // ── Inbox, Reply Popup, Mute, and Read Aloud actions ───────────────────────
 
-    /// Selects an Inbox item by ID and loads its session's draft into the reply composer.
+    /// Selects an Inbox item by ID, stops any active speech, and loads its draft.
     pub fn select_inbox_item(&mut self, id: i64) {
-        self.app.inbox.selected_id = Some(id);
-        self.sync_inbox_draft_editor();
+        if self.app.inbox.selected_id != Some(id) {
+            if self.app.speech.is_speaking() {
+                self.stop_speaking();
+            }
+            self.app.inbox.selected_id = Some(id);
+            self.sync_inbox_draft_editor();
+        }
     }
 
-    /// Changes the active Inbox filter rail selection.
+    /// Changes the active Inbox filter rail selection and fetches history when viewing non-Queue filters.
     pub fn set_inbox_filter(&mut self, filter: InboxFilter) {
+        let needs_history = !matches!(filter, InboxFilter::Queue);
         self.app.inbox.filter = filter;
-        let entries = visible_inbox_items(
+        if needs_history {
+            self.load_inbox_history(false);
+        }
+        let entries = acmd_core::visible_inbox_items_with_history(
             self.app.snapshot.as_ref(),
+            &self.inbox_history,
             &self.app.inbox,
             &self.app.prefs.muted_sessions,
             &self.app.prefs.muted_groups,
@@ -2609,6 +2814,55 @@ impl UiState {
         {
             item.read = read;
         }
+    }
+
+    /// Toggles read/unread on an Inbox item by inverting its current `read` flag.
+    pub fn toggle_inbox_item_read(&mut self, id: i64) {
+        let entries = acmd_core::visible_inbox_items_with_history(
+            self.app.snapshot.as_ref(),
+            &self.inbox_history,
+            &self.app.inbox,
+            &self.app.prefs.muted_sessions,
+            &self.app.prefs.muted_groups,
+        );
+        let currently_read = entries
+            .iter()
+            .find(|e| e.item.id == id)
+            .is_some_and(|e| e.item.read);
+        self.toggle_inbox_read(id, !currently_read);
+    }
+
+    /// Moves the Inbox selection forward (`delta > 0`) or backward (`delta < 0`).
+    pub fn step_inbox_selection(&mut self, delta: isize) {
+        let entries = acmd_core::visible_inbox_items_with_history(
+            self.app.snapshot.as_ref(),
+            &self.inbox_history,
+            &self.app.inbox,
+            &self.app.prefs.muted_sessions,
+            &self.app.prefs.muted_groups,
+        );
+        if entries.is_empty() {
+            return;
+        }
+        let len = entries.len() as isize;
+        let cur = self
+            .app
+            .inbox
+            .selected_id
+            .and_then(|id| entries.iter().position(|e| e.item.id == id))
+            .map(|i| i as isize);
+        let next = match cur {
+            Some(i) => (i + delta).rem_euclid(len) as usize,
+            None => {
+                if delta >= 0 {
+                    0
+                } else {
+                    entries.len() - 1
+                }
+            }
+        };
+        let target_id = entries[next].item.id;
+        self.select_inbox_item(target_id);
     }
 
     /// Loads historical Inbox items from the daemon `"inbox"` RPC with pagination.
@@ -2979,7 +3233,7 @@ impl UiState {
         self.inbox_reply_edit = TextEdit::new(&draft);
     }
 
-    fn sync_popup_draft_editor(&mut self) {
+    pub fn sync_popup_draft_editor(&mut self) {
         let draft = self
             .app
             .popup
@@ -3070,27 +3324,34 @@ impl UiState {
             }
             PaletteCommand::ToggleSessionMute(id) => self.toggle_session_mute(&id),
             PaletteCommand::SetSessionRemote { id, on } => {
-                self.send_daemon_op(
-                    "session.remote",
-                    json!({ "targets": [{ "id": id }], "flag": on }),
-                );
+                let target = self.session_target_json(&id);
+                self.send_daemon_op("session.remote", json!({ "targets": [target], "flag": on }));
             }
             PaletteCommand::MoveSessionToGroup { id, group_id } => {
+                let target = self.session_target_json(&id);
                 self.send_daemon_op(
                     "session.move",
-                    json!({ "targets": [{ "id": id }], "group_id": group_id.unwrap_or_default() }),
+                    json!({ "targets": [target], "group_id": group_id.unwrap_or_default() }),
                 );
             }
             PaletteCommand::MoveSessionToWorkspace { id, workspace_id } => {
+                let target = self.session_target_json(&id);
                 self.send_daemon_op(
                     "session.move",
-                    json!({ "targets": [{ "id": id }], "workspace_id": workspace_id }),
+                    json!({ "targets": [target], "workspace_id": workspace_id }),
                 );
             }
             PaletteCommand::OpenInEditor(id) => {
-                self.send_daemon_op("editor.open", json!({ "id": id }));
+                let host = self.session(&id).and_then(|s| s.host.clone());
+                self.send_daemon_op("editor.open", json!({ "id": id, "host": host }));
             }
-            PaletteCommand::OpenChanges => self.toggle_changes_drawer(),
+            PaletteCommand::OpenChanges => {
+                if !self.app.changes.open {
+                    self.toggle_changes_drawer();
+                } else {
+                    self.refresh_changes();
+                }
+            }
             PaletteCommand::OpenTranscript(id) => {
                 let (name, host) = self
                     .session(&id)
@@ -3415,9 +3676,116 @@ impl UiState {
                     self.select_session(&id);
                 }
             }
-            other => {
-                self.toast = Some(format!("Action: {}", other.label()));
+            KeyAction::FocusSidebar => {
+                self.sidebar_focused = true;
+                self.app.prefs.sidebar_collapsed = false;
+                self.save_prefs();
             }
+            KeyAction::GlobalActivateApp => {
+                self.window_focused = true;
+                self.presence.set_window_focused(true, Instant::now());
+            }
+            KeyAction::ListToggleFocus => {
+                if let Some(gid) = self.selected_group_id.clone() {
+                    let all_keys: Vec<String> = self
+                        .app
+                        .snapshot
+                        .as_ref()
+                        .map(|s| s.groups.iter().map(|g| g.id.clone()).collect())
+                        .unwrap_or_default();
+                    self.app.sidebar.toggle_focus_group(&gid, &all_keys);
+                    self.save_prefs();
+                }
+            }
+            KeyAction::ListMarkSession => {
+                if let Some(sid) = self.focused_session_id().map(str::to_string)
+                    && !self.sidebar_marked.remove(&sid)
+                {
+                    self.sidebar_marked.insert(sid);
+                }
+            }
+            KeyAction::ListClearMarks => {
+                self.sidebar_marked.clear();
+            }
+            KeyAction::InboxNext => self.step_inbox_selection(1),
+            KeyAction::InboxPrev => self.step_inbox_selection(-1),
+            KeyAction::InboxDismiss => {
+                if let Some(id) = self.app.inbox.selected_id {
+                    self.dismiss_inbox_item(id);
+                }
+            }
+            KeyAction::InboxToggleRead => {
+                if let Some(id) = self.app.inbox.selected_id {
+                    self.toggle_inbox_item_read(id);
+                }
+            }
+            KeyAction::ScheduledNewJob => {
+                if !matches!(self.app.overlay, ActiveOverlay::Scheduled) {
+                    self.open_scheduled_jobs();
+                }
+                self.start_new_scheduled_job();
+            }
+            KeyAction::ScheduledRunNow => {
+                if let Some(id) = self.app.scheduled.selected_job_id.clone() {
+                    self.run_scheduled_job(&id);
+                }
+            }
+            KeyAction::EditBold => {
+                self.apply_active_markdown_format(crate::markdown_view::MarkdownFormat::Bold);
+            }
+            KeyAction::EditItalic => {
+                self.apply_active_markdown_format(crate::markdown_view::MarkdownFormat::Italic);
+            }
+            KeyAction::EditCode => {
+                self.apply_active_markdown_format(crate::markdown_view::MarkdownFormat::Code);
+            }
+            KeyAction::EditTogglePreview => {
+                if matches!(self.app.overlay, ActiveOverlay::Scheduled)
+                    && let Some(draft) = &mut self.app.scheduled.draft
+                {
+                    draft.markdown_preview = !draft.markdown_preview;
+                } else if matches!(self.app.overlay, ActiveOverlay::FanOut) {
+                    self.app.fanout.markdown_preview = !self.app.fanout.markdown_preview;
+                }
+            }
+            KeyAction::Quit => self.quit_app(),
+        }
+    }
+
+    /// Focuses a pane by ID, syncing `selected_session`, presence, `session.seen`, and Changes.
+    pub fn focus_pane_by_id(&mut self, pane_id: &str) {
+        self.app.panes.edit_shown(|tree| {
+            tree.focus(pane_id);
+        });
+        if let Some(sid) = self.app.panes.shown().focused_session().map(str::to_string) {
+            let changed = self.app.selected_session.as_deref() != Some(sid.as_str());
+            self.app.selected_session = Some(sid.clone());
+            if self.session(&sid).and_then(|s| s.unseen).unwrap_or(false) {
+                let host = self.session(&sid).and_then(|s| s.host.clone());
+                self.send_daemon_op("session.seen", json!({ "id": sid, "host": host }));
+            }
+            if changed && self.app.changes.open {
+                self.refresh_changes();
+            }
+            self.record_user_activity();
+            self.flush_presence_if_due();
+        }
+    }
+
+    /// Applies a Markdown formatting action to the active modal's prompt editor.
+    pub fn apply_active_markdown_format(&mut self, fmt: crate::markdown_view::MarkdownFormat) {
+        match self.app.overlay {
+            ActiveOverlay::Scheduled => {
+                crate::markdown_view::apply_markdown_format(&mut self.job_prompt_edit, fmt);
+                if let Some(draft) = &mut self.app.scheduled.draft {
+                    draft.prompt = self.job_prompt_edit.text.clone();
+                }
+            }
+            ActiveOverlay::FanOut => {
+                crate::markdown_view::apply_markdown_format(&mut self.fanout_prompt_edit, fmt);
+                self.app.fanout.prompt = self.fanout_prompt_edit.text.clone();
+            }
+            _ => {}
         }
     }
 

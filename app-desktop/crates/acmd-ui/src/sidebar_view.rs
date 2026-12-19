@@ -147,10 +147,24 @@ fn build_collapsed_strip(state: &UiState) -> El {
     strip = strip.child(bucket_list);
     if matches!(state.app.connection, acmd_core::ConnectionState::Error(_)) {
         strip = strip.child(
-            text("⚠")
-                .font(TextStyle::new(12.0, 700.0))
-                .color(t.status_error)
-                .help("Daemon connection error"),
+            el().key("strip-conn-err")
+                .role("button")
+                .label("Daemon connection error")
+                .help("Daemon connection error — click to expand sidebar")
+                .size(32.0, 28.0)
+                .radius(6.0)
+                .center()
+                .hover(t.hover)
+                .cursor(Cursor::Pointer)
+                .on_press(|ui: &mut UiState| {
+                    ui.app.prefs.sidebar_collapsed = false;
+                    ui.save_prefs();
+                })
+                .child(
+                    text("⚠")
+                        .font(TextStyle::new(12.0, 700.0))
+                        .color(t.status_error),
+                ),
         );
     }
 

@@ -43,7 +43,7 @@ pub fn build_onboarding_modal(state: &UiState) -> El {
         );
 
     if let Some(wake) = state.app.snapshot.as_ref().and_then(|s| s.wake.as_ref()) {
-        let next_wake = !wake.allowed;
+        let checked = wake.allowed || state.onboarding_wake_requested;
         body = body.child(
             el().key("onboard-wake")
                 .role("button")
@@ -54,9 +54,11 @@ pub fn build_onboarding_modal(state: &UiState) -> El {
                 .fill(t.surface)
                 .hover(t.hover)
                 .cursor(Cursor::Pointer)
-                .on_press(move |ui: &mut UiState| ui.set_wake_allowed(next_wake))
+                .on_press(move |ui: &mut UiState| {
+                    ui.onboarding_wake_requested = !ui.onboarding_wake_requested;
+                })
                 .child(
-                    text(if wake.allowed {
+                    text(if checked {
                         "☑ Allow scheduled jobs to wake this Mac"
                     } else {
                         "☐ Allow scheduled jobs to wake this Mac"

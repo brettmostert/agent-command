@@ -79,9 +79,28 @@ pub fn set_open_at_login(enabled: bool) -> Result<(), String> {
     }
     #[cfg(target_os = "windows")]
     {
-        let _ = enabled;
-        // Windows installs register the per-user logon entry via `acmd init` / Startup shortcut.
-        Ok(())
+        const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+        const VALUE_NAME: &str = "AgentCommand";
+        let status = if enabled {
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let quoted = format!("\"{}\"", exe.display());
+            std::process::Command::new("reg")
+                .args([
+                    "add", RUN_KEY, "/v", VALUE_NAME, "/t", "REG_SZ", "/d", &quoted, "/f",
+                ])
+                .status()
+                .map_err(|e| e.to_string())?
+        } else {
+            std::process::Command::new("reg")
+                .args(["delete", RUN_KEY, "/v", VALUE_NAME, "/f"])
+                .status()
+                .map_err(|e| e.to_string())?
+        };
+        if status.success() || !enabled {
+            Ok(())
+        } else {
+            Err(format!("reg.exe exited with {status}"))
+        }
     }
 }
 

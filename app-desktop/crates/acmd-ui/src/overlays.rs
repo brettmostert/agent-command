@@ -84,7 +84,7 @@ fn build_command_palette(state: &UiState, query: &str, selected: usize) -> El {
         );
     } else {
         let mut last_group = String::new();
-        for (idx, item) in items.into_iter().take(60).enumerate() {
+        for (idx, item) in items.into_iter().enumerate() {
             let is_sel = idx == clamped_sel;
             let cmd = item.command.clone();
 
@@ -252,7 +252,7 @@ fn build_theme_picker(state: &UiState, selected: usize) -> El {
             ),
         );
     } else {
-        for (idx, name) in themes.into_iter().take(60).enumerate() {
+        for (idx, name) in themes.into_iter().enumerate() {
             let is_sel = idx == clamped_sel;
             let theme_name = name.clone();
             list = list.child(

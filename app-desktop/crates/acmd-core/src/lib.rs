@@ -23,8 +23,8 @@ pub use changes::{
     diff_worktree_label,
 };
 pub use inbox::{
-    InboxEntry, InboxFilter, InboxLayout, InboxState, is_item_open, next_inbox_selection,
-    visible_inbox_items,
+    InboxEntry, InboxFilter, InboxLayout, InboxState, is_item_answerable, is_item_open,
+    next_inbox_selection, visible_inbox_items, visible_inbox_items_with_history,
 };
 pub use keymap::{KeyAction, KeyCombo, KeySection, Keymap, ShortcutClash, ShortcutsEditorState};
 pub use mute::{is_group_muted, is_session_muted, toggle_mute_id};
@@ -157,6 +157,10 @@ pub struct DesktopPrefs {
     pub show_release_notes_after_updates: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_release_notes_version: Option<String>,
+    #[serde(default)]
+    pub sidebar_options: SidebarOptions,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub keybindings: BTreeMap<String, Vec<String>>,
 }
 
 const fn default_sidebar_width() -> f32 {
@@ -201,6 +205,8 @@ impl Default for DesktopPrefs {
             open_at_login: false,
             show_release_notes_after_updates: true,
             last_release_notes_version: None,
+            sidebar_options: SidebarOptions::default(),
+            keybindings: BTreeMap::new(),
         }
     }
 }
@@ -314,6 +320,13 @@ impl AppState {
                 }
             }
         }
+        let live_ids: std::collections::BTreeSet<String> = snap
+            .sessions
+            .iter()
+            .filter(|s| s.archived_at.is_none())
+            .map(|s| s.id.clone())
+            .collect();
+        self.panes.keep_sessions(&live_ids);
         self.panes.reconcile(&daemon_sets);
 
         let next_sel = match &self.selected_session {
@@ -368,6 +381,10 @@ impl AppState {
         self.speech.set_speed(self.prefs.speech_speed);
         self.changes.open = self.prefs.changes_open;
         self.changes.folders = self.prefs.changes_folders;
+        self.sidebar = self.prefs.sidebar_options.clone();
+        if !self.prefs.keybindings.is_empty() {
+            self.keymap.apply_prefs_map(&self.prefs.keybindings);
+        }
     }
 
     /// Returns `true` when `session_id` is muted directly or through an ancestor group.
@@ -400,9 +417,30 @@ impl AppState {
             .map_or(0, |items| items.iter().filter(|i| is_item_open(i)).count())
     }
 
-    /// Total attention count shown on Dock / taskbar badges (open inbox + waiting sessions).
+    /// Unread open inbox items excluding muted sessions (for Status Bar Inbox badge).
+    #[must_use]
+    pub fn unread_open_unmuted_inbox_count(&self) -> usize {
+        self.snapshot
+            .as_ref()
+            .and_then(|s| s.inbox.as_ref())
+            .map_or(0, |items| {
+                items
+                    .iter()
+                    .filter(|i| is_item_open(i) && !i.read && !self.is_session_muted(&i.session_id))
+                    .count()
+            })
+    }
+
+    /// Total unread open inbox items (including muted) shown on Dock / taskbar badges.
     #[must_use]
     pub fn attention_badge_count(&self) -> u32 {
+        let unread_open = self
+            .snapshot
+            .as_ref()
+            .and_then(|s| s.inbox.as_ref())
+            .map_or(0, |items| {
+                items.iter().filter(|i| is_item_open(i) && !i.read).count()
+            });
         let open_inbox = self.open_inbox_count();
         let waiting_sessions = self.snapshot.as_ref().map_or(0, |s| {
             s.sessions
@@ -414,7 +452,11 @@ impl AppState {
                 })
                 .count()
         });
-        let total = open_inbox.max(waiting_sessions);
+        let total = if unread_open > 0 {
+            unread_open
+        } else {
+            open_inbox.max(waiting_sessions)
+        };
         u32::try_from(total).unwrap_or(u32::MAX)
     }
 
