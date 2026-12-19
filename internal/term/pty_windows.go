@@ -97,6 +97,10 @@ func startPTY(argv []string, dir string, env []string, ws winsize) (hostPTY, err
 
 	var si windows.StartupInfoEx
 	si.Cb = uint32(unsafe.Sizeof(si))
+	// Setting STARTF_USESTDHANDLES with zero std handles stops Windows from
+	// leaking a parent's redirected stdin/stdout/stderr pipes (e.g. a background
+	// service or CI runner) into the child, forcing all stdio through ConPTY.
+	si.Flags = windows.STARTF_USESTDHANDLES
 	si.ProcThreadAttributeList = al.List()
 
 	cmdLine := windows.ComposeCommandLine(launch)

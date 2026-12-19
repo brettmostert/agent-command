@@ -19,4 +19,15 @@ func TestTerminal(t *testing.T) {
 	if h.StatusSource() != StatusProcess || h.StatusSource().String() != "process" {
 		t.Errorf("StatusSource = %v", h.StatusSource())
 	}
+
+	for _, shell := range []string{
+		`C:\Program Files\PowerShell\7\pwsh.exe`,
+		`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`,
+		`C:\Windows\System32\cmd.exe`,
+	} {
+		wh := Terminal{Shell: shell}
+		if got := wh.Command(Spec{}); !reflect.DeepEqual(got, []string{shell}) {
+			t.Errorf("Command(%q) = %v, want [%s]", shell, got, shell)
+		}
+	}
 }

@@ -2,7 +2,6 @@ package harness
 
 import (
 	"path/filepath"
-	"runtime"
 	"strings"
 )
 
@@ -21,16 +20,16 @@ func (t Terminal) Command(Spec) []string { return t.argv() }
 func (t Terminal) Resume(string, []string) []string { return t.argv() }
 
 func (t Terminal) argv() []string {
-	if runtime.GOOS == "windows" || isWindowsShell(t.Shell) {
+	if isWindowsShell(t.Shell) {
 		return []string{t.Shell}
 	}
 	return []string{t.Shell, "-l"}
 }
 
 func isWindowsShell(shell string) bool {
-	base := strings.ToLower(filepath.Base(shell))
+	base := strings.ToLower(filepath.Base(strings.ReplaceAll(shell, `\`, "/")))
 	switch base {
-	case "powershell.exe", "pwsh.exe", "cmd.exe", "powershell", "cmd":
+	case "powershell.exe", "pwsh.exe", "cmd.exe", "powershell", "pwsh", "cmd":
 		return true
 	}
 	return false
