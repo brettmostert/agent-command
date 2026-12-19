@@ -175,40 +175,67 @@ impl Paths {
 }
 
 /// Locates the `acmd` CLI/daemon binary using `$ACMD_BIN`, sibling binary,
-/// known package-manager paths, and `$PATH`.
+/// known package-manager/user-install paths, and `$PATH`.
 #[must_use]
 pub fn find_acmd_binary() -> Option<PathBuf> {
-    if let Some(p) = env_path("ACMD_BIN")
+    let bin_name = if cfg!(windows) { "acmd.exe" } else { "acmd" };
+    let exe = env::current_exe().ok();
+    let home = env_path("HOME");
+    let path_dirs: Vec<PathBuf> = env::var_os("PATH")
+        .map(|v| env::split_paths(&v).collect())
+        .unwrap_or_default();
+
+    find_acmd_binary_in(
+        env_path("ACMD_BIN").as_deref(),
+        exe.as_deref(),
+        cfg!(target_os = "macos"),
+        home.as_deref(),
+        &path_dirs,
+        bin_name,
+    )
+}
+
+fn find_acmd_binary_in(
+    acmd_bin: Option<&Path>,
+    current_exe: Option<&Path>,
+    check_homebrew: bool,
+    home: Option<&Path>,
+    path_dirs: &[PathBuf],
+    bin_name: &str,
+) -> Option<PathBuf> {
+    if let Some(p) = acmd_bin
         && p.is_file()
     {
-        return Some(p);
+        return Some(p.to_path_buf());
     }
 
-    let bin_name = if cfg!(windows) { "acmd.exe" } else { "acmd" };
-
-    if let Ok(exe) = env::current_exe()
-        && let Some(dir) = exe.parent()
-    {
+    if let Some(dir) = current_exe.and_then(Path::parent) {
         let sibling = dir.join(bin_name);
         if sibling.is_file() {
             return Some(sibling);
         }
     }
 
-    #[cfg(target_os = "macos")]
-    {
-        let brew = PathBuf::from("/opt/homebrew/bin/acmd");
+    if check_homebrew {
+        let brew = PathBuf::from("/opt/homebrew/bin").join(bin_name);
         if brew.is_file() {
             return Some(brew);
         }
     }
 
-    if let Some(path_var) = env::var_os("PATH") {
-        for dir in env::split_paths(&path_var) {
-            let candidate = dir.join(bin_name);
-            if candidate.is_file() {
-                return Some(candidate);
-            }
+    for dir in path_dirs {
+        let candidate = dir.join(bin_name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+
+    // Fallback for GUI launches (e.g. Finder/Spotlight on macOS) whose PATH
+    // omits ~/.local/bin where scripts/install.sh links acmd.
+    if let Some(home_dir) = home {
+        let local_bin = home_dir.join(".local").join("bin").join(bin_name);
+        if local_bin.is_file() {
+            return Some(local_bin);
         }
     }
 
@@ -379,5 +406,34 @@ mod tests {
             p.term_socket("01JABCDEFGH123456789012"),
             p.runtime_dir.join("t-123456789012.sock")
         );
+    }
+
+    #[test]
+    fn finds_acmd_in_home_local_bin_when_gui_path_omits_it() {
+        let root = std::env::temp_dir().join(format!("acmd-paths-test-{}", uuid::Uuid::new_v4()));
+        let home = root.join("home");
+        let local_bin = home.join(".local").join("bin");
+        std::fs::create_dir_all(&local_bin).expect("create local/bin");
+        let acmd = local_bin.join("acmd");
+        std::fs::write(&acmd, b"fake").expect("write fake acmd");
+
+        let found = find_acmd_binary_in(
+            None,
+            None,
+            false,
+            Some(&home),
+            &[root.join("empty-path")],
+            "acmd",
+        );
+        assert_eq!(found, Some(acmd));
+
+        // Explicit ACMD_BIN takes precedence over ~/.local/bin.
+        let override_bin = root.join("custom-acmd");
+        std::fs::write(&override_bin, b"override").expect("write override");
+        let found_override =
+            find_acmd_binary_in(Some(&override_bin), None, false, Some(&home), &[], "acmd");
+        assert_eq!(found_override, Some(override_bin));
+
+        std::fs::remove_dir_all(&root).expect("cleanup temp dir");
     }
 }

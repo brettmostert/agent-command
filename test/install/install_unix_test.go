@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -349,22 +350,36 @@ func TestShRejectsUnknownOptions(t *testing.T) {
 }
 
 func TestShUnifiedInstallModes(t *testing.T) {
+	isDarwin := runtime.GOOS == "darwin"
+
 	t.Run("client installs UI and runs init --client-only", func(t *testing.T) {
 		rel := newRelease(t, "0.2.0").withDesktop(t)
 		s := newSandbox(t, newTap(t, "0.2.0", rel))
 		out := s.mustRun(nil, "--mode", "client")
 
-		mustContain(t, out, "installed desktop UI 0.2.0")
 		s.linksTo("0.2.0")
-		if target, err := os.Readlink(s.bin("agent-command-ui")); err != nil || target != s.data("0.2.0", "bin", "agent-command-ui") {
-			t.Fatalf("agent-command-ui link = %q (%v)", target, err)
+		if isDarwin {
+			appPath := filepath.Join(s.home, "Applications", "Agent Command.app")
+			mustContain(t, out, "installed Agent Command.app 0.2.0 in "+appPath)
+			if _, err := os.Stat(filepath.Join(appPath, "Contents", "MacOS", "Agent Command")); err != nil {
+				t.Fatalf("expected Agent Command.app installed: %v", err)
+			}
+		} else {
+			mustContain(t, out, "installed desktop UI 0.2.0")
+			if target, err := os.Readlink(s.bin("agent-command-ui")); err != nil || target != s.data("0.2.0", "bin", "agent-command-ui") {
+				t.Fatalf("agent-command-ui link = %q (%v)", target, err)
+			}
 		}
 		if got, want := s.runs(), []string{"0.2.0 init --client-only argv0=" + s.bin("acmd")}; !sameLog(got, want) {
 			t.Fatalf("acmd ran as %q, want %q", got, want)
 		}
-		// Uninstall removes both acmd and agent-command-ui links.
+		// Uninstall removes both acmd and desktop app/UI.
 		s.mustRun(nil, "--uninstall")
-		notExist(t, s.bin("agent-command-ui"))
+		if isDarwin {
+			notExist(t, filepath.Join(s.home, "Applications", "Agent Command.app"))
+		} else {
+			notExist(t, s.bin("agent-command-ui"))
+		}
 		s.nothingInstalled()
 	})
 
@@ -373,13 +388,58 @@ func TestShUnifiedInstallModes(t *testing.T) {
 		s := newSandbox(t, newTap(t, "0.2.0", rel))
 		out := s.mustRun([]string{"ACMD_MODE=both"})
 
-		mustContain(t, out, "installed desktop UI 0.2.0")
 		s.linksTo("0.2.0")
-		if _, err := os.Stat(s.bin("agent-command-ui")); err != nil {
-			t.Fatalf("expected agent-command-ui installed: %v", err)
+		if isDarwin {
+			appPath := filepath.Join(s.home, "Applications", "Agent Command.app")
+			mustContain(t, out, "installed Agent Command.app 0.2.0 in "+appPath)
+			if _, err := os.Stat(filepath.Join(appPath, "Contents", "Info.plist")); err != nil {
+				t.Fatalf("expected Info.plist in installed app: %v", err)
+			}
+		} else {
+			mustContain(t, out, "installed desktop UI 0.2.0")
+			if _, err := os.Stat(s.bin("agent-command-ui")); err != nil {
+				t.Fatalf("expected agent-command-ui installed: %v", err)
+			}
 		}
 		if got, want := s.runs(), []string{"0.2.0 init argv0=" + s.bin("acmd")}; !sameLog(got, want) {
 			t.Fatalf("acmd ran as %q, want %q", got, want)
+		}
+	})
+
+	t.Run("switching from headless to both at same version adds desktop UI", func(t *testing.T) {
+		rel := newRelease(t, "0.2.0").withDesktop(t)
+		s := newSandbox(t, newTap(t, "0.2.0", rel))
+		s.mustRun(nil, "--mode=headless")
+		out := s.mustRun(nil, "--mode=both")
+
+		if n := s.tap.downloaded(rel.file); n != 1 {
+			t.Fatalf("%s was downloaded %d times, want once", rel.file, n)
+		}
+		if n := s.tap.downloaded(rel.desktopFile); n != 1 {
+			t.Fatalf("%s was downloaded %d times, want once", rel.desktopFile, n)
+		}
+		if isDarwin {
+			mustContain(t, out, "installed Agent Command.app 0.2.0")
+		} else {
+			mustContain(t, out, "installed desktop UI 0.2.0")
+		}
+		// Re-running both at the same version now leaves everything alone.
+		out2 := s.mustRun(nil, "--mode=both")
+		mustContain(t, out2, "acmd 0.2.0 is already installed")
+		if n := s.tap.downloaded(rel.desktopFile); n != 1 {
+			t.Fatalf("%s was downloaded %d times, want once", rel.desktopFile, n)
+		}
+	})
+
+	t.Run("refuses a corrupt desktop archive", func(t *testing.T) {
+		rel := newRelease(t, "0.2.0").withDesktop(t).corruptDesktop()
+		s := newSandbox(t, newTap(t, "0.2.0", rel))
+		out := s.mustFail(nil, "--mode=both")
+		mustContain(t, out, "SHA-256")
+		if isDarwin {
+			notExist(t, filepath.Join(s.home, "Applications", "Agent Command.app"))
+		} else {
+			notExist(t, s.bin("agent-command-ui"))
 		}
 	})
 
@@ -387,10 +447,40 @@ func TestShUnifiedInstallModes(t *testing.T) {
 		s := newSandbox(t, newTap(t, "0.2.0", newRelease(t, "0.2.0")))
 		out := s.mustRun(nil, "--mode=both")
 
-		mustContain(t, out, "no desktop UI archive")
+		if isDarwin {
+			mustContain(t, out, "no AgentCommand.zip")
+			notExist(t, filepath.Join(s.home, "Applications", "Agent Command.app"))
+		} else {
+			mustContain(t, out, "no desktop UI archive")
+			notExist(t, s.bin("agent-command-ui"))
+		}
 		s.linksTo("0.2.0")
-		notExist(t, s.bin("agent-command-ui"))
 	})
+
+	if isDarwin {
+		t.Run("macOS honors ACMD_APP_DIR and stops for brew cask", func(t *testing.T) {
+			rel := newRelease(t, "0.2.0").withDesktop(t)
+			s := newSandbox(t, newTap(t, "0.2.0", rel))
+			customDir := filepath.Join(s.home, "MyApps")
+			out := s.mustRun([]string{"ACMD_APP_DIR=" + customDir, "FAKEGH_LOGGED_IN=1"}, "--mode=both")
+			mustContain(t, out, "checked AgentCommand.zip's build attestation")
+			appPath := filepath.Join(customDir, "Agent Command.app")
+			mustContain(t, out, "installed Agent Command.app 0.2.0 in "+appPath)
+			if _, err := os.Stat(filepath.Join(appPath, "Contents", "Info.plist")); err != nil {
+				t.Fatalf("expected app in ACMD_APP_DIR: %v", err)
+			}
+			s.mustRun(nil, "--uninstall")
+			notExist(t, appPath)
+
+			// Brew cask guard.
+			s2 := newSandbox(t, newTap(t, "0.2.0", rel))
+			s2.fake("brew", "#!/bin/sh\n[ \"$*\" = 'list --cask --versions agent-command' ] && echo 'agent-command 0.1.0'\nexit 0\n")
+			out2 := s2.mustFail(nil, "--mode=both")
+			mustContain(t, out2, "agent-command 0.1.0 is installed with brew")
+			mustContain(t, out2, "brew upgrade agent-command")
+			s2.nothingInstalled()
+		})
+	}
 }
 
 // runs is what fakeacmd recorded, without exe=, which on Unix is the
@@ -403,6 +493,12 @@ func (s *sandbox) runs() []string {
 		got = append(got, line)
 	}
 	return got
+}
+
+// corruptDesktop makes the desktop archive differ from its SHA-256 in checksums.txt.
+func (r *release) corruptDesktop() *release {
+	r.desktopArchive = append(append([]byte{}, r.desktopArchive...), 0)
+	return r
 }
 
 func sameLog(got, want []string) bool {
