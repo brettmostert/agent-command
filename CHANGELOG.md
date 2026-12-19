@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.131.1](https://github.com/brettmostert/agent-command/compare/v0.131.0...v0.131.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* package windows desktop zips without zip and upload desktop archives ([#342](https://github.com/brettmostert/agent-command/issues/342)) ([04bd755](https://github.com/brettmostert/agent-command/commit/04bd75528d6e3949a8211bad8f92a726e725b048))
+
 ## [0.131.0](https://github.com/brettmostert/agent-command/compare/v0.130.0...v0.131.0) (2026-12-19)
 
 
