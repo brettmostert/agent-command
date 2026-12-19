@@ -146,7 +146,18 @@ impl Conn {
     /// After this returns `Ok(())`, read events with [`Self::next_event_raw`].
     pub fn subscribe(&mut self, req: &SubscribeRequest) -> Result<(), IpcError> {
         let _ = self.call_raw(OP_SUBSCRIBE, Some(req), None)?;
-        self.set_timeout(None)?;
+        // On macOS, clearing SO_RCVTIMEO/SO_SNDTIMEO after the peer has already
+        // closed its end (with buffered events still readable) returns EINVAL.
+        if let Err(IpcError::Io(err)) = self.set_timeout(None)
+            && !matches!(
+                err.kind(),
+                io::ErrorKind::InvalidInput
+                    | io::ErrorKind::ConnectionReset
+                    | io::ErrorKind::NotConnected
+            )
+        {
+            return Err(IpcError::Io(err));
+        }
         Ok(())
     }
 
@@ -470,6 +481,7 @@ mod tests {
                                 });
                                 writeln!(writer, "{ev1}").expect("write ev1");
                                 writeln!(writer, "{ev2}").expect("write ev2");
+                                writer.flush().expect("flush");
                                 break;
                             }
                             _ => {

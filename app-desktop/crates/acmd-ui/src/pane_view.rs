@@ -377,37 +377,39 @@ fn render_pane_leaf(
 
     header = header.child(spacer());
 
-    let copy_sid = session_id.to_string();
-    let acmd_tag = format!("acmd-{pane_id}");
-    let acmd_copied = state.is_tag_recently_copied(&acmd_tag);
-    let acmd_pill_text = if acmd_copied {
-        "copied".to_string()
-    } else {
-        format!("acmd {short_sid}")
-    };
-    let acmd_tag_click = acmd_tag.clone();
-    header = header.child(
-        el().key(format!("pane-id-{pane_id}"))
-            .role("button")
-            .label(format!("Copy acmd session ID {short_sid}"))
-            .help(format!("acmd session ID: {session_id} — click to copy"))
-            .px(5.0)
-            .py(1.0)
-            .radius(4.0)
-            .fill(t.elevated)
-            .hover(t.hover)
-            .cursor(Cursor::Pointer)
-            .on_press(move |ui: &mut UiState| {
-                ui.copy_text_with_tag(&acmd_tag_click, "session ID", &copy_sid);
-            })
-            .child(
-                text(acmd_pill_text)
-                    .font(TextStyle::new(10.0, 500.0).family(Family::Mono))
-                    .color(if acmd_copied { t.accent } else { t.text_muted }),
-            ),
-    );
+    if !multi_pane {
+        let copy_sid = session_id.to_string();
+        let acmd_tag = format!("acmd-{pane_id}");
+        let acmd_copied = state.is_tag_recently_copied(&acmd_tag);
+        let acmd_pill_text = if acmd_copied {
+            "copied".to_string()
+        } else {
+            format!("acmd {short_sid}")
+        };
+        let acmd_tag_click = acmd_tag.clone();
+        header = header.child(
+            el().key(format!("pane-id-{pane_id}"))
+                .role("button")
+                .label(format!("Copy acmd session ID {short_sid}"))
+                .help(format!("acmd session ID: {session_id} — click to copy"))
+                .px(5.0)
+                .py(1.0)
+                .radius(4.0)
+                .fill(t.elevated)
+                .hover(t.hover)
+                .cursor(Cursor::Pointer)
+                .on_press(move |ui: &mut UiState| {
+                    ui.copy_text_with_tag(&acmd_tag_click, "session ID", &copy_sid);
+                })
+                .child(
+                    text(acmd_pill_text)
+                        .font(TextStyle::new(10.0, 500.0).family(Family::Mono))
+                        .color(if acmd_copied { t.accent } else { t.text_muted }),
+                ),
+        );
+    }
 
-    if let Some(agent_sid) = claude_sid {
+    if !multi_pane && let Some(agent_sid) = claude_sid {
         let short_agent = short_id(agent_sid);
         let agent_label = if harness.is_empty() { "agent" } else { harness };
         let agent_tag = format!("agent-{pane_id}");
@@ -681,12 +683,21 @@ fn render_terminal_surface(
 
     let metrics = CellMetrics::for_font_size(state.app.prefs.font_size);
     let pid_focus = pane_id.to_string();
+    let pid_drag = pane_id.to_string();
     let sid_layout = session_id.to_string();
     let sid_key = session_id.to_string();
+    let sid_drag = session_id.to_string();
+    let sid_wheel = session_id.to_string();
+    let active_sel = state
+        .term_selection
+        .as_ref()
+        .and_then(|(sid, sel)| (sid == session_id && sel.is_non_empty()).then_some(*sel));
 
     let content = match state.terminals.get(session_id) {
         Some(term) => match (&term.connection, &term.snapshot) {
-            (_, Some(snap)) => build_terminal_grid(snap, &state.palette, metrics, focused),
+            (_, Some(snap)) => {
+                build_terminal_grid(snap, &state.palette, metrics, focused, active_sel)
+            }
             (TermConnection::Disconnected(reason), None) => {
                 let sid_retry = session_id.to_string();
                 col()
@@ -753,7 +764,61 @@ fn render_terminal_surface(
         .ime_purpose(ImePurpose::Terminal)
         .on_press(move |ui: &mut UiState| {
             ui.focus_pane_by_id(&pid_focus);
+            ui.term_selection = None;
             ui.ensure_visible_terminals_attached();
+        })
+        .on_drag(move |ui: &mut UiState, drag: &mut Drag, _tx| {
+            if drag.cancelled() {
+                ui.term_selection = None;
+                return;
+            }
+            let m = CellMetrics::for_font_size(ui.app.prefs.font_size);
+            let col = ((drag.x - 8.0).max(0.0) / m.width).floor() as u16;
+            let row = ((drag.y - 6.0).max(0.0) / m.height).floor() as u16;
+            match drag.phase {
+                Phase::Down => {
+                    ui.focus_pane_by_id(&pid_drag);
+                    ui.term_selection = Some((
+                        sid_drag.clone(),
+                        crate::terminal_view::TerminalSelection {
+                            anchor: (col, row),
+                            head: (col, row),
+                        },
+                    ));
+                }
+                Phase::Move => {
+                    if let Some((ref sid, ref mut sel)) = ui.term_selection
+                        && sid == &sid_drag
+                    {
+                        sel.head = (col, row);
+                    }
+                }
+                Phase::Up => {
+                    if let Some((ref sid, ref mut sel)) = ui.term_selection
+                        && sid == &sid_drag
+                    {
+                        sel.head = (col, row);
+                        if !sel.is_non_empty() {
+                            ui.term_selection = None;
+                        }
+                    }
+                }
+            }
+        })
+        .on_wheel(move |ui: &mut UiState, ev, _tx| {
+            let m = CellMetrics::for_font_size(ui.app.prefs.font_size);
+            // Positive dy in Rune wheel events = scroll down; negative dy = scroll up.
+            // Invert so natural/wheel scrolling moves viewport intuitively.
+            let raw = (-ev.dy / m.height).round() as isize;
+            let delta = if raw == 0 && ev.dy.abs() > 0.5 {
+                if ev.dy > 0.0 { -1 } else { 1 }
+            } else {
+                raw.clamp(-12, 12)
+            };
+            if delta != 0 {
+                ui.scroll_terminal_delta(&sid_wheel, delta);
+            }
+            true
         })
         .on_layout(move |ui: &mut UiState, rect: [f32; 4]| {
             let inner_w = (rect[2] - 16.0).max(0.0);
@@ -767,6 +832,21 @@ fn render_terminal_surface(
         .on_key(move |ui: &mut UiState, ev, _| {
             if !matches!(ui.app.overlay, acmd_core::ActiveOverlay::None) {
                 return false;
+            }
+            let is_copy = (ev.mods.cmd && matches!(&ev.key, Key::Command('c' | 'C')))
+                || (ev.mods.ctrl
+                    && ev.mods.shift
+                    && matches!(&ev.key, Key::Text(s) if s.eq_ignore_ascii_case("c")));
+            if is_copy && ui.copy_terminal_selection(&sid_key) {
+                return true;
+            }
+            let is_select_all = (ev.mods.cmd && matches!(&ev.key, Key::Command('a' | 'A')))
+                || (ev.mods.ctrl
+                    && ev.mods.shift
+                    && matches!(&ev.key, Key::Text(s) if s.eq_ignore_ascii_case("a")));
+            if is_select_all {
+                ui.select_all_terminal(&sid_key);
+                return true;
             }
             let is_paste = (ev.mods.cmd
                 && matches!(&ev.key, Key::Command('v' | 'V') | Key::Text(_)))
@@ -783,12 +863,29 @@ fn render_terminal_surface(
                 }
                 return true;
             }
+            if ev.mods.shift && matches!(ev.key, Key::PageUp) {
+                ui.scroll_terminal_delta(&sid_key, -12);
+                return true;
+            }
+            if ev.mods.shift && matches!(ev.key, Key::PageDown) {
+                ui.scroll_terminal_delta(&sid_key, 12);
+                return true;
+            }
+            if (ev.mods.shift || ev.mods.cmd) && matches!(ev.key, Key::Home) {
+                ui.terminals.scroll_top(&sid_key);
+                return true;
+            }
+            if (ev.mods.shift || ev.mods.cmd) && matches!(ev.key, Key::End) {
+                ui.terminals.scroll_bottom(&sid_key);
+                return true;
+            }
             let is_clear = ev.mods.cmd && matches!(&ev.key, Key::Command('k' | 'K'));
             if is_clear {
                 ui.terminals.send_input(&sid_key, vec![0x0c]);
                 return true;
             }
             if let Some(bytes) = encode_rune_key_for_terminal(ev) {
+                ui.term_selection = None;
                 ui.terminals.send_input(&sid_key, bytes);
                 return true;
             }

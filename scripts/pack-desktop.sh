@@ -6,6 +6,7 @@
 # Usage:
 #   scripts/pack-desktop.sh <version> <dist> [binary-path]
 set -euo pipefail
+export PATH="$HOME/.cargo/bin:$PATH"
 
 if [[ $# -lt 2 || $# -gt 3 ]]; then
 	echo "usage: $0 <version> <dist> [binary-path]" >&2
@@ -45,7 +46,7 @@ fi
 if [[ -n "$bin_override" ]]; then
 	src_bin="$bin_override"
 else
-	(cd "$root/app-desktop" && cargo build --profile release-thin -p acmd-ui --bin agent-command-ui)
+	(cd "$root/app-desktop" && ACMD_APP_VERSION="${version#v}" cargo build --profile release-thin -p acmd-ui --bin agent-command-ui)
 	src_bin="$root/app-desktop/target/release-thin/$bin_name"
 fi
 

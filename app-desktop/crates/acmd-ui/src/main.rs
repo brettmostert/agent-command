@@ -1,6 +1,7 @@
 //! Agent Command cross-platform desktop UI (Rune + `libghostty-vt`).
 
 mod changes_view;
+mod context_menu;
 mod inbox_view;
 mod markdown_view;
 mod marks;
@@ -32,6 +33,7 @@ use rune::tok::TextStyle;
 use rune::{App, AppSpec, Cx, El, Key, KeyEvent, Tx, col, el, row, spacer, text};
 
 use crate::changes_view::build_changes_drawer;
+use crate::context_menu::{build_context_menu, build_crud_modal};
 use crate::overlays::build_overlay;
 use crate::pane_view::build_pane_workspace;
 use crate::platform_bridge::{APP_ID, DesktopBridge};
@@ -112,15 +114,30 @@ fn view(state: &UiState, cx: &mut Cx<UiState>) -> El {
         root = root.child(popover);
     }
 
+    if let Some(menu) = build_context_menu(state) {
+        root = root.child(menu);
+    }
+
+    if let Some(modal) = build_crud_modal(state) {
+        root = root.child(modal);
+    }
+
     root
 }
 
 fn handle_key_preview(ui: &mut UiState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
     ui.record_user_activity();
 
-    if matches!(ev.key, Key::Escape) && (ui.status_warnings_open || ui.status_popup_menu_open) {
+    if matches!(ev.key, Key::Escape)
+        && (ui.status_warnings_open
+            || ui.status_popup_menu_open
+            || ui.context_menu.is_some()
+            || ui.crud_modal.is_some())
+    {
         ui.status_warnings_open = false;
         ui.status_popup_menu_open = false;
+        ui.context_menu = None;
+        ui.crud_modal = None;
         return true;
     }
 
@@ -513,7 +530,7 @@ fn main() {
     if std::env::args().any(|a| a == "--version") {
         println!(
             "agent-command-ui {} (vt={}, modifier={:?})",
-            env!("CARGO_PKG_VERSION"),
+            crate::state::app_version(),
             acmd_vt::available(),
             caps.primary_modifier
         );
@@ -544,7 +561,7 @@ fn main() {
     let client = Arc::new(DaemonClient::new(
         socket,
         Some(identity),
-        env!("CARGO_PKG_VERSION"),
+        crate::state::app_version(),
     ));
 
     let mut spec = AppSpec::without_init("Agent Command", (1240.0, 760.0), view);
@@ -573,13 +590,30 @@ fn main() {
         handle_focus.update(move |ui, _| ui.set_window_focused(focused));
     });
 
-    // Wire AppHandle + native tray and OS notifications on the UI thread.
+    #[cfg(target_os = "macos")]
+    let (toggle_app_chord, popup_chord) = ("ctrl+cmd+a", "ctrl+cmd+o");
+    #[cfg(not(target_os = "macos"))]
+    let (toggle_app_chord, popup_chord) = ("ctrl+alt+a", "ctrl+alt+o");
+
+    let app = app
+        .global_shortcut(toggle_app_chord, |ui: &mut UiState, _| {
+            ui.toggle_app_visibility();
+        })
+        .global_shortcut(popup_chord, |ui: &mut UiState, _| {
+            ui.global_open_reply_popup();
+        });
+
+    // Wire AppHandle + native tray, OS notifications, and bundled release notes on the UI thread.
     let handle_init = handle.clone();
+    let check_rn = !demo_flag && !rune::is_headless();
     handle.update(move |ui, _| {
         let tray_enabled = ui.app.prefs.tray_enabled;
         ui.handle = Some(handle_init.clone());
         DesktopBridge::init_notifications(handle_init.clone());
         ui.bridge.init_tray(handle_init, tray_enabled);
+        if check_rn {
+            ui.load_and_check_release_notes();
+        }
     });
 
     // Background daemon subscriber + visibility-gated pollers (skipped in demo/headless mode).

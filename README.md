@@ -3,7 +3,7 @@
 > [!WARNING]
 > **Very early development: not even beta yet.** Expect rough edges, missing pieces and breaking changes between releases, with no upgrade path kept for old versions. Don't rely on it for anything important yet.
 
-Run Claude Code and Antigravity sessions, and terminals, side by side, in a native macOS app built on [libghostty](https://github.com/ghostty-org/ghostty), or in your browser. Sessions run in a daemon, so they keep running when you close a pane or quit the app. Each one shows its live status: busy, waiting on you, done, paused or error.
+Run Claude Code and Antigravity sessions, and terminals, side by side, in a native cross-platform desktop app (macOS, Linux and Windows) built on [Rune](https://github.com/anomalyco/rune) and [libghostty-vt](https://github.com/ghostty-org/ghostty), or in your browser. Sessions run in a daemon, so they keep running when you close a pane or quit the app. Each one shows its live status: busy, waiting on you, done, paused or error.
 
 ![Agent Command: groups and folders in the sidebar, a Claude session and a terminal split side by side](docs/images/demo.png)
 
@@ -84,9 +84,9 @@ Run Claude Code and Antigravity sessions, and terminals, side by side, in a nati
 
 **Platforms**
 
-- **macOS:** the app, the web UI and acmd.
-- **Linux and WSL2:** acmd, its terminal UI and the web UI. A GTK4 Linux UI can be [built from source](#the-linux-ui).
-- **Windows:** acmd as a client only: it connects to hosts, but runs no sessions. The web UI shows those hosts' sessions.
+- **macOS:** the native desktop app (`Agent Command.app`), the web UI, Read Aloud speech engine, and `acmd`.
+- **Linux and WSL2:** the native desktop UI (`agent-command-ui`), `acmd`, its terminal UI and the web UI.
+- **Windows:** the native desktop UI (`agent-command-ui.exe`) and `acmd` as a client daemon (it connects to Remote hosts, and runs no local sessions). The web UI also shows those hosts' sessions.
 
 ## Remote sessions
 
@@ -259,37 +259,21 @@ It downloads the latest release, checks its SHA-256, and installs acmd in `~/.lo
 | `--no-init` | `ACMD_NO_INIT=1` | Skips `acmd init`. |
 | `--uninstall` | `ACMD_UNINSTALL=1` | Runs `acmd uninstall --yes`, then removes acmd, the desktop UI and their links. |
 
-### Cross-platform desktop UI (preview)
+### Cross-platform desktop UI (`app-desktop/`)
 
-A cross-platform native desktop UI (`app-desktop/`, built in Rust with [Rune](https://github.com/anomalyco/rune) and `libghostty-vt`) is being built in parallel for macOS, Linux and Windows alongside the existing macOS Swift app.
+Agent Command ships a single native desktop UI (`app-desktop/`, built in Rust with [Rune](https://github.com/anomalyco/rune) and `libghostty-vt`) for macOS, Linux and Windows.
 
-- **Install with the unified installer:** run `scripts/install.sh` (or `scripts/install.ps1` on Windows) with `--mode both` or `--mode client` (or pick interactively on a TTY).
+- **macOS:** installed as `Agent Command.app` via `brew install --cask brettmostert/tap/agent-command`, or via `scripts/install.sh --mode both`.
+- **Linux & Windows:** installed with the unified installer (`scripts/install.sh --mode both|client` or `scripts/install.ps1` with `$env:ACMD_MODE = "both"` / `"client"`).
 - **Build from source:** requires the pinned Rust toolchain (`app-desktop/rust-toolchain.toml`) and `libghostty-vt` (`scripts/build-ghostty.sh --prebuilt` on macOS or `scripts/build-ghostty.sh` on Linux):
 
 ```sh
 make desktop          # builds ./dist/agent-command-ui
+make app              # macOS: builds signed ./dist/Agent Command.app
 make lint-desktop     # Rune pin check, wire drift, rustfmt, clippy
 make test-desktop     # workspace unit tests + >= 80% LLVM coverage gate
 make test-desktop-ui  # audits all 16 headless Rune UI scenes (0 warnings)
 ```
-
-### The Linux UI
-
-The Linux UI is a GTK4 app for a Linux desktop. Releases don't include it yet, so build it from a clone of this repo, with the Go version `go.mod` names, a C compiler, pkg-config, and the GTK4, libadwaita and VTE (GTK4) libraries:
-
-```sh
-# Debian and Ubuntu
-sudo apt-get install gcc pkg-config libgtk-4-dev libadwaita-1-dev libvte-2.91-gtk4-dev
-# Arch
-sudo pacman -S --needed base-devel gtk4 libadwaita vte4
-
-git clone https://github.com/brettmostert/agent-command && cd agent-command
-git checkout "v$(acmd version | cut -d' ' -f2)"   # the release of the acmd you run
-make linux-ui
-install -m 755 dist/agent-command-ui ~/.local/bin/
-```
-
-Install acmd first, any way above, so the checkout matches it. acmd looks for `agent-command-ui` next to itself, then on your PATH. With it there, `acmd` on a desktop opens the Linux UI, and `acmd --terminal` opens the terminal UI instead. acmd is in beta and what it sends its clients can change, so when you upgrade acmd, check out the new release and build the Linux UI again.
 
 ### The service
 

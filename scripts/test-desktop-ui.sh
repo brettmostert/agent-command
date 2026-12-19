@@ -2,6 +2,7 @@
 # Runs the headless Rune UI audit across every built-in scene and asserts zero
 # layout warnings and non-empty semantic trees.
 set -euo pipefail
+export PATH="$HOME/.cargo/bin:$PATH"
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 desktop_dir="$root/app-desktop"

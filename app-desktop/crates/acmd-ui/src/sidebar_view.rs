@@ -344,18 +344,35 @@ fn build_expanded_sidebar(state: &UiState) -> El {
         );
     }
 
-    controls = controls.child(spacer()).child(header_chip(
-        "btn-new-session",
-        "+ New",
-        "Start a new agent or terminal session",
-        false,
-        t.accent,
-        t.surface,
-        t.hover,
-        t.text_primary,
-        t.text_primary,
-        |ui: &mut UiState| ui.open_harness_picker(),
-    ));
+    controls = controls
+        .child(spacer())
+        .child(header_chip(
+            "btn-new-group",
+            "+ Group",
+            "Create a new group or folder",
+            false,
+            t.accent,
+            t.surface,
+            t.hover,
+            t.text_primary,
+            t.text_secondary,
+            |ui: &mut UiState| {
+                let ws_id = ui.selected_workspace_id.clone();
+                ui.open_group_crud_modal(None, None, ws_id, false, "", "", "blue");
+            },
+        ))
+        .child(header_chip(
+            "btn-new-session",
+            "+ New",
+            "Start a new agent or terminal session",
+            false,
+            t.accent,
+            t.surface,
+            t.hover,
+            t.text_primary,
+            t.text_primary,
+            |ui: &mut UiState| ui.open_harness_picker(),
+        ));
 
     // 4. Scrollable workspaces / groups / sessions tree
     let mut list = col()
@@ -642,7 +659,7 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
         } => {
             let chevron = if collapsed { "▸" } else { "▾" };
             let title = if host.is_empty() {
-                name
+                name.clone()
             } else {
                 format!("{name} · {host}")
             };
@@ -663,6 +680,21 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
                 None => format!("Workspace {title} — click to collapse or expand"),
             };
             let ws_key = key.clone();
+            let ws_ctx_id = key
+                .split_once('/')
+                .map_or_else(|| key.clone(), |(_, id)| id.to_string());
+            let ws_ctx_host = (!host.is_empty()).then_some(host.clone());
+            let ws_ctx_name = name.clone();
+            let ws_ctx_path = path.clone();
+            let ws_ctx_desc = description.clone();
+            let ws_is_default = state
+                .app
+                .snapshot
+                .as_ref()
+                .and_then(|s| s.workspaces.as_ref())
+                .and_then(|list| list.iter().find(|w| w.id == ws_ctx_id))
+                .and_then(|w| w.default)
+                .unwrap_or(false);
             let mut top = row()
                 .w_full()
                 .center_y()
@@ -721,6 +753,20 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
                         ui.app.sidebar.collapsed_workspaces.insert(ws_key.clone());
                     }
                 })
+                .on_secondary_press(move |ui: &mut UiState, p, _| {
+                    ui.open_context_menu(
+                        crate::context_menu::ContextMenuTarget::Workspace {
+                            id: ws_ctx_id.clone(),
+                            name: ws_ctx_name.clone(),
+                            host: ws_ctx_host.clone(),
+                            path: ws_ctx_path.clone(),
+                            description: ws_ctx_desc.clone(),
+                            is_default: ws_is_default,
+                        },
+                        p.x,
+                        p.y,
+                    );
+                })
                 .child(top);
             if let Some(sub) = sub_line {
                 ws_col = ws_col.child(
@@ -761,6 +807,12 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
             let indent = 10.0 + f32::from(depth) * LEVEL_INDENT;
             let gkey = key.clone();
             let gid_sel = id.clone();
+            let grp_ctx_id = id.clone();
+            let grp_ctx_name = name.clone();
+            let grp_ctx_host = key.split_once('/').map(|(h, _)| h.to_string());
+            let grp_ctx_is_folder = kind == "folder";
+            let grp_ctx_path = path.clone();
+            let grp_ctx_color = color.clone();
             let group_muted = state.app.prefs.muted_groups.contains(&id);
 
             let mut top = row()
@@ -854,6 +906,20 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
                     if !ui.app.sidebar.collapsed_groups.remove(&gkey) {
                         ui.app.sidebar.collapsed_groups.insert(gkey.clone());
                     }
+                })
+                .on_secondary_press(move |ui: &mut UiState, p, _| {
+                    ui.open_context_menu(
+                        crate::context_menu::ContextMenuTarget::Group {
+                            id: grp_ctx_id.clone(),
+                            name: grp_ctx_name.clone(),
+                            host: grp_ctx_host.clone(),
+                            is_folder: grp_ctx_is_folder,
+                            path: grp_ctx_path.clone(),
+                            color: grp_ctx_color.clone(),
+                        },
+                        p.x,
+                        p.y,
+                    );
                 })
                 .child(top);
             if kind == "folder"
@@ -1229,6 +1295,12 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
             // Subtle vertical nesting rail when indented under a group/workspace
             let inner = col().grow(1.0).min_w(0.0).gap(2.0).child(top).child(bottom);
 
+            let ctx_sid = id.clone();
+            let ctx_sname = name.clone();
+            let ctx_scwd = cwd.clone();
+            let ctx_shost = host.clone();
+            let ctx_in_set = set_link.is_some();
+            let ctx_is_agent = !harness_kind.eq_ignore_ascii_case("terminal");
             let mut card = row()
                 .key(format!("sess-{idx}-{id}"))
                 .role("button")
@@ -1249,7 +1321,22 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
                 })
                 .hover(if is_selected { t.selected } else { t.hover })
                 .cursor(Cursor::Pointer)
-                .on_press(move |ui: &mut UiState| ui.select_session(&sid));
+                .on_press(move |ui: &mut UiState| ui.select_session(&sid))
+                .on_secondary_press(move |ui: &mut UiState, p, _| {
+                    ui.open_context_menu(
+                        crate::context_menu::ContextMenuTarget::Session {
+                            id: ctx_sid.clone(),
+                            name: ctx_sname.clone(),
+                            cwd: ctx_scwd.clone(),
+                            host: ctx_shost.clone(),
+                            archived,
+                            in_set: ctx_in_set,
+                            is_agent: ctx_is_agent,
+                        },
+                        p.x,
+                        p.y,
+                    );
+                });
 
             if let Some(link) = set_link {
                 let link_glyph = match link {

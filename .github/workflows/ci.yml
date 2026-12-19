@@ -150,8 +150,8 @@ jobs:
           speech: "true"
       - name: test (race + coverage gate)
         run: make test
-      - name: test with libghostty, and test the app
-        run: make test-vt test-app
+      - name: test with libghostty
+        run: make test-vt
       # A mistake in the cask template would otherwise first show up when a user
       # runs brew upgrade, after a release.
       - name: check the Homebrew cask
@@ -248,10 +248,6 @@ jobs:
         with:
           path: ~/.cache/agent-command/ghostty
           key: ${{ steps.ghostty.outputs.key }}
-      - name: install the Linux UI dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev libvte-2.91-gtk4-dev
       - name: build libghostty-vt
         run: scripts/build-ghostty.sh
       - name: lint
@@ -264,12 +260,8 @@ jobs:
         run: make test
       - name: test with libghostty-vt
         run: make test-vt
-      - name: test the Linux UI's daemon client and state
-        run: make test-ui-core
       - name: build
         run: make build
-      - name: build the Linux UI
-        run: make linux-ui
       # As the release packs them, so a release is never the first time.
       - name: pack the Windows zips, and check the Scoop manifest
         run: |
@@ -306,10 +298,10 @@ jobs:
         if: matrix.distro == 'debian'
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends ca-certificates curl git make gcc g++ pkg-config xz-utils procps libgtk-4-dev libadwaita-1-dev libvte-2.91-gtk4-dev
+          apt-get install -y --no-install-recommends ca-certificates curl git make gcc g++ pkg-config xz-utils procps
       - name: install the build tools (Arch)
         if: matrix.distro == 'arch'
-        run: pacman -Syu --noconfirm --needed base-devel git curl xz gtk4 libadwaita vte4
+        run: pacman -Syu --noconfirm --needed base-devel git curl xz
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -348,15 +340,10 @@ jobs:
         run: make test
       - name: test with libghostty-vt
         run: make test-vt
-      - name: test the Linux UI's daemon client and state
-        run: make test-ui-core
       - name: build
         run: make build
-      - name: build the Linux UI
-        run: make linux-ui
 
   # Cross-platform Rust desktop UI (app-desktop/, Rune + libghostty-vt).
-  # Runs in parallel alongside the existing macOS Swift and Linux GTK UIs until cutover.
   desktop:
     name: desktop (${{ matrix.os }})
     runs-on: ${{ matrix.runner }}

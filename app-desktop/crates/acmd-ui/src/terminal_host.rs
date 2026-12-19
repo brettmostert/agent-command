@@ -24,6 +24,9 @@ pub enum TermConnection {
 enum TerminalCmd {
     Input(Vec<u8>),
     Resize { cols: u16, rows: u16 },
+    ScrollDelta(isize),
+    ScrollTop,
+    ScrollBottom,
     Detach,
 }
 
@@ -92,6 +95,30 @@ impl LiveTerminal {
     pub fn detach(&mut self) {
         if let Some(tx) = self.tx.take() {
             drop(tx.send(TerminalCmd::Detach));
+        }
+    }
+
+    /// Scrolls the terminal scrollback viewport by `delta` rows (negative = up, positive = down).
+    pub fn scroll_delta(&self, delta: isize) {
+        if delta == 0 {
+            return;
+        }
+        if let Some(tx) = &self.tx {
+            drop(tx.send(TerminalCmd::ScrollDelta(delta)));
+        }
+    }
+
+    /// Scrolls to the top of scrollback history.
+    pub fn scroll_top(&self) {
+        if let Some(tx) = &self.tx {
+            drop(tx.send(TerminalCmd::ScrollTop));
+        }
+    }
+
+    /// Scrolls back to the bottom live screen.
+    pub fn scroll_bottom(&self) {
+        if let Some(tx) = &self.tx {
+            drop(tx.send(TerminalCmd::ScrollBottom));
         }
     }
 }
@@ -184,6 +211,27 @@ impl TerminalManager {
     pub fn resize(&mut self, session_id: &str, cols: u16, rows: u16) {
         if let Some(term) = self.sessions.get_mut(session_id) {
             term.resize(cols, rows);
+        }
+    }
+
+    /// Scrolls `session_id`'s scrollback viewport by `delta` rows (negative = up, positive = down).
+    pub fn scroll_delta(&self, session_id: &str, delta: isize) {
+        if let Some(term) = self.sessions.get(session_id) {
+            term.scroll_delta(delta);
+        }
+    }
+
+    /// Scrolls `session_id`'s scrollback viewport to the top.
+    pub fn scroll_top(&self, session_id: &str) {
+        if let Some(term) = self.sessions.get(session_id) {
+            term.scroll_top();
+        }
+    }
+
+    /// Scrolls `session_id`'s scrollback viewport to the live bottom.
+    pub fn scroll_bottom(&self, session_id: &str) {
+        if let Some(term) = self.sessions.get(session_id) {
+            term.scroll_bottom();
         }
     }
 
@@ -301,8 +349,39 @@ fn run_host_worker<F>(
         while let Ok(cmd) = rx.recv() {
             match cmd {
                 TerminalCmd::Input(bytes) => {
+                    {
+                        let mut guard = vt_writer.lock().unwrap_or_else(|e| e.into_inner());
+                        guard.0.scroll_viewport_bottom();
+                    }
                     if writer.send_input(&bytes).is_err() {
                         break;
+                    }
+                }
+                TerminalCmd::ScrollDelta(delta) => {
+                    let mut guard = vt_writer.lock().unwrap_or_else(|e| e.into_inner());
+                    guard.0.scroll_viewport_delta(delta);
+                    let (ref term, ref mut rs, _, _) = *guard;
+                    if let Ok(snap) = rs.capture(term) {
+                        drop(guard);
+                        notify_writer(sid_writer.clone(), TerminalUpdate::Frame(snap));
+                    }
+                }
+                TerminalCmd::ScrollTop => {
+                    let mut guard = vt_writer.lock().unwrap_or_else(|e| e.into_inner());
+                    guard.0.scroll_viewport_top();
+                    let (ref term, ref mut rs, _, _) = *guard;
+                    if let Ok(snap) = rs.capture(term) {
+                        drop(guard);
+                        notify_writer(sid_writer.clone(), TerminalUpdate::Frame(snap));
+                    }
+                }
+                TerminalCmd::ScrollBottom => {
+                    let mut guard = vt_writer.lock().unwrap_or_else(|e| e.into_inner());
+                    guard.0.scroll_viewport_bottom();
+                    let (ref term, ref mut rs, _, _) = *guard;
+                    if let Ok(snap) = rs.capture(term) {
+                        drop(guard);
+                        notify_writer(sid_writer.clone(), TerminalUpdate::Frame(snap));
                     }
                 }
                 TerminalCmd::Resize { cols, rows } => {

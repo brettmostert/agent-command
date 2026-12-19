@@ -264,8 +264,8 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
-  # Parallel cross-platform Rust desktop UI (Rune + libghostty-vt).
-  # Publishes archives alongside the existing macOS Swift app until cutover.
+  # Cross-platform Rust desktop UI (Rune + libghostty-vt) standalone archives
+  # for macOS, Linux, and Windows (used by install.sh / install.ps1 / Scoop).
   build-desktop:
     needs: release-please
     if: needs.release-please.outputs.release_created == 'true'

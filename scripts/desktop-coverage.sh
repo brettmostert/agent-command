@@ -2,6 +2,7 @@
 # Runs LLVM source-based coverage for the desktop Rust logic crates
 # (acmd-wire, acmd-ipc, acmd-core) and enforces the >= 80% line coverage gate.
 set -euo pipefail
+export PATH="$HOME/.cargo/bin:$PATH"
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 desktop_dir="$root/app-desktop"

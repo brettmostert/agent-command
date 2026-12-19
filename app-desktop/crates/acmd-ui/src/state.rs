@@ -30,12 +30,20 @@ use acmd_wire::{
 use rune::{AppHandle, TextEdit};
 use serde_json::json;
 
+use crate::context_menu::{ContextMenuState, ContextMenuTarget, CrudModal};
 use crate::markdown_view::{MarkdownFormat, apply_markdown_format};
 use crate::platform_bridge::DesktopBridge;
 use crate::terminal_host::TerminalManager;
+use crate::terminal_view::TerminalSelection;
 use crate::theme::{
     BUILTIN_THEME_NAME, UiTheme, list_available_themes, load_palette_by_name, resolve_initial_theme,
 };
+
+/// Build-stamped application version (`ACMD_APP_VERSION` in release builds, else `Cargo.toml`).
+#[must_use]
+pub fn app_version() -> &'static str {
+    option_env!("ACMD_APP_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+}
 
 /// Root Rune UI state owned on the UI thread.
 pub struct UiState {
@@ -103,6 +111,12 @@ pub struct UiState {
     pub inbox_history_cursor: String,
     pub pending_split_dir: Option<SplitDirection>,
     pub layout_loaded: bool,
+    pub term_selection: Option<(String, TerminalSelection)>,
+    pub context_menu: Option<ContextMenuState>,
+    pub crud_modal: Option<CrudModal>,
+    pub crud_name_edit: TextEdit,
+    pub crud_path_edit: TextEdit,
+    pub crud_desc_edit: TextEdit,
     pub socket_display: String,
     pub toast: Option<String>,
     pub demo_mode: bool,
@@ -203,10 +217,263 @@ impl UiState {
             inbox_history_cursor: String::new(),
             pending_split_dir: None,
             layout_loaded: false,
+            term_selection: None,
+            context_menu: None,
+            crud_modal: None,
+            crud_name_edit: TextEdit::default(),
+            crud_path_edit: TextEdit::default(),
+            crud_desc_edit: TextEdit::default(),
             socket_display,
             toast: None,
             demo_mode: false,
         }
+    }
+
+    /// Scrolls the terminal scrollback viewport for `session_id` by `delta` rows.
+    pub fn scroll_terminal_delta(&mut self, session_id: &str, delta: isize) {
+        self.terminals.scroll_delta(session_id, delta);
+    }
+
+    /// Copies the active drag-selection for `session_id` to the clipboard if non-empty.
+    pub fn copy_terminal_selection(&mut self, session_id: &str) -> bool {
+        let Some((ref sid, sel)) = self.term_selection else {
+            return false;
+        };
+        if sid != session_id || !sel.is_non_empty() {
+            return false;
+        }
+        let Some(snap) = self
+            .terminals
+            .get(session_id)
+            .and_then(|t| t.snapshot.as_ref())
+        else {
+            return false;
+        };
+        let selected = sel.extract_text(snap);
+        if selected.is_empty() {
+            return false;
+        }
+        if copy_to_clipboard(&selected) {
+            self.toast = Some("Copied selection".to_string());
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Selects every visible cell in `session_id`'s terminal viewport.
+    pub fn select_all_terminal(&mut self, session_id: &str) {
+        if let Some(snap) = self
+            .terminals
+            .get(session_id)
+            .and_then(|t| t.snapshot.as_ref())
+            && snap.cols > 0
+            && snap.rows > 0
+        {
+            self.term_selection = Some((
+                session_id.to_string(),
+                TerminalSelection {
+                    anchor: (0, 0),
+                    head: (snap.cols - 1, snap.rows - 1),
+                },
+            ));
+        }
+    }
+
+    /// Toggles main window visibility via global hotkey (`⌃⌘A` / `Ctrl+Alt+A`).
+    pub fn toggle_app_visibility(&mut self) {
+        let Some(handle) = self.handle.clone() else {
+            return;
+        };
+        if self.window_focused {
+            handle.hide();
+        } else {
+            handle.open();
+        }
+    }
+
+    /// Brings the app forward and opens the Reply Popup via global hotkey (`⌃⌘O` / `Ctrl+Alt+O`).
+    pub fn global_open_reply_popup(&mut self) {
+        if let Some(handle) = self.handle.clone() {
+            handle.open();
+        }
+        self.open_reply_popup();
+    }
+
+    /// Loads bundled `release-notes.json` (from app Resources or next to binary) and auto-opens
+    /// the Release Notes modal once after an update.
+    pub fn load_and_check_release_notes(&mut self) {
+        if let Ok(exe) = std::env::current_exe()
+            && let Some(dir) = exe.parent()
+        {
+            let candidates = [
+                dir.join("../Resources/release-notes.json"),
+                dir.join("release-notes.json"),
+            ];
+            for path in candidates {
+                if let Ok(raw) = std::fs::read_to_string(&path)
+                    && let Ok(entries) = serde_json::from_str::<Vec<ReleaseEntry>>(&raw)
+                    && !entries.is_empty()
+                {
+                    self.app.release_notes.releases = entries;
+                    let ran_before = self.app.prefs.last_release_notes_version.is_some();
+                    let (should_open, record_ver) = self.app.release_notes.evaluate_launch(
+                        app_version(),
+                        ran_before,
+                        self.app.prefs.last_release_notes_version.as_deref(),
+                        self.app.prefs.show_release_notes_after_updates,
+                    );
+                    if let Some(v) = record_ver {
+                        self.app.prefs.last_release_notes_version = Some(v);
+                        self.save_prefs();
+                    }
+                    if should_open && matches!(self.app.overlay, ActiveOverlay::None) {
+                        self.app.overlay = ActiveOverlay::ReleaseNotes;
+                    }
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Opens the floating sidebar context menu at `(x, y)` in window points.
+    pub fn open_context_menu(&mut self, target: ContextMenuTarget, x: f32, y: f32) {
+        self.status_warnings_open = false;
+        self.status_popup_menu_open = false;
+        self.context_menu = Some(ContextMenuState { target, x, y });
+    }
+
+    /// Opens the Group / Folder create or edit modal dialog.
+    #[allow(clippy::too_many_arguments)]
+    pub fn open_group_crud_modal(
+        &mut self,
+        id: Option<String>,
+        host: Option<String>,
+        workspace_id: Option<String>,
+        is_folder: bool,
+        name: &str,
+        path: &str,
+        color: &str,
+    ) {
+        self.crud_name_edit = TextEdit::new(name);
+        self.crud_path_edit = TextEdit::new(path);
+        self.crud_desc_edit = TextEdit::default();
+        self.crud_modal = Some(CrudModal::Group {
+            id,
+            host,
+            workspace_id,
+            is_folder,
+            color: if color.is_empty() {
+                "blue".to_string()
+            } else {
+                color.to_string()
+            },
+        });
+    }
+
+    /// Opens the Workspace create or edit modal dialog.
+    pub fn open_workspace_crud_modal(
+        &mut self,
+        id: Option<String>,
+        host: Option<String>,
+        name: &str,
+        path: &str,
+        description: &str,
+    ) {
+        self.crud_name_edit = TextEdit::new(name);
+        self.crud_path_edit = TextEdit::new(path);
+        self.crud_desc_edit = TextEdit::new(description);
+        self.crud_modal = Some(CrudModal::Workspace { id, host });
+    }
+
+    /// Submits the active Group / Folder / Workspace CRUD dialog to the daemon.
+    pub fn submit_crud_modal(&mut self) {
+        let Some(modal) = self.crud_modal.clone() else {
+            return;
+        };
+        let name = self.crud_name_edit.text.trim().to_string();
+        if name.is_empty() {
+            self.toast = Some("Enter a name first".to_string());
+            return;
+        }
+        let path = self.crud_path_edit.text.trim().to_string();
+        let desc = self.crud_desc_edit.text.trim().to_string();
+
+        match modal {
+            CrudModal::Group {
+                id: None,
+                host,
+                workspace_id,
+                color,
+                ..
+            } => {
+                let mut body = json!({ "text": name, "color": color });
+                if !path.is_empty() {
+                    body["path"] = json!(path);
+                }
+                if let Some(ws) = workspace_id.as_deref().filter(|s| !s.is_empty()) {
+                    body["workspace_id"] = json!(ws);
+                }
+                if let Some(h) = host.as_deref().filter(|s| !s.is_empty()) {
+                    body["host"] = json!(h);
+                }
+                self.send_daemon_op("group.create", body);
+            }
+            CrudModal::Group {
+                id: Some(gid),
+                host,
+                color,
+                ..
+            } => {
+                let with_host = |mut body: serde_json::Value| {
+                    if let Some(h) = host.as_deref().filter(|s| !s.is_empty()) {
+                        body["host"] = json!(h);
+                    }
+                    body
+                };
+                self.send_daemon_op(
+                    "group.rename",
+                    with_host(json!({ "group_id": gid, "text": name })),
+                );
+                self.send_daemon_op(
+                    "group.color",
+                    with_host(json!({ "group_id": gid, "color": color })),
+                );
+                self.send_daemon_op(
+                    "group.path",
+                    with_host(json!({ "group_id": gid, "path": path })),
+                );
+            }
+            CrudModal::Workspace { id: None, host } => {
+                let mut body = json!({ "text": name });
+                if !desc.is_empty() {
+                    body["description"] = json!(desc);
+                }
+                if !path.is_empty() {
+                    body["path"] = json!(path);
+                }
+                if let Some(h) = host.as_deref().filter(|s| !s.is_empty()) {
+                    body["host"] = json!(h);
+                }
+                self.send_daemon_op("workspace.create", body);
+            }
+            CrudModal::Workspace {
+                id: Some(ws_id),
+                host,
+            } => {
+                let mut body = json!({
+                    "workspace_id": ws_id,
+                    "text": name,
+                    "description": desc,
+                    "path": path,
+                });
+                if let Some(h) = host.as_deref().filter(|s| !s.is_empty()) {
+                    body["host"] = json!(h);
+                }
+                self.send_daemon_op("workspace.edit", body);
+            }
+        }
+        self.crud_modal = None;
     }
 
     /// Looks up a session by ID in the active snapshot.
@@ -1261,15 +1528,39 @@ impl UiState {
         });
     }
 
-    /// Opens the Release Notes modal.
+    /// Opens the Release Notes modal, loading bundled notes or fetching from `acmd release-notes --json` if empty.
     pub fn open_release_notes(&mut self) {
+        if self.app.release_notes.releases.is_empty() {
+            self.load_and_check_release_notes();
+        }
         self.app.overlay = ActiveOverlay::ReleaseNotes;
+        if !self.app.release_notes.releases.is_empty() || self.demo_mode || rune::is_headless() {
+            return;
+        }
+        let Some(handle) = self.handle.clone() else {
+            return;
+        };
+        thread::spawn(move || {
+            let acmd = std::env::var("ACMD_BIN").unwrap_or_else(|_| "acmd".to_string());
+            if let Ok(out) = std::process::Command::new(acmd)
+                .args(["release-notes", "--json"])
+                .output()
+                && out.status.success()
+                && let Ok(entries) = serde_json::from_slice::<Vec<ReleaseEntry>>(&out.stdout)
+            {
+                handle.update(move |ui, _| {
+                    if ui.app.release_notes.releases.is_empty() {
+                        ui.app.release_notes.releases = entries;
+                    }
+                });
+            }
+        });
     }
 
     /// Closes the Release Notes modal and marks the current version seen when opted in.
     pub fn close_release_notes(&mut self) {
         if self.app.release_notes.after_update && self.app.release_notes.dont_show_again {
-            self.app.prefs.last_release_notes_version = Some(env!("CARGO_PKG_VERSION").to_string());
+            self.app.prefs.last_release_notes_version = Some(app_version().to_string());
             self.save_prefs();
         }
         self.app.release_notes.after_update = false;

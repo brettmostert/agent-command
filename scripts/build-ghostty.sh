@@ -34,13 +34,10 @@ sha256_of() {
 # Puts the built files where the build expects them.
 install_from() {
 	local from=$1
-	mkdir -p "$out" "$root/app/vendor"
+	mkdir -p "$out"
 	rm -rf "$out/GhosttyKit.xcframework" "$out/vt" "$out/lib" "$out/include" "$out/ghostty-resources"
 	if [[ -d "$from/GhosttyKit.xcframework" ]]; then
 		cp -R "$from/GhosttyKit.xcframework" "$out/GhosttyKit.xcframework"
-		# SwiftPM needs a binary target inside the package.
-		rm -rf "$root/app/vendor/GhosttyKit.xcframework"
-		cp -R "$from/GhosttyKit.xcframework" "$root/app/vendor/GhosttyKit.xcframework"
 	fi
 	if [[ -d "$from/lib" ]]; then
 		cp -R "$from/lib" "$out/lib"
@@ -49,13 +46,9 @@ install_from() {
 		cp -R "$from/include" "$out/include"
 	fi
 	cp -R "$from/vt" "$out/vt"
-	# The themes, which the macOS/Linux apps need without Ghostty installed.
-	rm -rf "$root/app/vendor/ghostty-resources"
+	# The themes, which the desktop app uses without Ghostty installed.
 	if [[ -d "$from/ghostty-resources" ]]; then
 		cp -R "$from/ghostty-resources" "$out/ghostty-resources"
-		if [[ "$OS" == "Darwin" ]]; then
-			cp -R "$from/ghostty-resources" "$root/app/vendor/ghostty-resources"
-		fi
 	fi
 }
 

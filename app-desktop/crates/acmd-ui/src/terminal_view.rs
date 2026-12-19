@@ -40,6 +40,74 @@ impl CellMetrics {
     }
 }
 
+/// Cell-coordinate drag selection range inside a terminal pane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TerminalSelection {
+    /// Selection anchor `(col, row)` where pointer drag started.
+    pub anchor: (u16, u16),
+    /// Selection active end `(col, row)` where pointer currently is.
+    pub head: (u16, u16),
+}
+
+impl TerminalSelection {
+    /// Returns normalized `((start_row, start_col), (end_row, end_col))` inclusive.
+    #[must_use]
+    pub fn ordered(self) -> ((u16, u16), (u16, u16)) {
+        let a = (self.anchor.1, self.anchor.0);
+        let b = (self.head.1, self.head.0);
+        if a <= b { (a, b) } else { (b, a) }
+    }
+
+    /// Returns true if the selection covers more than an empty click.
+    #[must_use]
+    pub const fn is_non_empty(self) -> bool {
+        self.anchor.0 != self.head.0 || self.anchor.1 != self.head.1
+    }
+
+    /// Half-open `[start_col, end_col)` selected span on `row`, if any.
+    #[must_use]
+    pub fn row_span(self, row: u16, cols: u16) -> Option<(u16, u16)> {
+        if cols == 0 {
+            return None;
+        }
+        let ((sr, sc), (er, ec)) = self.ordered();
+        if row < sr || row > er {
+            return None;
+        }
+        let start = if row == sr { sc.min(cols - 1) } else { 0 };
+        let end = if row == er { (ec + 1).min(cols) } else { cols };
+        (start < end).then_some((start, end))
+    }
+
+    /// Extracts plain UTF-8 text covered by this selection from `snapshot`.
+    #[must_use]
+    pub fn extract_text(self, snapshot: &RenderSnapshot) -> String {
+        let ((sr, _), (er, _)) = self.ordered();
+        let mut lines = Vec::new();
+        for row_idx in sr..=er {
+            let Some(line) = snapshot.lines.get(usize::from(row_idx)) else {
+                break;
+            };
+            let Some((start, end)) = self.row_span(row_idx, snapshot.cols) else {
+                continue;
+            };
+            let mut row_text = String::new();
+            for col in start..end {
+                let ch = line.cells.get(usize::from(col)).map_or(" ", |c| {
+                    if c.text.is_empty() {
+                        " "
+                    } else {
+                        c.text.as_str()
+                    }
+                });
+                row_text.push_str(ch);
+            }
+            lines.push(row_text.trim_end().to_string());
+        }
+        lines.join("\n")
+    }
+}
+
 /// Builds a Rune [`grid`] element from a [`RenderSnapshot`] and active [`ThemePalette`].
 #[must_use]
 pub fn build_terminal_grid(
@@ -47,6 +115,7 @@ pub fn build_terminal_grid(
     palette: &ThemePalette,
     metrics: CellMetrics,
     focused: bool,
+    selection: Option<TerminalSelection>,
 ) -> El {
     let base_style = TextStyle::new(metrics.font_size, 400.0)
         .family(Family::Mono)
@@ -67,6 +136,7 @@ pub fn build_terminal_grid(
         } else {
             None
         };
+        let sel_span = selection.and_then(|s| s.row_span(row_idx as u16, snapshot.cols));
         let row = build_grid_row(
             line,
             snapshot.cols,
@@ -76,6 +146,7 @@ pub fn build_terminal_grid(
             cursor.style,
             cursor_color,
             focused,
+            sel_span,
         );
         rows.push(Rc::new(row));
     }
@@ -99,6 +170,7 @@ fn build_grid_row(
     cursor_style: CursorStyle,
     cursor_color: Color,
     focused: bool,
+    selection_span: Option<(u16, u16)>,
 ) -> GridRow {
     let col_count = usize::from(cols).max(line.cells.len());
     let mut text = String::with_capacity(col_count);
@@ -227,6 +299,9 @@ fn build_grid_row(
     for (start, end, color) in fills {
         row = row.fill(start, end, color);
     }
+    if let Some((sel_start, sel_end)) = selection_span {
+        row = row.fill(sel_start, sel_end, rgba(palette.selection_bg, 0.72));
+    }
     if let Some(cx) = cursor_col
         && (!focused || !matches!(cursor_style, CursorStyle::Block))
     {
@@ -350,5 +425,48 @@ mod tests {
             };
             assert_eq!(encode_rune_key_for_terminal(&cmd_p), None);
         }
+    }
+
+    #[test]
+    fn terminal_selection_normalizes_spans_and_extracts_multiline_text() {
+        let snap = RenderSnapshot {
+            cols: 8,
+            rows: 2,
+            lines: vec![
+                RenderRow {
+                    id: [0, 0],
+                    dirty: false,
+                    cells: "hello   "
+                        .chars()
+                        .map(|c| acmd_vt::RenderCell {
+                            text: c.to_string(),
+                            ..Default::default()
+                        })
+                        .collect(),
+                },
+                RenderRow {
+                    id: [1, 0],
+                    dirty: false,
+                    cells: "world!  "
+                        .chars()
+                        .map(|c| acmd_vt::RenderCell {
+                            text: c.to_string(),
+                            ..Default::default()
+                        })
+                        .collect(),
+                },
+            ],
+            ..Default::default()
+        };
+
+        // Reverse drag from row 1 col 4 back to row 0 col 2.
+        let sel = TerminalSelection {
+            anchor: (4, 1),
+            head: (2, 0),
+        };
+        assert!(sel.is_non_empty());
+        assert_eq!(sel.row_span(0, 8), Some((2, 8)));
+        assert_eq!(sel.row_span(1, 8), Some((0, 5)));
+        assert_eq!(sel.extract_text(&snap), "llo\nworld");
     }
 }

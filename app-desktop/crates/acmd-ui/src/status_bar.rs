@@ -541,7 +541,7 @@ pub fn build_status_bar(state: &UiState) -> El {
         ConnectionState::Connected { daemon_version } => format!("acmd {daemon_version}"),
         _ => "acmd not connected".to_string(),
     };
-    let app_ver = format!("v{}", env!("CARGO_PKG_VERSION"));
+    let app_ver = format!("v{}", crate::state::app_version().trim_start_matches('v'));
     bar.child(
         el().key("status-version")
             .role("button")

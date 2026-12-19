@@ -28,9 +28,26 @@ mod imp {
 
     const GHOSTTY_SUCCESS: c_int = 0;
     const GHOSTTY_FORMATTER_FORMAT_PLAIN: c_int = 0;
+    const GHOSTTY_SCROLL_VIEWPORT_TOP: c_int = 0;
+    const GHOSTTY_SCROLL_VIEWPORT_BOTTOM: c_int = 1;
+    const GHOSTTY_SCROLL_VIEWPORT_DELTA: c_int = 2;
 
     type GhosttyTerminal = *mut c_void;
     type GhosttyFormatter = *mut c_void;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    union GhosttyTerminalScrollViewportValue {
+        delta: isize,
+        _padding: [u64; 2],
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct GhosttyTerminalScrollViewport {
+        tag: c_int,
+        value: GhosttyTerminalScrollViewportValue,
+    }
 
     #[repr(C)]
     #[derive(Default)]
@@ -84,6 +101,10 @@ mod imp {
             cell_height_px: u32,
         ) -> c_int;
         fn ghostty_terminal_vt_write(terminal: GhosttyTerminal, data: *const u8, len: usize);
+        fn ghostty_terminal_scroll_viewport(
+            terminal: GhosttyTerminal,
+            behavior: GhosttyTerminalScrollViewport,
+        );
 
         fn ghostty_formatter_terminal_new(
             allocator: *const c_void,
@@ -213,6 +234,39 @@ mod imp {
             unsafe { ghostty_terminal_reset(self.raw) };
         }
 
+        /// Scrolls the terminal viewport by `delta` rows (negative = up into scrollback, positive = down).
+        pub fn scroll_viewport_delta(&mut self, delta: isize) {
+            if delta == 0 {
+                return;
+            }
+            let behavior = GhosttyTerminalScrollViewport {
+                tag: GHOSTTY_SCROLL_VIEWPORT_DELTA,
+                value: GhosttyTerminalScrollViewportValue { delta },
+            };
+            // SAFETY: `self.raw` is a valid terminal handle.
+            unsafe { ghostty_terminal_scroll_viewport(self.raw, behavior) };
+        }
+
+        /// Scrolls the terminal viewport to the top of scrollback history.
+        pub fn scroll_viewport_top(&mut self) {
+            let behavior = GhosttyTerminalScrollViewport {
+                tag: GHOSTTY_SCROLL_VIEWPORT_TOP,
+                value: GhosttyTerminalScrollViewportValue { _padding: [0; 2] },
+            };
+            // SAFETY: `self.raw` is a valid terminal handle.
+            unsafe { ghostty_terminal_scroll_viewport(self.raw, behavior) };
+        }
+
+        /// Scrolls the terminal viewport back to the live active screen bottom.
+        pub fn scroll_viewport_bottom(&mut self) {
+            let behavior = GhosttyTerminalScrollViewport {
+                tag: GHOSTTY_SCROLL_VIEWPORT_BOTTOM,
+                value: GhosttyTerminalScrollViewportValue { _padding: [0; 2] },
+            };
+            // SAFETY: `self.raw` is a valid terminal handle.
+            unsafe { ghostty_terminal_scroll_viewport(self.raw, behavior) };
+        }
+
         /// Returns the current screen content formatted as trimmed plain UTF-8 text.
         pub fn plain_text(&self) -> Result<String, VtError> {
             let mut ptr: *mut u8 = ptr::null_mut();
@@ -279,6 +333,12 @@ mod imp {
         }
 
         pub fn reset(&mut self) {}
+
+        pub fn scroll_viewport_delta(&mut self, _delta: isize) {}
+
+        pub fn scroll_viewport_top(&mut self) {}
+
+        pub fn scroll_viewport_bottom(&mut self) {}
 
         pub fn plain_text(&self) -> Result<String, VtError> {
             Err(VtError::Unavailable)

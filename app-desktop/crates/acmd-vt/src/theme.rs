@@ -244,6 +244,19 @@ impl ThemePalette {
 pub fn discover_theme_files(extra_dirs: &[PathBuf]) -> BTreeMap<String, PathBuf> {
     let mut dirs: Vec<PathBuf> = extra_dirs.to_vec();
 
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        let bundle_themes = dir.join("../Resources/ghostty/themes");
+        if bundle_themes.is_dir() {
+            dirs.push(bundle_themes);
+        }
+        let sibling_themes = dir.join("themes");
+        if sibling_themes.is_dir() {
+            dirs.push(sibling_themes);
+        }
+    }
+
     if let Some(res) = std::env::var_os("GHOSTTY_RESOURCES_DIR").filter(|v| !v.is_empty()) {
         dirs.push(PathBuf::from(res).join("themes"));
     }
