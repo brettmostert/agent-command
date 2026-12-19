@@ -196,14 +196,20 @@ acmd is the one program every machine needs. It runs the daemon, the sessions an
 | **acmd only, with the install script** | [`install.sh`](#acmd-only-with-the-install-script) | [`install.sh`](#acmd-only-with-the-install-script) | [`install.ps1`](#windows) |
 | **acmd only, with Scoop** | No | No | [Scoop (`acmd`)](#windows) |
 
-**Homebrew, Scoop or the install script?** Each installs the same acmd from the same release. Scoop and the install scripts run `acmd init`; with Homebrew, acmd sets itself up the first time it runs. Homebrew and Scoop upgrade it with the rest of what they manage. The install scripts need no Homebrew, no Scoop, no sudo and no admin, and upgrade acmd when you run them again. Use one of them per machine: two copies of acmd would mean two daemons, so an install script stops if acmd from Homebrew or Scoop is installed. The Mac app comes only as a cask, so it needs Homebrew.
+**Homebrew, Scoop or the install script?** Each installs the same release. Scoop and the install scripts run `acmd init`; with Homebrew, acmd sets itself up the first time it runs. Homebrew and Scoop upgrade it with the rest of what they manage. The install scripts need no Homebrew, no Scoop, no sudo and no admin, and upgrade when you run them again. Use one of them per machine: two copies of acmd would mean two daemons, so an install script stops if acmd or the app from Homebrew or Scoop is installed.
 
 ### The app and acmd
 
-macOS 26 or later, on Apple Silicon:
+macOS 26 or later, on Apple Silicon, with Homebrew:
 
 ```sh
 brew install --cask brettmostert/tap/agent-command
+```
+
+Or without Homebrew and without `sudo` (installs `~/Applications/Agent Command.app` and `~/.local/bin/acmd`):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/brettmostert/agent-command/main/scripts/install.sh | sh -s -- --mode both
 ```
 
 The cask installs the acmd formula. The first time the app opens, acmd sets itself up: it adds the Claude Code hooks (removing any old ones first) and the service. Agent Command isn't notarized, so the cask also clears macOS's quarantine flag for it. Run `acmd` to open it (over SSH it opens the terminal UI instead).
@@ -254,16 +260,17 @@ It downloads the latest release, checks its SHA-256, and installs acmd in `~/.lo
 
 | Flag | Variable | What it does |
 | -- | -- | -- |
-| `--mode <m>` | `ACMD_MODE=<m>` | `headless` (daemon only), `client` (desktop UI + client daemon via `acmd init --client-only`), or `both` (daemon + desktop UI). Prompts interactively on a TTY when omitted. |
+| `--mode <m>` | `ACMD_MODE=<m>` | `headless` (daemon only), `client` (desktop app/UI + client daemon via `acmd init --client-only`), or `both` (daemon + desktop app/UI). Prompts interactively on a TTY when omitted. |
 | `--version 0.96.0` | `ACMD_VERSION=0.96.0` | Installs that version, not the latest. |
 | `--no-init` | `ACMD_NO_INIT=1` | Skips `acmd init`. |
-| `--uninstall` | `ACMD_UNINSTALL=1` | Runs `acmd uninstall --yes`, then removes acmd, the desktop UI and their links. |
+| `--uninstall` | `ACMD_UNINSTALL=1` | Runs `acmd uninstall --yes`, then removes acmd, the desktop app/UI and their links. |
+| — | `ACMD_APP_DIR=<dir>` | macOS: folder for `Agent Command.app` (default `~/Applications`). |
 
 ### Cross-platform desktop UI (`app-desktop/`)
 
 Agent Command ships a single native desktop UI (`app-desktop/`, built in Rust with [Rune](https://github.com/anomalyco/rune) and `libghostty-vt`) for macOS, Linux and Windows.
 
-- **macOS:** installed as `Agent Command.app` via `brew install --cask brettmostert/tap/agent-command`, or via `scripts/install.sh --mode both`.
+- **macOS:** installed as `/Applications/Agent Command.app` via `brew install --cask brettmostert/tap/agent-command`, or as `~/Applications/Agent Command.app` via `scripts/install.sh --mode both|client` (no Homebrew or `sudo` needed).
 - **Linux & Windows:** installed with the unified installer (`scripts/install.sh --mode both|client` or `scripts/install.ps1` with `$env:ACMD_MODE = "both"` / `"client"`).
 - **Build from source:** requires the pinned Rust toolchain (`app-desktop/rust-toolchain.toml`) and `libghostty-vt` (`scripts/build-ghostty.sh --prebuilt` on macOS or `scripts/build-ghostty.sh` on Linux):
 

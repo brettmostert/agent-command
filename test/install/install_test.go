@@ -100,7 +100,6 @@ func newRelease(t *testing.T, version string) *release {
 		})
 	}
 	var sums strings.Builder
-	fmt.Fprintf(&sums, "%064x  AgentCommand.zip\n", 1)
 	for _, p := range platforms {
 		if p == platform {
 			fmt.Fprintf(&sums, "%x  %s\n", sha256.Sum256(r.archive), r.file)
@@ -112,16 +111,24 @@ func newRelease(t *testing.T, version string) *release {
 	return r
 }
 
-// withDesktop attaches a fake cross-platform desktop UI archive to this release.
+// withDesktop attaches a fake cross-platform desktop UI archive (or macOS
+// AgentCommand.zip bundle) to this release.
 func (r *release) withDesktop(t *testing.T) *release {
 	t.Helper()
 	platform := hostPlatform(t)
-	if strings.HasPrefix(platform, "windows-") {
+	switch {
+	case strings.HasPrefix(platform, "darwin-"):
+		r.desktopFile = "AgentCommand.zip"
+		r.desktopArchive = zipOf(t, map[string][]byte{
+			"Agent Command.app/Contents/Info.plist":          []byte("<plist>" + r.version + "</plist>\n"),
+			"Agent Command.app/Contents/MacOS/Agent Command": []byte("#!/bin/sh\necho Agent Command " + r.version + "\n"),
+		})
+	case strings.HasPrefix(platform, "windows-"):
 		r.desktopFile = "agent-command-desktop-" + r.version + "-" + platform + ".zip"
 		r.desktopArchive = zipOf(t, map[string][]byte{
 			"agent-command-desktop-" + r.version + "/bin/agent-command-ui.exe": fakes[r.version],
 		})
-	} else {
+	default:
 		r.desktopFile = "agent-command-desktop-" + r.version + "-" + platform + ".tar.gz"
 		r.desktopArchive = tarGzOf(t, "agent-command-desktop-"+r.version+"/", map[string][]byte{
 			"bin/agent-command-ui": []byte("#!/bin/sh\necho agent-command-ui " + r.version + "\n"),

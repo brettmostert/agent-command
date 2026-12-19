@@ -39,10 +39,14 @@ pub fn detect_upgrade_plan(
             scoop_path: "scoop".to_string(),
         };
     }
+    let install_sh = "curl -fsSL https://raw.githubusercontent.com/brettmostert/agent-command/main/scripts/install.sh | sh";
     let command = match os {
+        "macos" if raw.contains("/.local/bin/") || raw.contains("/.local/share/agent-command/") => {
+            install_sh.to_string()
+        }
         "macos" => "brew upgrade brettmostert/tap/acmd".to_string(),
         "windows" => "scoop update acmd".to_string(),
-        _ => "curl -fsSL https://raw.githubusercontent.com/brettmostert/agent-command/main/scripts/install.sh | sh".to_string(),
+        _ => install_sh.to_string(),
     };
     UpgradePlan::Manual { command }
 }
@@ -120,6 +124,17 @@ mod tests {
             detect_upgrade_plan(Path::new("/usr/local/bin/acmd"), "macos", true, false),
             UpgradePlan::Manual {
                 command: "brew upgrade brettmostert/tap/acmd".to_string()
+            }
+        );
+        assert_eq!(
+            detect_upgrade_plan(
+                Path::new("/Users/dev/.local/bin/acmd"),
+                "macos",
+                false,
+                false
+            ),
+            UpgradePlan::Manual {
+                command: "curl -fsSL https://raw.githubusercontent.com/brettmostert/agent-command/main/scripts/install.sh | sh".to_string()
             }
         );
         assert_eq!(
