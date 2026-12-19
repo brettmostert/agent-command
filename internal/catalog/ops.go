@@ -28,10 +28,11 @@ func withOwnHosts(ops []Op) []Op {
 
 // sessionOps need this machine to run sessions, or what goes with them:
 // starting one here, hooks, jobs and the folders they start in, the
-// harnesses' hooks, Hosting, waking, speech and the
-// editor. A client-only daemon (Windows) answers not_supported for them. Ops
-// on sessions already here (rename, attach, the Inbox) aren't listed: on a
-// client-only daemon the only sessions are a host's.
+// harnesses' hooks, Hosting, waking and the editor. A client-only daemon
+// answers not_supported for them. Speech is a local device feature and works
+// in client-only mode too (for reading Remote sessions aloud). Ops on sessions
+// already here (rename, attach, the Inbox) aren't listed: on a client-only
+// daemon the only sessions are a host's.
 var sessionOps = []string{ipc.OpEvent, ipc.OpNew, ipc.OpFanOutNew, ipc.OpFanOutAdd,
 	ipc.OpJobSave, ipc.OpJobCheck, ipc.OpJobPromptRead, ipc.OpJobPromptWrite, ipc.OpJobDelete, ipc.OpJobPause,
 	ipc.OpJobRun, ipc.OpJobRuns, ipc.OpHarnessSettings, ipc.OpWakeSet, ipc.OpWakeAllow,
@@ -40,7 +41,6 @@ var sessionOps = []string{ipc.OpEvent, ipc.OpNew, ipc.OpFanOutNew, ipc.OpFanOutA
 	ipc.OpRemoteStatus, ipc.OpRemoteHosting, ipc.OpRemoteReload, ipc.OpRemoteClients, ipc.OpRemoteRequests,
 	ipc.OpRemoteApprove, ipc.OpRemoteDeny, ipc.OpRemoteAuthorize, ipc.OpRemoteRevoke, ipc.OpRemoteDisconnect,
 	ipc.OpRemoteRename, ipc.OpRemoteScope,
-	ipc.OpSpeechSay, ipc.OpSpeechStop, ipc.OpSpeechStatus, ipc.OpSpeechInstall,
 	ipc.OpEditorOpen}
 
 func withSessions(ops []Op) []Op {

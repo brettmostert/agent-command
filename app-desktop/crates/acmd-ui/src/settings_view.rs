@@ -985,13 +985,13 @@ fn build_speech_section(state: &UiState) -> El {
         "speech-master-on",
         "Read aloud",
         if !supported {
-            "Read Aloud is not available on this OS yet (tracked in Follow-up 2)."
+            "Read Aloud isn't available: the acmd-speech helper isn't installed."
         } else if sp.installing.unwrap_or(false) {
             "Downloading and setting up the Read Aloud voice model…"
         } else if sp.installed {
             "Read Aloud engine is installed and ready."
         } else {
-            "Enable Read Aloud to download the voice engine automatically."
+            "Enable Read Aloud to download the local Kokoro-82M voice model (~86 MB)."
         },
         sp.enabled,
         t,

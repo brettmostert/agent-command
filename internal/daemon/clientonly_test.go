@@ -29,7 +29,6 @@ func TestClientOnlyDaemon(t *testing.T) {
 		{ipc.OpRemoteHosting, ipc.RemoteRef{Enabled: true}},
 		{ipc.OpRemoteStatus, nil},
 		{ipc.OpJobRuns, ipc.JobRunsRequest{}},
-		{ipc.OpSpeechStatus, nil},
 		{ipc.OpEditorOpen, ipc.EditorOpen{Path: t.TempDir()}},
 		{ipc.OpFoldersRecent, nil},
 	} {
@@ -42,9 +41,12 @@ func TestClientOnlyDaemon(t *testing.T) {
 
 	var snap ipc.Snapshot
 	must(t, c.Call(ipc.OpSnapshot, nil, &snap))
-	if f := snap.Features; f == nil || f.Host.Sessions || f.Host.Hosting || f.Host.Wake || f.Device.Speech || f.Device.Editor || len(f.Host.HarnessKinds) != 0 {
-		t.Errorf("features = %+v, want nothing but the OS", f)
+	if f := snap.Features; f == nil || f.Host.Sessions || f.Host.Hosting || f.Host.Wake || f.Device.Editor || len(f.Host.HarnessKinds) != 0 {
+		t.Errorf("features = %+v, want no host features or editor", f)
 	}
+	// Speech works in client-only mode too (reads Remote sessions aloud locally).
+	var sp ipc.SpeechState
+	must(t, c.Call(ipc.OpSpeechStatus, nil, &sp))
 	if snap.Remote != nil {
 		t.Errorf("snapshot's Hosting = %+v, want none", snap.Remote)
 	}

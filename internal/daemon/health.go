@@ -226,10 +226,12 @@ func hostingHealth(sessions []*core.Session, remote *ipc.RemoteStatus) *ipc.Heal
 
 // features say what this host and device can do.
 func (d *Daemon) features() *ipc.Features {
-	// A client-only daemon starts nothing here: no harnesses, Hosting, speech
-	// or editor.
+	// A client-only daemon starts nothing here: no harnesses, Hosting or editor.
+	// Speech is a local device feature and still works for reading Remote sessions aloud.
 	if d.cfg.ClientOnly {
-		return &ipc.Features{Host: ipc.HostFeatures{OS: runtime.GOOS, HarnessKinds: []string{}}}
+		f := &ipc.Features{Host: ipc.HostFeatures{OS: runtime.GOOS, HarnessKinds: []string{}}}
+		f.Device.Speech = d.speaker().Supported()
+		return f
 	}
 	var kinds []string
 	for _, h := range d.harnessList(context.Background()) {

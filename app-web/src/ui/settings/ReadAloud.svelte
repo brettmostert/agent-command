@@ -19,10 +19,10 @@
 </script>
 
 {#if !speech.supported}
-  <p class="dim">Read aloud isn't available on this machine: its speech helper isn't installed. It works on Macs with Apple silicon.</p>
+  <p class="dim">Read aloud isn't available on this machine: its speech helper (acmd-speech) isn't installed. Reinstall acmd to restore it.</p>
 {:else}
   <Section>
-    <Toggle label="Read aloud" note="A local voice (Kokoro-82M on MLX) reads messages, from this machine's speakers. Turning it on downloads the model, about 360 MB." on={speech.on} set={(v) => void speech.setOn(v)} />
+    <Toggle label="Read aloud" note="A local voice (Kokoro-82M) reads messages from this machine's speakers. Turning it on downloads the model, about 86 MB." on={speech.on} set={(v) => void speech.setOn(v)} />
     {#if s?.installing}<Row label={s.progress === undefined ? "Setting up…" : "Downloading…"}><progress max="100" value={s.progress}></progress></Row>
     {:else if s?.failure}<Row label="It couldn't be set up" error={s.failure}><button class="btn" onclick={() => void speech.install()}>Try Again</button></Row>{/if}
   </Section>

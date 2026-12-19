@@ -49,7 +49,7 @@ When a ticket is done, comment on it: what was built, what differs from the plan
   - `internal/web`: the web UI's server, on localhost, with its built page in `internal/web/dist` (not committed; `make web` builds it).
 - **The clients:** `app-desktop/` is the cross-platform native desktop UI (Rust, Rune and `libghostty-vt`, for macOS, Linux and Windows), and `app-web/` is the web UI (Svelte and TypeScript). `npm run dev` in `app-web/` serves it with live reload, and passes its requests to the daemon.
 - **Elsewhere:**
-  - `helpers/acmd-speech`: the speech engine (Swift and MLX, macOS only);
+  - `helpers/acmd-speech`: the speech engine (Rust and ONNX Runtime, macOS, Linux and Windows);
   - `packaging/homebrew`: the cask;
   - `scripts/`: build and release.
 

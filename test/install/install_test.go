@@ -89,14 +89,13 @@ func newRelease(t *testing.T, version string) *release {
 	platform := hostPlatform(t)
 	r := &release{version: version, file: archiveName(version, platform)}
 	if strings.HasPrefix(platform, "windows-") {
-		r.archive = zipOf(t, map[string][]byte{"acmd.exe": fakes[version], "acmdw.exe": fakes[version]})
+		r.archive = zipOf(t, map[string][]byte{"acmd.exe": fakes[version], "acmdw.exe": fakes[version], "acmd-speech.exe": []byte("speech")})
 	} else {
 		top := "acmd-" + version + "/"
 		r.archive = tarGzOf(t, top, map[string][]byte{
-			"bin/acmd":             fakes[version],
-			"bin/agent-command":    fakes[version],
-			"libexec/acmd-speech":  []byte("#!/bin/sh\n"),
-			"libexec/mlx.metallib": []byte("shaders"),
+			"bin/acmd":            fakes[version],
+			"bin/agent-command":   fakes[version],
+			"libexec/acmd-speech": []byte("#!/bin/sh\n"),
 		})
 	}
 	var sums strings.Builder

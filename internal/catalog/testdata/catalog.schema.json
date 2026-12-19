@@ -1792,7 +1792,6 @@
       "kind": "change",
       "grant": "host",
       "host_only": true,
-      "needs_sessions": true,
       "transport": {
         "op": "speech.install"
       },
@@ -1807,7 +1806,6 @@
       "kind": "change",
       "grant": "host",
       "host_only": true,
-      "needs_sessions": true,
       "transport": {
         "op": "speech.say"
       },
@@ -1822,7 +1820,6 @@
       "kind": "read",
       "grant": "host",
       "host_only": true,
-      "needs_sessions": true,
       "transport": {
         "op": "speech.status"
       },
@@ -1837,7 +1834,6 @@
       "kind": "change",
       "grant": "host",
       "host_only": true,
-      "needs_sessions": true,
       "transport": {
         "op": "speech.stop"
       }

@@ -31,9 +31,8 @@ class Acmd < Formula
 
   def install
     bin.install "bin/acmd", "bin/agent-command"
-    # The speech engine, which acmd finds in ../libexec. MLX looks for its
-    # shaders next to it.
-    libexec.install "libexec/acmd-speech", "libexec/mlx.metallib" if OS.mac?
+    # The speech engine, which acmd finds in ../libexec.
+    libexec.install "libexec/acmd-speech"
   end
 
   # No acmd init here: Homebrew runs install steps with HOME set to a

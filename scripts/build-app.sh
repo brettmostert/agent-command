@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds "Agent Command.app" and a zip of it in dist/, and next to them acmd
-# (dist/agent-command) and its speech engine (dist/acmd-speech, dist/mlx.metallib),
+# (dist/agent-command) and its speech engine (dist/acmd-speech),
 # which the acmd formula ships: the app runs Homebrew's acmd. Run
 # scripts/build-ghostty.sh first. With --install, also copies the app to /Applications.
 # It's signed with the identity in ACMD_SIGN_IDENTITY: the long-lived self-signed
@@ -31,7 +31,7 @@ make -C "$root" web
 	-ldflags "-X $module/internal/version.Version=$version -X $module/internal/version.Commit=$sha -X $module/internal/version.Date=$date" \
 	-o "$dist/agent-command" ./cmd/agent-command)
 "$root/scripts/check-web.sh" "$dist/agent-command"
-# Next to it: mlx.metallib, where MLX looks.
+# Build the Rust speech engine helper.
 make -C "$root" speech-helper SPEECH_OUT="$dist/acmd-speech"
 cp "$root/packaging/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"
 # The release notes, from CHANGELOG.md through the acmd just built. The app keeps

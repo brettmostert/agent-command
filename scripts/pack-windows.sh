@@ -51,8 +51,18 @@ for arch in amd64 arm64; do
 	# acmd.exe is a console program; acmdw.exe a GUI one, so no window opens.
 	file "$out/acmd.exe" | grep -Eq "\(console\).*$machine" || { echo "pack-windows: acmd.exe: $(file "$out/acmd.exe")" >&2; exit 1; }
 	file "$out/acmdw.exe" | grep -Eq "\(GUI\).*$machine" || { echo "pack-windows: acmdw.exe: $(file "$out/acmdw.exe")" >&2; exit 1; }
+	files=(acmd.exe acmdw.exe)
+	speech_bin=""
+	case "$arch" in
+	amd64) speech_bin="${ACMD_SPEECH_WIN_AMD64:-}" ;;
+	arm64) speech_bin="${ACMD_SPEECH_WIN_ARM64:-}" ;;
+	esac
+	if [[ -n "$speech_bin" ]]; then
+		cp "$speech_bin" "$out/acmd-speech.exe"
+		files+=(acmd-speech.exe)
+	fi
 	name="acmd-$version-windows-$arch.zip"
 	rm -f "$dist/$name"
-	(cd "$out" && zip -q -X "$dist/$name" acmd.exe acmdw.exe)
+	(cd "$out" && zip -q -X "$dist/$name" "${files[@]}")
 	echo "pack-windows: packed $dist/$name"
 done

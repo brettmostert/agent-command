@@ -41,7 +41,7 @@ Run Claude Code and Antigravity sessions, and terminals, side by side, in a nati
 - **Reply popup:** messages open over other apps without taking your typing. Answer or reply from there.
 - **Notifications** when a session needs you, fails or finishes a long turn, including background work Claude started.
 - **Mute** a session or a group, so it opens no popup and posts no notification in this app.
-- **Read aloud:** a local voice ([Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) on MLX) reads messages.
+- **Read aloud:** a local voice ([Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) via ONNX Runtime) reads messages aloud on macOS, Linux, and Windows.
 - **Dock and menu bar:** the unread count on the Dock icon, and a menu bar icon that opens the Inbox, jobs, a new session or Settings from any app.
 
 **Scheduled jobs** (⇧⌘J)
@@ -85,8 +85,8 @@ Run Claude Code and Antigravity sessions, and terminals, side by side, in a nati
 **Platforms**
 
 - **macOS:** the native desktop app (`Agent Command.app`), the web UI, Read Aloud speech engine, and `acmd`.
-- **Linux and WSL2:** the native desktop UI (`agent-command-ui`), `acmd`, its terminal UI and the web UI.
-- **Windows:** the native desktop UI (`agent-command-ui.exe`), `acmd` with local ConPTY sessions and `libghostty-vt` (default shell: PowerShell 7 / Windows PowerShell), the terminal UI, and the web UI. Also supports `--client-only` mode for Remote hosts.
+- **Linux and WSL2:** the native desktop UI (`agent-command-ui`), Read Aloud speech engine, `acmd`, its terminal UI and the web UI.
+- **Windows:** the native desktop UI (`agent-command-ui.exe`), Read Aloud speech engine, `acmd` with local ConPTY sessions and `libghostty-vt` (default shell: PowerShell 7 / Windows PowerShell), the terminal UI, and the web UI. Also supports `--client-only` mode for Remote hosts.
 
 ## Remote sessions
 
