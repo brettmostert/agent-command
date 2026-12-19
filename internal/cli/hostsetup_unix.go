@@ -8,6 +8,11 @@ import (
 	"syscall"
 )
 
+// setupCommand runs the user's worktree setup command under /bin/sh.
+func setupCommand(setup string) *exec.Cmd {
+	return exec.Command("/bin/sh", "-c", setup) // #nosec G204 -- the user's own setup command
+}
+
 // execProgram replaces this process with argv, so the agent is the
 // session's process, as it is without a setup command.
 func execProgram(argv []string) error {

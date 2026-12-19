@@ -86,7 +86,7 @@ Run Claude Code and Antigravity sessions, and terminals, side by side, in a nati
 
 - **macOS:** the native desktop app (`Agent Command.app`), the web UI, Read Aloud speech engine, and `acmd`.
 - **Linux and WSL2:** the native desktop UI (`agent-command-ui`), `acmd`, its terminal UI and the web UI.
-- **Windows:** the native desktop UI (`agent-command-ui.exe`) and `acmd` as a client daemon (it connects to Remote hosts, and runs no local sessions). The web UI also shows those hosts' sessions.
+- **Windows:** the native desktop UI (`agent-command-ui.exe`), `acmd` with local ConPTY sessions and `libghostty-vt` (default shell: PowerShell 7 / Windows PowerShell), the terminal UI, and the web UI. Also supports `--client-only` mode for Remote hosts.
 
 ## Remote sessions
 
@@ -311,7 +311,7 @@ irm https://raw.githubusercontent.com/brettmostert/agent-command/main/scripts/in
 
 The install script prompts for **Both** (desktop UI + client daemon), **Headless** (daemon only), or **Client only** when run interactively (or set `$env:ACMD_MODE = "both"` / `"headless"` / `"client"`). It installs into `%LOCALAPPDATA%\Programs\agent-command\<version>`, points `current` there, puts `current` on your PATH and runs `acmd init`. Run it again to upgrade. If acmd from Scoop is installed, it stops: use `scoop update acmd agent-command` for Scoop installs. `irm … | iex` takes no arguments, so its options are the environment variables above: for example `$env:ACMD_UNINSTALL = 1` before it removes acmd.
 
-On Windows acmd only connects to hosts: it runs no sessions of its own, and can't host them. Pair it with a host as in [Windows](docs/remote-sessions.md#windows): over Tailscale it's `acmd remote tailscale on`, a sign-in as the same Tailscale account as the host, then `acmd remote tailscale add acmd-<host>`. Then `acmd` opens the terminal UI (`acmd --terminal` does too), with the host's sessions; `T` there shows Tailscale. `acmd list` shows the sessions on the command line. The install runs `acmd init`, which adds a logon task in Task Scheduler (`Agent Command daemon`) that starts the daemon hidden at logon, as you, with no password stored. acmd keeps its files in `%LOCALAPPDATA%\agent-command`, which only you can open. `scoop update acmd` upgrades it and restarts the daemon, and `scoop uninstall acmd` removes the task. WSL2 is Linux: use brew or `install.sh` there.
+On Windows `acmd` runs local sessions via ConPTY with `libghostty-vt` (defaulting to PowerShell 7 if installed, else Windows PowerShell) and can also host or connect to Remote machines (`acmd init --client-only` opts into client-only mode). Pair with a Remote host as in [Windows](docs/remote-sessions.md#windows): over Tailscale it's `acmd remote tailscale on`, a sign-in as the same Tailscale account as the host, then `acmd remote tailscale add acmd-<host>`. The install runs `acmd init`, which adds a logon task in Task Scheduler (`Agent Command daemon`) that starts the daemon hidden at logon, as you, with no password stored. `acmd` keeps its files in `%LOCALAPPDATA%\agent-command`, which only you can open. `scoop update acmd agent-command` upgrades it and restarts the daemon, and `scoop uninstall acmd` removes the task. WSL2 is Linux: use brew or `install.sh` there.
 
 <details>
 <summary>Manual download</summary>

@@ -7,6 +7,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 )
@@ -29,6 +31,9 @@ const HookTimeout = 2
 // removed binary (brew uninstall without acmd uninstall) never makes Claude
 // show hook errors.
 func HookCommand(acmdPath, event string) string {
+	if runtime.GOOS == "windows" {
+		acmdPath = filepath.ToSlash(acmdPath)
+	}
 	q := shellQuote(acmdPath)
 	return fmt.Sprintf("[ -x %s ] && %s hook %s || true %s", q, q, event, HookMarker)
 }

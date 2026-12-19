@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -39,6 +40,9 @@ func (in Input) AntigravityHooksFile() string { return filepath.Join(in.Antigrav
 // JSON answer from every hook: acmd prints `{}`, and the guard prints it when
 // acmd has been removed (brew uninstall without acmd uninstall).
 func AntigravityHookCommand(acmdPath, event string) string {
+	if runtime.GOOS == "windows" {
+		acmdPath = filepath.ToSlash(acmdPath)
+	}
 	q := shellQuote(acmdPath)
 	return fmt.Sprintf("[ -x %s ] && %s hook %s%s || echo '{}' %s", q, q, core.AntigravityHookPrefix, event, HookMarker)
 }

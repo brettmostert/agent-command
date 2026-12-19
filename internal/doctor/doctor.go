@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -297,8 +298,12 @@ func checkEditor(r *Report, e Env, ed config.Editor) {
 func (e Env) installs() []string {
 	var out []string
 	seen := map[string]bool{}
+	binName := "acmd"
+	if runtime.GOOS == "windows" {
+		binName = "acmd.exe"
+	}
 	for _, dir := range filepath.SplitList(e.LoginPath) {
-		p := filepath.Join(dir, "acmd")
+		p := filepath.Join(dir, binName)
 		if !filepath.IsAbs(dir) || !e.executable(p) {
 			continue
 		}

@@ -322,7 +322,7 @@ func StableBinary(argv0, exe string, lookPath func(string) (string, error)) stri
 	switch {
 	case p == "":
 		p = exe
-	case !strings.Contains(p, "/"):
+	case !strings.ContainsAny(p, `/\`):
 		if found, err := lookPath(p); err == nil {
 			p = found
 		} else {

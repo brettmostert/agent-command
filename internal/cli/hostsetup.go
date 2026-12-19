@@ -60,7 +60,7 @@ var errSetupFailed = &ExitError{Code: 1, Err: errors.New("the setup command fail
 // shown, and waits for Enter.
 func runSetup(in io.Reader, out io.Writer, setup string, argv []string, report func(string), start func([]string) error) error {
 	fmt.Fprintf(out, "acmd: running the setup command: %s\n\n", setup)
-	c := exec.Command("/bin/sh", "-c", setup) // #nosec G204 -- the user's own setup command
+	c := setupCommand(setup)
 	c.Stdin, c.Stdout, c.Stderr = in, out, out
 	if err := c.Run(); err != nil {
 		why := err.Error()

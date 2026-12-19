@@ -12,7 +12,7 @@ func Scrub(env []string) []string {
 	out := make([]string, 0, len(env))
 	for _, kv := range env {
 		name, _, _ := strings.Cut(kv, "=")
-		if strings.HasPrefix(name, "CLAUDE") {
+		if len(name) >= 6 && strings.EqualFold(name[:6], "CLAUDE") {
 			continue
 		}
 		out = append(out, kv)

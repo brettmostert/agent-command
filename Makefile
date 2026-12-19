@@ -314,14 +314,19 @@ ifeq ($(UNAME_S),Darwin)
 endif
 	$(DIST)/acmd version
 
-# Windows: acmd.exe, a client-only daemon (it connects to hosts, and runs no
-# sessions), and acmdw.exe, the logon task's launcher, built with no console
-# window. Cross-compiled with cgo off: no libghostty-vt, which only hosts need.
+# Windows: acmd.exe (ConPTY host + libghostty-vt when WINDOWS_CGO=1 via zig cc)
+# and acmdw.exe (logon task launcher with no console window).
 WINDOWS_ARCH ?= amd64
+WINDOWS_CGO ?= 1
+WINDOWS_ZIG_TARGET := $(if $(filter arm64,$(WINDOWS_ARCH)),aarch64-windows-gnu,x86_64-windows-gnu)
 .PHONY: build-windows
 build-windows: $(BUILD_WEB) ## Build ./dist/windows-<arch>/acmd.exe and acmdw.exe (WINDOWS_ARCH=amd64|arm64)
 	mkdir -p $(DIST)/windows-$(WINDOWS_ARCH)
+ifeq ($(WINDOWS_CGO),1)
+	GOOS=windows GOARCH=$(WINDOWS_ARCH) CGO_ENABLED=1 CC="zig cc -target $(WINDOWS_ZIG_TARGET)" go build -trimpath -tags libghostty -ldflags '$(LDFLAGS)' -o $(DIST)/windows-$(WINDOWS_ARCH)/acmd.exe ./cmd/agent-command
+else
 	GOOS=windows GOARCH=$(WINDOWS_ARCH) CGO_ENABLED=0 go build -trimpath -ldflags '$(LDFLAGS)' -o $(DIST)/windows-$(WINDOWS_ARCH)/acmd.exe ./cmd/agent-command
+endif
 	GOOS=windows GOARCH=$(WINDOWS_ARCH) CGO_ENABLED=0 go build -trimpath -ldflags '-s -w -H=windowsgui' -o $(DIST)/windows-$(WINDOWS_ARCH)/acmdw.exe ./cmd/acmdw
 
 .PHONY: install

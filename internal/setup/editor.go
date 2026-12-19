@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/brettmostert/agent-command/internal/paths"
@@ -66,9 +67,9 @@ func DetectEditors(lookPath func(string) (string, error), hasBundle func(id stri
 // LookPathIn finds an executable named file in the directories of pathList
 // (a PATH value), like exec.LookPath but for another environment's PATH.
 func LookPathIn(file, pathList string) (string, error) {
-	if strings.Contains(file, "/") {
-		if isExecutable(file) {
-			return file, nil
+	if strings.ContainsAny(file, `/\`) {
+		if found, ok := lookupExecutable(file); ok {
+			return found, nil
 		}
 		return "", fmt.Errorf("%s: not an executable file", file)
 	}
@@ -77,11 +78,44 @@ func LookPathIn(file, pathList string) (string, error) {
 			continue // relative PATH entries depend on the cwd: never trust them
 		}
 		p := filepath.Join(dir, file)
-		if isExecutable(p) {
-			return p, nil
+		if found, ok := lookupExecutable(p); ok {
+			return found, nil
 		}
 	}
 	return "", fmt.Errorf("%s: not found on PATH", file)
+}
+
+func lookupExecutable(p string) (string, bool) {
+	if isExecutable(p) {
+		return p, true
+	}
+	if runtime.GOOS == "windows" && filepath.Ext(p) == "" {
+		for _, ext := range windowsPathExts() {
+			cand := p + ext
+			if isExecutable(cand) {
+				return cand, true
+			}
+		}
+	}
+	return "", false
+}
+
+func windowsPathExts() []string {
+	raw := os.Getenv("PATHEXT")
+	if raw == "" {
+		return []string{".exe", ".cmd", ".bat", ".com"}
+	}
+	var out []string
+	for _, part := range strings.Split(raw, ";") {
+		part = strings.TrimSpace(part)
+		if part != "" && strings.HasPrefix(part, ".") {
+			out = append(out, strings.ToLower(part))
+		}
+	}
+	if len(out) == 0 {
+		return []string{".exe", ".cmd", ".bat", ".com"}
+	}
+	return out
 }
 
 func isExecutable(path string) bool {
