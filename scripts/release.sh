@@ -23,6 +23,9 @@ scoop_path=bucket/acmd.json
 platforms=(darwin-arm64 linux-amd64 linux-arm64)
 # acmd's zips for Scoop, as scripts/pack-windows.sh names them.
 windows=(windows-amd64 windows-arm64)
+# Cross-platform desktop UI archives, as scripts/pack-desktop.sh names them.
+desktop_tarballs=(darwin-arm64 linux-amd64 linux-arm64)
+desktop_zips=(windows-amd64)
 # Ends the note "failed" puts at the top of a draft's notes. notes and publish
 # drop everything up to it.
 mark="<!-- end of the release failure note -->"
@@ -31,12 +34,14 @@ sha256() { shasum -a 256 "$1" | awk '{print $1}'; }
 
 asset_url() { echo "https://github.com/$tap/releases/download/agent-command-v$1/$2"; }
 
-# The files a version's tap release holds: the app, acmd's archives and their checksums.
+# The files a version's tap release holds: the app, acmd's archives, desktop UI archives and their checksums.
 assets() {
 	local p
 	echo AgentCommand.zip
 	for p in "${platforms[@]}"; do echo "acmd-$1-$p.tar.gz"; done
 	for p in "${windows[@]}"; do echo "acmd-$1-$p.zip"; done
+	for p in "${desktop_tarballs[@]}"; do echo "agent-command-desktop-$1-$p.tar.gz"; done
+	for p in "${desktop_zips[@]}"; do echo "agent-command-desktop-$1-$p.zip"; done
 }
 
 # Prints the SHA-256 of a file the tap serves for a version, as Homebrew downloads it.
