@@ -375,16 +375,19 @@ jobs:
         with:
           ghostty: "prebuilt"
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
-        if: matrix.os == 'linux'
+        if: matrix.os == 'linux' || matrix.os == 'windows'
         with:
           version: 0.17.0
           use-cache: false
       - name: name the Ghostty cache
-        if: matrix.os == 'linux'
+        if: matrix.os == 'linux' || matrix.os == 'windows'
         id: ghostty
-        run: echo "key=ghostty-linux-$(zig version)-${{ hashFiles('scripts/build-ghostty.sh') }}" >> "$GITHUB_OUTPUT"
+        shell: bash
+        env:
+          DESKTOP_OS: ${{ matrix.os }}
+        run: echo "key=ghostty-$DESKTOP_OS-$(zig version)-${{ hashFiles('scripts/build-ghostty.sh') }}" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: matrix.os == 'linux'
+        if: matrix.os == 'linux' || matrix.os == 'windows'
         with:
           path: ~/.cache/agent-command/ghostty
           key: ${{ steps.ghostty.outputs.key }}
@@ -397,6 +400,10 @@ jobs:
       - name: build libghostty-vt
         if: matrix.os == 'linux'
         run: scripts/build-ghostty.sh
+      - name: build libghostty-vt (Windows)
+        if: matrix.os == 'windows'
+        shell: bash
+        run: scripts/build-ghostty.sh --vt-only x86_64-windows-msvc
       - name: ensure pinned Rust toolchain
         shell: bash
         run: |
@@ -410,12 +417,16 @@ jobs:
           go run ./scripts/gen-rust-wire --check
       - name: format and clippy
         shell: bash
+        env:
+          ACMD_REQUIRE_GHOSTTY_VT: "1"
         run: |
           cd app-desktop
           cargo fmt --all -- --check
           cargo clippy --workspace --all-targets -- -D warnings
       - name: test workspace
         shell: bash
+        env:
+          ACMD_REQUIRE_GHOSTTY_VT: "1"
         run: |
           cd app-desktop
           cargo test --workspace

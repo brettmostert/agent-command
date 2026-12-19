@@ -19,6 +19,7 @@ bucket="${SCOOP_REPO:-brettmostert/scoop-bucket}"
 cask_path=Casks/agent-command.rb
 formula_path=Formula/acmd.rb
 scoop_path=bucket/acmd.json
+scoop_desktop_path=bucket/agent-command.json
 # acmd's archives for the formula, by platform, as scripts/pack-acmd.sh names them.
 platforms=(darwin-arm64 linux-amd64 linux-arm64)
 # acmd's zips for Scoop, as scripts/pack-windows.sh names them.
@@ -180,20 +181,24 @@ tap() {
 	}
 }
 
-# The Scoop manifest, last: it points at the tap release's zips, so it's
-# committed only once they're out, and then checked against what Scoop
+# The Scoop manifests, last: they point at the tap release's zips, so they're
+# committed only once those are out, and then checked against what Scoop
 # downloads.
 scoop() {
-	local version=$1 dist=$2 dir manifest committed p file want got try
+	local version=$1 dist=$2 dir manifest desktop_manifest committed p file want got try
 	[[ "$(gh api "repos/$tap/releases/tags/agent-command-v$version" --jq .draft)" == false ]] || {
 		echo "release: the tap release agent-command-v$version isn't published: the manifest waits for it" >&2
 		exit 1
 	}
 	dir="$(mktemp -d)"
 	manifest="$dir/acmd.json"
+	desktop_manifest="$dir/agent-command.json"
 	"$(dirname "$0")/render-scoop.sh" "$version" "$(sha256 "$dist/acmd-$version-windows-amd64.zip")" \
 		"$(sha256 "$dist/acmd-$version-windows-arm64.zip")" "$manifest"
+	"$(dirname "$0")/render-scoop-desktop.sh" "$version" \
+		"$(sha256 "$dist/agent-command-desktop-$version-windows-amd64.zip")" "$desktop_manifest"
 	commit_file "$manifest" "$scoop_path" "acmd $version" "$bucket"
+	commit_file "$desktop_manifest" "$scoop_desktop_path" "agent-command $version" "$bucket"
 	rm -rf "$dir"
 
 	for try in 1 2 3 4 5 6; do
@@ -212,6 +217,21 @@ scoop() {
 		fi
 		echo "release: the published ${file##*/} matches the manifest ($got)"
 	done
+
+	for try in 1 2 3 4 5 6; do
+		committed="$(gh api -H 'Accept: application/vnd.github.raw' "repos/$bucket/contents/$scoop_desktop_path?ref=main")"
+		[[ "$(jq -r .version <<<"$committed")" == "$version" ]] && break
+		[[ $try == 6 ]] && { echo "release: $scoop_desktop_path on main isn't at version $version" >&2; exit 1; }
+		sleep 10
+	done
+	file="$(jq -r '.architecture."64bit".url' <<<"$committed")"
+	want="$(jq -r '.architecture."64bit".hash' <<<"$committed")"
+	got="$(published_sha "$version" "${file##*/}")"
+	if [[ "$got" != "$want" ]]; then
+		echo "release: the published ${file##*/}'s SHA-256 is $got, but $scoop_desktop_path has $want" >&2
+		exit 1
+	fi
+	echo "release: the published ${file##*/} matches $scoop_desktop_path ($got)"
 }
 
 publish() {

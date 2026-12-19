@@ -11,12 +11,19 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(has_ghostty_vt)");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=GHOSTTY_VT_LIB");
+    println!("cargo:rerun-if-env-changed=ACMD_REQUIRE_GHOSTTY_VT");
 
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
 
     let lib_file = find_library(&target_os, &target_env);
     let Some((src_file, lib_name)) = lib_file else {
+        if env::var_os("ACMD_REQUIRE_GHOSTTY_VT").is_some_and(|v| !v.is_empty() && v != "0") {
+            eprintln!(
+                "acmd-vt build.rs: ACMD_REQUIRE_GHOSTTY_VT is set, but libghostty-vt was not found (run scripts/build-ghostty.sh or set GHOSTTY_VT_LIB)"
+            );
+            std::process::exit(1);
+        }
         println!(
             "cargo:warning=libghostty-vt not found (run scripts/build-ghostty.sh or set GHOSTTY_VT_LIB); building stub VT backend"
         );
@@ -56,6 +63,10 @@ fn main() {
     match target_os.as_str() {
         "macos" | "ios" => println!("cargo:rustc-link-lib=c++"),
         "linux" => println!("cargo:rustc-link-lib=stdc++"),
+        "windows" => {
+            println!("cargo:rustc-link-lib=ntdll");
+            println!("cargo:rustc-link-lib=kernel32");
+        }
         _ => {}
     }
 }

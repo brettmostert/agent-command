@@ -198,8 +198,14 @@ fi
 
 cd "$src"
 if [[ -n "$vt_only_target" ]]; then
+	vt_prefix="$out/vt"
+	case "$OS" in
+	MINGW* | MSYS* | CYGWIN*)
+		vt_prefix="$(cygpath -w "$out/vt")"
+		;;
+	esac
 	zig build -Doptimize=ReleaseFast -Demit-lib-vt=true \
-		-Dtarget="$vt_only_target" -Dcpu=baseline --prefix "$out/vt"
+		-Dtarget="$vt_only_target" -Dcpu=baseline --prefix "$vt_prefix"
 else
 	if [[ "$OS" == "Darwin" ]]; then
 		zig build -Doptimize=ReleaseFast \
