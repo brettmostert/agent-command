@@ -28,7 +28,7 @@ type fakeDaemon struct {
 	calls []string
 	fail  error
 	peers []ipc.TailscalePeer // remote.tailscale.peers' answer
-	diffs map[string]ipc.Diff // session.diff's answers, by what's compared
+	diff  ipc.Diff            // session.diff's answer
 }
 
 func (f *fakeDaemon) Call(op string, in, out any) error {
@@ -46,7 +46,7 @@ func (f *fakeDaemon) Call(op string, in, out any) error {
 		return json.Unmarshal(b, out)
 	}
 	if r, ok := in.(ipc.DiffRequest); ok {
-		d := f.diffs[r.Compare]
+		d := f.diff
 		d.Files = slices.Clone(d.Files)
 		if r.Path != "" {
 			d.Files = slices.DeleteFunc(d.Files, func(x ipc.DiffFile) bool { return x.Path != r.Path })

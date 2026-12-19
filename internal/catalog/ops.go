@@ -253,7 +253,7 @@ func localOps() []Op {
 			entities, nil, nil).stream().runsCode(),
 		read(ipc.OpSessionTranscript, "Returns what a session's agent did, from its transcript: your prompts, its replies, and the tools it ran with what they returned. A page from the end, older pages with a cursor, or the entries after one, to follow it. Claude sessions only, for now.",
 			entities, ipc.TranscriptRequest{}, ipc.Transcript{}),
-		read(ipc.OpSessionDiff, "Returns what changed in the git repo a session's folder is in: the changed files with their counts, or with a path that one file's hunks. Compares with the last commit (uncommitted), or with where the branch left the default branch (branch). Only reads.",
+		read(ipc.OpSessionDiff, "Returns what changed in the git repo a session's folder is in: the changed files with their counts, or with a path that one file's hunks. Compares with where the branch left the default branch, and marks the files and lines that aren't committed. With no default branch to compare with, it's what isn't committed. Only reads.",
 			entities, ipc.DiffRequest{}, ipc.Diff{}),
 		act(ipc.OpSessionExplain, "Asks a session's agent to explain a change in its folder, by typing a prompt into it: a file, or some lines of its diff. A busy agent queues it. Refused while the agent waits for an answer, or isn't running.",
 			entities, ipc.ExplainRequest{}, nil).runsCode(),

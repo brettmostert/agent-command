@@ -1476,7 +1476,7 @@
     },
     {
       "name": "session.diff",
-      "description": "Returns what changed in the git repo a session's folder is in: the changed files with their counts, or with a path that one file's hunks. Compares with the last commit (uncommitted), or with where the branch left the default branch (branch). Only reads.",
+      "description": "Returns what changed in the git repo a session's folder is in: the changed files with their counts, or with a path that one file's hunks. Compares with where the branch left the default branch, and marks the files and lines that aren't committed. With no default branch to compare with, it's what isn't committed. Only reads.",
       "scope": "read",
       "kind": "read",
       "grant": "entities",
@@ -2608,6 +2608,9 @@
         "untracked": {
           "type": "boolean"
         },
+        "uncommitted": {
+          "type": "boolean"
+        },
         "added": {
           "type": "integer"
         },
@@ -2648,6 +2651,9 @@
         },
         "text": {
           "type": "string"
+        },
+        "uncommitted": {
+          "type": "boolean"
         }
       },
       "type": "object",
@@ -2672,6 +2678,23 @@
       "required": [
         "header",
         "lines"
+      ]
+    },
+    "gitdiff.Worktree": {
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "current": {
+          "type": "boolean"
+        }
+      },
+      "type": "object",
+      "required": [
+        "path"
       ]
     },
     "harness.Setting": {
@@ -2903,9 +2926,6 @@
         "id": {
           "type": "string"
         },
-        "compare": {
-          "type": "string"
-        },
         "root": {
           "type": "string"
         },
@@ -2914,6 +2934,12 @@
         },
         "base": {
           "type": "string"
+        },
+        "worktrees": {
+          "items": {
+            "$ref": "#/$defs/gitdiff.Worktree"
+          },
+          "type": "array"
         },
         "files": {
           "items": {
@@ -2928,7 +2954,6 @@
       "type": "object",
       "required": [
         "id",
-        "compare",
         "root",
         "branch",
         "base",
@@ -2943,7 +2968,7 @@
         "id": {
           "type": "string"
         },
-        "compare": {
+        "worktree": {
           "type": "string"
         },
         "path": {
@@ -3047,7 +3072,7 @@
         "id": {
           "type": "string"
         },
-        "compare": {
+        "worktree": {
           "type": "string"
         },
         "path": {

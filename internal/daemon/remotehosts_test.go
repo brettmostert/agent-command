@@ -502,8 +502,8 @@ func TestSessionsFromARemoteHost(t *testing.T) {
 		t.Errorf("transcript = %v, the host got %v", read, b.calls()[len(b.calls())-1])
 	}
 	// So do its diff, and asking its agent about a change.
-	must(t, call(ipc.OpSessionDiff, ipc.DiffRequest{Host: "studio", ID: s.ID, Compare: "branch"}, &read))
-	if read["op"] != ipc.OpSessionDiff || !strings.HasSuffix(b.calls()[len(b.calls())-1], `{"id":"r1","compare":"branch"}`) {
+	must(t, call(ipc.OpSessionDiff, ipc.DiffRequest{Host: "studio", ID: s.ID, Path: "a.go"}, &read))
+	if read["op"] != ipc.OpSessionDiff || !strings.HasSuffix(b.calls()[len(b.calls())-1], `{"id":"r1","path":"a.go"}`) {
 		t.Errorf("diff = %v, the host got %v", read, b.calls()[len(b.calls())-1])
 	}
 	must(t, call(ipc.OpSessionExplain, ipc.ExplainRequest{Host: "studio", ID: s.ID, Path: "a.go"}, nil))

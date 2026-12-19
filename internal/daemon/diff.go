@@ -19,12 +19,8 @@ import (
 // What changed in a session's folder (ipc.OpSessionDiff), and asking its
 // agent about it (ipc.OpSessionExplain).
 
-// diffSession is the session a diff is asked of, with the comparison checked.
-func (d *Daemon) diffSession(ctx context.Context, id string, compare *string) (*core.Session, error) {
-	*compare = cmp.Or(*compare, gitdiff.Uncommitted)
-	if *compare != gitdiff.Uncommitted && *compare != gitdiff.Branch {
-		return nil, badRequest("compare is %s or %s", gitdiff.Uncommitted, gitdiff.Branch)
-	}
+// diffSession is the session a diff is asked of.
+func (d *Daemon) diffSession(ctx context.Context, id string) (*core.Session, error) {
 	s, err := d.sessionByID(ctx, id)
 	if err != nil {
 		return nil, err
@@ -40,34 +36,37 @@ func (d *Daemon) diffSession(ctx context.Context, id string, compare *string) (*
 }
 
 func (d *Daemon) diff(ctx context.Context, r ipc.DiffRequest) (ipc.Diff, error) {
-	s, err := d.diffSession(ctx, r.ID, &r.Compare)
+	s, err := d.diffSession(ctx, r.ID)
 	if err != nil {
 		return ipc.Diff{}, err
 	}
 	var g *gitdiff.Diff
 	if r.Path == "" {
-		g, err = gitdiff.Files(ctx, s.Cwd, r.Compare)
+		g, err = gitdiff.FilesAt(ctx, s.Cwd, r.Worktree)
 	} else {
-		g, err = gitdiff.One(ctx, s.Cwd, r.Compare, r.Path)
+		g, err = gitdiff.OneAt(ctx, s.Cwd, r.Worktree, r.Path)
 	}
 	if err != nil {
 		return ipc.Diff{}, diffError(err)
 	}
 	g.Clean()
-	return ipc.Diff{ID: s.ID, Compare: r.Compare, Diff: *g}, nil
+	return ipc.Diff{ID: s.ID, Diff: *g}, nil
 }
 
 // diffError marks why a folder can't have a diff, which isn't a fault.
 func diffError(err error) error {
-	if errors.Is(err, gitdiff.ErrNotRepo) || errors.Is(err, gitdiff.ErrNoBase) {
+	if errors.Is(err, gitdiff.ErrNotRepo) {
 		return &codedError{code: ipc.CodeNotSupported, err: err}
+	}
+	if errors.Is(err, gitdiff.ErrNoWorktree) {
+		return invalid("%s", err)
 	}
 	return err
 }
 
 // explain types a prompt about a change into the session's agent.
 func (d *Daemon) explain(ctx context.Context, r ipc.ExplainRequest) error {
-	s, err := d.diffSession(ctx, r.ID, &r.Compare)
+	s, err := d.diffSession(ctx, r.ID)
 	if err != nil {
 		return err
 	}
@@ -84,7 +83,7 @@ func (d *Daemon) explain(ctx context.Context, r ipc.ExplainRequest) error {
 	if err := d.mayExplain(s); err != nil {
 		return err // before git runs
 	}
-	g, err := gitdiff.One(ctx, s.Cwd, r.Compare, r.Path)
+	g, err := gitdiff.OneAt(ctx, s.Cwd, r.Worktree, r.Path)
 	if err != nil {
 		return diffError(err)
 	}
@@ -128,9 +127,13 @@ func (d *Daemon) mayExplain(s *core.Session) error {
 
 // explainPrompt is what the agent is asked. It's the same from every client.
 func explainPrompt(cwd string, r ipc.ExplainRequest, g *gitdiff.Diff) string {
-	// The path as the agent's own tools take it, from its folder.
+	// The path as the agent's own tools take it, from its folder; when viewing
+	// another worktree, use the full path and mention its worktree/branch.
+	otherWorktree := isOtherWorktree(g)
 	path := r.Path
-	if dir, err := filepath.EvalSymlinks(cwd); err == nil {
+	if otherWorktree && g.Root != "" {
+		path = filepath.ToSlash(filepath.Join(g.Root, filepath.FromSlash(r.Path)))
+	} else if dir, err := filepath.EvalSymlinks(cwd); err == nil {
 		if rel, err := filepath.Rel(dir, filepath.Join(g.Root, filepath.FromSlash(r.Path))); err == nil {
 			path = filepath.ToSlash(rel)
 		}
@@ -138,9 +141,10 @@ func explainPrompt(cwd string, r ipc.ExplainRequest, g *gitdiff.Diff) string {
 	if strings.ContainsFunc(path, unicode.IsControl) {
 		path = strconv.Quote(path)
 	}
-	against := "not committed yet"
-	if r.Compare == gitdiff.Branch {
-		against = "since this branch left " + g.Base + ", with what isn't committed yet"
+	against := whichChange(r.Lines, g)
+	if otherWorktree {
+		label := cmp.Or(g.Branch, filepath.Base(g.Root))
+		against = fmt.Sprintf("in worktree %s, %s", label, against)
 	}
 	const ask = "Say what it does and why. Don't change any files."
 	if len(r.Lines) == 0 {
@@ -169,6 +173,33 @@ func explainPrompt(cwd string, r ipc.ExplainRequest, g *gitdiff.Diff) string {
 	return fmt.Sprintf("Explain this change in %s%s (%s):\n\n%sdiff\n%s%s\n\n%s", path, lineRange(r.Lines), against, fence, b.String(), fence, ask)
 }
 
+// whichChange says what the change is since, and whether it's committed: some
+// lines, or with none, all of g's file.
+func whichChange(lines []gitdiff.DiffLine, g *gitdiff.Diff) string {
+	f, since := g.Files[0], "since this branch left "+g.Base
+	if f.Status == gitdiff.Reverted {
+		return "what isn't committed yet undoes what the commits " + since + " did"
+	}
+	if len(lines) == 0 {
+		for _, h := range f.Hunks {
+			lines = append(lines, h.Lines...)
+		}
+	}
+	var committed, uncommitted bool
+	for _, l := range lines {
+		if l.Kind == gitdiff.Add || l.Kind == gitdiff.Delete {
+			committed, uncommitted = committed || !l.Uncommitted, uncommitted || l.Uncommitted
+		}
+	}
+	switch {
+	case g.Base == "HEAD" || g.Base == "" || f.Untracked || uncommitted && !committed:
+		return "not committed yet"
+	case uncommitted || !committed && f.Uncommitted: // or a file with no lines to show
+		return since + ", with some of it not committed yet"
+	}
+	return "committed " + since
+}
+
 // lineRange says which lines they are: ", lines 4-9", by their numbers in the
 // file now, or for removed lines alone, as it was.
 func lineRange(lines []gitdiff.DiffLine) string {
@@ -193,4 +224,25 @@ func lineRange(lines []gitdiff.DiffLine) string {
 		return fmt.Sprintf(", %sline %d", was, first)
 	}
 	return fmt.Sprintf(", %slines %d-%d", was, first, last)
+}
+
+func isOtherWorktree(g *gitdiff.Diff) bool {
+	if g == nil || g.Root == "" || len(g.Worktrees) == 0 {
+		return false
+	}
+	root := g.Root
+	if r, err := filepath.EvalSymlinks(root); err == nil {
+		root = filepath.Clean(r)
+	}
+	for _, w := range g.Worktrees {
+		if !w.Current {
+			continue
+		}
+		wp := w.Path
+		if r, err := filepath.EvalSymlinks(wp); err == nil {
+			wp = filepath.Clean(r)
+		}
+		return wp != root
+	}
+	return false
 }
