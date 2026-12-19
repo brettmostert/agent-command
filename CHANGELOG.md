@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.135.0](https://github.com/brettmostert/agent-command/compare/v0.134.0...v0.135.0) (2026-12-19)
+
+
+### Features
+
+* replace the Swift speech helper with a cross-platform Rust ONNX engine ([#350](https://github.com/brettmostert/agent-command/issues/350)) ([6e2e93f](https://github.com/brettmostert/agent-command/commit/6e2e93f7c02497d63d7f7656929cd282af001e81))
+
 ## [0.134.0](https://github.com/brettmostert/agent-command/compare/v0.133.0...v0.134.0) (2026-12-19)
 
 
