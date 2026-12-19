@@ -342,8 +342,55 @@ func TestShUninstallLeavesAnotherAcmdAlone(t *testing.T) {
 func TestShRejectsUnknownOptions(t *testing.T) {
 	s := newSandbox(t, newTap(t, "0.2.0", newRelease(t, "0.2.0")))
 	mustContain(t, s.mustFail(nil, "--yolo"), "unknown option --yolo")
+	mustContain(t, s.mustFail(nil, "--mode", "bogus"), "unknown mode bogus")
 	mustContain(t, s.mustRun(nil, "--help"), "ACMD_VERSION")
+	mustContain(t, s.mustRun(nil, "--help"), "ACMD_MODE")
 	s.nothingInstalled()
+}
+
+func TestShUnifiedInstallModes(t *testing.T) {
+	t.Run("client installs UI and runs init --client-only", func(t *testing.T) {
+		rel := newRelease(t, "0.2.0").withDesktop(t)
+		s := newSandbox(t, newTap(t, "0.2.0", rel))
+		out := s.mustRun(nil, "--mode", "client")
+
+		mustContain(t, out, "installed desktop UI 0.2.0")
+		s.linksTo("0.2.0")
+		if target, err := os.Readlink(s.bin("agent-command-ui")); err != nil || target != s.data("0.2.0", "bin", "agent-command-ui") {
+			t.Fatalf("agent-command-ui link = %q (%v)", target, err)
+		}
+		if got, want := s.runs(), []string{"0.2.0 init --client-only argv0=" + s.bin("acmd")}; !sameLog(got, want) {
+			t.Fatalf("acmd ran as %q, want %q", got, want)
+		}
+		// Uninstall removes both acmd and agent-command-ui links.
+		s.mustRun(nil, "--uninstall")
+		notExist(t, s.bin("agent-command-ui"))
+		s.nothingInstalled()
+	})
+
+	t.Run("both installs UI and runs full init", func(t *testing.T) {
+		rel := newRelease(t, "0.2.0").withDesktop(t)
+		s := newSandbox(t, newTap(t, "0.2.0", rel))
+		out := s.mustRun([]string{"ACMD_MODE=both"})
+
+		mustContain(t, out, "installed desktop UI 0.2.0")
+		s.linksTo("0.2.0")
+		if _, err := os.Stat(s.bin("agent-command-ui")); err != nil {
+			t.Fatalf("expected agent-command-ui installed: %v", err)
+		}
+		if got, want := s.runs(), []string{"0.2.0 init argv0=" + s.bin("acmd")}; !sameLog(got, want) {
+			t.Fatalf("acmd ran as %q, want %q", got, want)
+		}
+	})
+
+	t.Run("gracefully skips desktop UI when release has no desktop archive", func(t *testing.T) {
+		s := newSandbox(t, newTap(t, "0.2.0", newRelease(t, "0.2.0")))
+		out := s.mustRun(nil, "--mode=both")
+
+		mustContain(t, out, "no desktop UI archive")
+		s.linksTo("0.2.0")
+		notExist(t, s.bin("agent-command-ui"))
+	})
 }
 
 // runs is what fakeacmd recorded, without exe=, which on Unix is the

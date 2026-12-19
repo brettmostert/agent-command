@@ -915,4 +915,177 @@ mod tests {
         assert!(!opts.collapsed_groups.contains("g2"));
         assert!(opts.collapsed_groups.contains("g3"));
     }
+
+    #[test]
+    fn workspaces_flat_sort_host_filters_collapsed_rollups_and_expanded_archive() {
+        let snap = Snapshot {
+            workspaces: Some(vec![
+                Workspace {
+                    id: "ws1".to_string(),
+                    name: "Alpha".to_string(),
+                    default: Some(true),
+                    path: Some("/repo/alpha".to_string()),
+                    ..Default::default()
+                },
+                Workspace {
+                    id: "ws2".to_string(),
+                    name: "Remote Box".to_string(),
+                    host: Some("build-box".to_string()),
+                    ..Default::default()
+                },
+            ]),
+            groups: vec![
+                Group {
+                    id: "g1".to_string(),
+                    name: "Core".to_string(),
+                    workspace_id: Some("ws1".to_string()),
+                    ..Default::default()
+                },
+                Group {
+                    id: "g2".to_string(),
+                    name: "Nested".to_string(),
+                    parent: Some("g1".to_string()),
+                    workspace_id: Some("ws1".to_string()),
+                    ..Default::default()
+                },
+            ],
+            sessions: vec![
+                Session {
+                    id: "s1".to_string(),
+                    name: "zeta".to_string(),
+                    display_name: Some("Alpha Task".to_string()),
+                    cwd: "/repo/zeta".to_string(),
+                    group_id: Some("g1".to_string()),
+                    workspace_id: Some("ws1".to_string()),
+                    status: "waiting".to_string(),
+                    created_at: Some("2026-12-01T00:00:00Z".to_string()),
+                    last_event_at: Some("2026-12-02T00:00:00Z".to_string()),
+                    ..Default::default()
+                },
+                Session {
+                    id: "s2".to_string(),
+                    name: "beta".to_string(),
+                    cwd: "/repo/alpha".to_string(),
+                    group_id: Some("g2".to_string()),
+                    workspace_id: Some("ws1".to_string()),
+                    status: "busy".to_string(),
+                    created_at: Some("2026-12-02T00:00:00Z".to_string()),
+                    last_event_at: Some("2026-12-03T00:00:00Z".to_string()),
+                    ..Default::default()
+                },
+                Session {
+                    id: "s3".to_string(),
+                    name: "remote-run".to_string(),
+                    cwd: "/srv/app".to_string(),
+                    host: Some("build-box".to_string()),
+                    remote: Some(true),
+                    workspace_id: Some("ws2".to_string()),
+                    status: "error".to_string(),
+                    ..Default::default()
+                },
+                Session {
+                    id: "s4".to_string(),
+                    name: "archived-one".to_string(),
+                    workspace_id: Some("ws1".to_string()),
+                    group_id: Some("g1".to_string()),
+                    status: "finished".to_string(),
+                    archived_at: Some("2026-12-01T00:00:00Z".to_string()),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+
+        // Expanded archive + multi-workspace grouping + collapsed group/workspace rollup.
+        let mut opts = SidebarOptions {
+            archived_expanded: true,
+            ..SidebarOptions::default()
+        };
+        let rows = build_sidebar_rows(&snap, &opts);
+        assert!(
+            rows.iter()
+                .any(|r| matches!(r, SidebarRow::WorkspaceHeader { name, .. } if name == "Alpha"))
+        );
+        assert!(
+            rows.iter()
+                .any(|r| matches!(r, SidebarRow::Session { id, archived: true, .. } if id == "s4"))
+        );
+
+        // Collapse workspace & group -> hides children cleanly.
+        opts.collapsed_workspaces.insert("ws1".to_string());
+        let collapsed_rows = build_sidebar_rows(&snap, &opts);
+        assert!(
+            !collapsed_rows.iter().any(
+                |r| matches!(r, SidebarRow::Session { id, archived: false, .. } if id == "s1")
+            )
+        );
+
+        // Flat list view with every sort order (ascending & descending) and host filters.
+        opts.collapsed_workspaces.clear();
+        opts.view = SidebarViewMode::List;
+        for sort in [
+            SidebarSort::Created,
+            SidebarSort::Name,
+            SidebarSort::Activity,
+            SidebarSort::Status,
+            SidebarSort::Folder,
+        ] {
+            for asc in [true, false] {
+                opts.sort = sort;
+                opts.sort_ascending = asc;
+                let flat = build_sidebar_rows(&snap, &opts);
+                let live_count = flat
+                    .iter()
+                    .filter(|r| {
+                        matches!(
+                            r,
+                            SidebarRow::Session {
+                                archived: false,
+                                ..
+                            }
+                        )
+                    })
+                    .count();
+                assert_eq!(live_count, 3);
+            }
+        }
+
+        // Host filter Local / Remote / Host(name) + Workspace filter.
+        opts.host_filter = HostFilter::Local;
+        let local = build_sidebar_rows(&snap, &opts);
+        assert!(
+            !local
+                .iter()
+                .any(|r| matches!(r, SidebarRow::Session { id, .. } if id == "s3"))
+        );
+
+        opts.host_filter = HostFilter::Remote;
+        let remote = build_sidebar_rows(&snap, &opts);
+        assert!(
+            remote
+                .iter()
+                .any(|r| matches!(r, SidebarRow::Session { id, .. } if id == "s3"))
+        );
+        assert!(
+            !remote
+                .iter()
+                .any(|r| matches!(r, SidebarRow::Session { id, .. } if id == "s1"))
+        );
+
+        opts.host_filter = HostFilter::Host("build-box".to_string());
+        let host_only = build_sidebar_rows(&snap, &opts);
+        assert!(
+            host_only
+                .iter()
+                .any(|r| matches!(r, SidebarRow::Session { id, .. } if id == "s3"))
+        );
+
+        opts.host_filter = HostFilter::All;
+        opts.workspace = Some("ws1".to_string());
+        let ws1 = build_sidebar_rows(&snap, &opts);
+        assert!(
+            ws1.iter()
+                .any(|r| matches!(r, SidebarRow::Session { id, .. } if id == "s1"))
+        );
+    }
 }

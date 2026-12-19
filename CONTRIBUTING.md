@@ -21,7 +21,7 @@ The new acmd runs every new session, and the agents' hooks, until you switch it 
 
 | Workflow | When | What |
 |---|---|---|
-| `ci.yml` | Every PR | On Ubuntu: `make lint` and `make vuln` for the macOS build (`CHECK_GOOS=darwin`), `make test-web` (the web UI's types, tests and coverage gate, in the `lint` job, which is required), `make vuln-web`, `make secrets`, `make fuzz`, and the `linux` job, which also scans the Linux build with `make vuln`. `linux (debian)` and `linux (arch)` build and test in containers of those two distributions, with their own C compiler and libraries: they report, and aren't required. On a Mac: the speech engine, and `make test` → `make test-vt` → `make test-app` → `make check-cask` (the Homebrew cask and formula templates pass `brew style` and `brew audit`) → build the app |
+| `ci.yml` | Every PR | On Ubuntu: `make lint` and `make vuln` for the macOS build (`CHECK_GOOS=darwin`), `make test-web` (the web UI's types, tests and coverage gate, in the `lint` job, which is required), `make vuln-web`, `make secrets`, `make fuzz`, and the `linux` job, which also scans the Linux build with `make vuln`. `linux (debian)` and `linux (arch)` build and test in containers of those two distributions, with their own C compiler and libraries: they report, and aren't required. On a Mac: the speech engine, and `make test` → `make test-vt` → `make test-app` → `make check-cask` (the Homebrew cask and formula templates pass `brew style` and `brew audit`) → build the app. `desktop` runs across macOS, Linux and Windows to lint, test, enforce >= 80% coverage on the Rust logic crates, and audit all 16 headless Rune UI scenes |
 | `pr-title.yml` | PRs, and when one is edited | Conventional Commit title check, and a breaking PR ends its description with a `BREAKING CHANGE:` footer |
 | `codeql.yml` | Daily at 01:00 South African time (23:00 UTC), and by hand | CodeQL scans the Go (once as macOS builds it and once as Linux does), Swift, web UI and workflow code, into the repo's Security tab. Not on PRs or pushes: the Swift scan holds a Mac runner for 25 to 60 minutes, mostly the build under CodeQL's tracer (which runs under Rosetta, hence the arm64 target), so a finding shows the morning after the merge. Swift builds the app on the prebuilt Ghostty libraries and the speech helper with MLX, with findings in its dependencies (`.build/`) left out. It replaces GitHub's default setup, which must stay off for it to upload, and it isn't a required check |
 | `ghostty-watch.yml` | Mondays | Opens an issue for a newer Ghostty release, or an advisory not in `.github/ghostty-advisories-reviewed.txt`. Dependabot can't watch Ghostty, as `scripts/build-ghostty.sh` pins it |
@@ -66,6 +66,16 @@ To move to a new Ghostty, or change how the libraries are built: change `TAG` an
 - `make vuln-web` scans the packages that end up in the page.
 - `src/lib/wire.gen.ts` is generated from the wire's schema: run `npm run types` after a change to it. `make test-web` fails when it's out of date.
 - `npm ci --ignore-scripts` installs exactly what `package-lock.json` names, and runs none of the packages' own scripts. Dependabot proposes updates weekly, a week after they're published. The licences of the packages in the page are served at `/licenses.txt`.
+
+## The cross-platform desktop UI (`app-desktop/`)
+
+`app-desktop/` is the cross-platform Rust desktop client (built with Rune and `libghostty-vt`), developed in parallel with `app/` (macOS Swift) and `app-linux/` (GTK4) until cutover.
+
+- `make desktop-wire` regenerates `app-desktop/crates/acmd-wire/src/wire_gen.rs` from the daemon op catalog schema (`go run ./scripts/gen-rust-wire`).
+- `make lint-desktop` verifies every Rune crate shares one pinned commit (`scripts/check-rune-pins.sh`), checks wire codegen drift, and runs `cargo fmt --check` and `cargo clippy -- -D warnings`.
+- `make test-desktop` runs all Rust workspace tests and enforces >= 80% line coverage across `acmd-wire`, `acmd-ipc` and `acmd-core` via `scripts/desktop-coverage.sh`.
+- `make test-desktop-ui` audits all 16 built-in headless Rune scenes (`scripts/test-desktop-ui.sh`) and fails on any layout warning.
+- `make desktop` builds `./dist/agent-command-ui` (`release-thin` profile), and `scripts/pack-desktop.sh` packages release archives for macOS, Linux and Windows in parallel with the existing Swift app build.
 
 ## Tool versions
 

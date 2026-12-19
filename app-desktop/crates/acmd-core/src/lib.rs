@@ -572,4 +572,85 @@ mod tests {
         assert_eq!(state.select_next_needs_attention().as_deref(), Some("s2"));
         assert_eq!(state.panes.shown().focused_session(), Some("s2"));
     }
+
+    #[test]
+    fn app_state_reconciles_sets_mutes_inbox_badges_and_onboarding() {
+        let mut state = AppState::default();
+        state.prefs.sidebar_options.sort_ascending = false;
+        state
+            .prefs
+            .keybindings
+            .insert("OpenChanges".to_string(), vec!["shift+cmd+d".to_string()]);
+        state.sync_from_prefs();
+        assert!(!state.sidebar.sort_ascending);
+
+        let snap = Snapshot {
+            sessions: vec![
+                Session {
+                    id: "s1".to_string(),
+                    name: "one".to_string(),
+                    status: "waiting".to_string(),
+                    parent: Some("set-1".to_string()),
+                    order: Some(1),
+                    ..Default::default()
+                },
+                Session {
+                    id: "s2".to_string(),
+                    name: "two".to_string(),
+                    status: "busy".to_string(),
+                    parent: Some("set-1".to_string()),
+                    order: Some(2),
+                    ..Default::default()
+                },
+            ],
+            sets: Some(vec![acmd_wire::SessionSet {
+                id: "set-1".to_string(),
+                ..Default::default()
+            }]),
+            inbox: Some(vec![
+                acmd_wire::InboxItem {
+                    id: 1,
+                    session_id: "s1".to_string(),
+                    kind: "question".to_string(),
+                    state: "open".to_string(),
+                    read: false,
+                    ..Default::default()
+                },
+                acmd_wire::InboxItem {
+                    id: 2,
+                    session_id: "s2".to_string(),
+                    kind: "done".to_string(),
+                    state: "handled".to_string(),
+                    read: true,
+                    ..Default::default()
+                },
+            ]),
+            health: Some(vec![acmd_wire::Health {
+                id: HEALTH_SETUP_OFFER.to_string(),
+                title: "Set up".to_string(),
+                ..Default::default()
+            }]),
+            settings: Some(BTreeMap::from([(
+                "web.enabled".to_string(),
+                serde_json::json!(true),
+            )])),
+            ..Default::default()
+        };
+
+        state.apply_snapshot(snap);
+        assert_eq!(state.panes.active_set_id(), Some("set-1"));
+        assert!(matches!(state.overlay, ActiveOverlay::Onboarding));
+        assert_eq!(state.open_inbox_count(), 1);
+        assert_eq!(state.unread_inbox_count(), 1);
+        assert_eq!(state.unread_open_unmuted_inbox_count(), 1);
+        assert_eq!(state.attention_badge_count(), 1);
+
+        // Muting s1 removes it from unread_open_unmuted_inbox_count, while Dock badge still counts it.
+        assert!(state.toggle_session_mute("s1"));
+        assert!(state.is_session_muted("s1"));
+        assert_eq!(state.unread_open_unmuted_inbox_count(), 0);
+        assert_eq!(state.attention_badge_count(), 1);
+        assert!(!state.toggle_session_mute("s1"));
+        assert!(state.toggle_group_mute("g1"));
+    }
 }

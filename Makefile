@@ -298,9 +298,22 @@ lint-desktop: ## Check Rune pins, wire codegen drift, rustfmt and clippy for app
 	cd $(DESKTOP) && $(CARGO_ENV) cargo clippy --workspace --all-targets -- -D warnings
 
 .PHONY: test-desktop
-test-desktop: ## Run Rust unit, wire fixture and libghostty-vt tests for app-desktop
+test-desktop: ## Run Rust unit, wire fixture, libghostty-vt tests and >= 80% coverage gate for app-desktop
 	go run ./scripts/gen-rust-wire --check
-	cd $(DESKTOP) && $(CARGO_ENV) cargo test --workspace --exclude acmd-ui
+	cd $(DESKTOP) && $(CARGO_ENV) cargo test --workspace
+	$(CARGO_ENV) scripts/desktop-coverage.sh
+
+.PHONY: desktop-coverage
+desktop-coverage: ## Run the >= 80% LLVM line coverage gate for acmd-wire, acmd-ipc and acmd-core
+	$(CARGO_ENV) scripts/desktop-coverage.sh
+
+.PHONY: test-desktop-ui
+test-desktop-ui: ## Audit all 16 headless Rune UI scenes for zero layout warnings
+	$(CARGO_ENV) scripts/test-desktop-ui.sh
+
+.PHONY: vuln-desktop
+vuln-desktop: ## Scan app-desktop/Cargo.lock with cargo-audit (if installed)
+	cd $(DESKTOP) && $(CARGO_ENV) cargo audit
 
 .PHONY: desktop
 desktop: ## Build the cross-platform Rune desktop UI binary into ./dist/agent-command-ui

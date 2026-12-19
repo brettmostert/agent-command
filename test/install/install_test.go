@@ -76,10 +76,12 @@ func archiveName(version, platform string) string {
 // release is a fake tap release: this machine's archive, laid out as the
 // real one is, and a checksums.txt that lists every platform's.
 type release struct {
-	version string
-	file    string
-	archive []byte
-	sums    string
+	version        string
+	file           string
+	archive        []byte
+	desktopFile    string
+	desktopArchive []byte
+	sums           string
 }
 
 func newRelease(t *testing.T, version string) *release {
@@ -107,6 +109,25 @@ func newRelease(t *testing.T, version string) *release {
 		}
 	}
 	r.sums = sums.String()
+	return r
+}
+
+// withDesktop attaches a fake cross-platform desktop UI archive to this release.
+func (r *release) withDesktop(t *testing.T) *release {
+	t.Helper()
+	platform := hostPlatform(t)
+	if strings.HasPrefix(platform, "windows-") {
+		r.desktopFile = "agent-command-desktop-" + r.version + "-" + platform + ".zip"
+		r.desktopArchive = zipOf(t, map[string][]byte{
+			"agent-command-desktop-" + r.version + "/bin/agent-command-ui.exe": fakes[r.version],
+		})
+	} else {
+		r.desktopFile = "agent-command-desktop-" + r.version + "-" + platform + ".tar.gz"
+		r.desktopArchive = tarGzOf(t, "agent-command-desktop-"+r.version+"/", map[string][]byte{
+			"bin/agent-command-ui": []byte("#!/bin/sh\necho agent-command-ui " + r.version + "\n"),
+		})
+	}
+	r.sums += fmt.Sprintf("%x  %s\n", sha256.Sum256(r.desktopArchive), r.desktopFile)
 	return r
 }
 
@@ -197,6 +218,11 @@ func newTap(t *testing.T, latest string, releases ...*release) *tap {
 			tp.downloads[name]++
 			tp.mu.Unlock()
 			_, _ = w.Write(r.archive)
+		case r.desktopFile != "" && name == r.desktopFile:
+			tp.mu.Lock()
+			tp.downloads[name]++
+			tp.mu.Unlock()
+			_, _ = w.Write(r.desktopArchive)
 		default:
 			http.NotFound(w, req)
 		}

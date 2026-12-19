@@ -384,4 +384,84 @@ mod tests {
         assert!(dup.id.is_empty());
         assert_eq!(dup.name, "Nightly CI Triage (copy)");
     }
+
+    #[test]
+    fn schedule_kinds_once_custom_file_prompt_and_state_transitions() {
+        for kind in ScheduleKind::ALL {
+            assert_eq!(ScheduleKind::from_wire(kind.as_wire()), kind);
+            assert!(!kind.label().is_empty());
+            let draft = JobDraft {
+                schedule_kind: kind,
+                once: "2026-12-25T09:00:00Z".to_string(),
+                cron: "15 4 * * 1".to_string(),
+                ..JobDraft::default()
+            };
+            assert!(!draft.schedule_preview().is_empty());
+            let req = draft.to_request();
+            if kind == ScheduleKind::Custom {
+                assert_eq!(req.schedule, "15 4 * * 1");
+                assert_eq!(req.cron.as_deref(), Some("15 4 * * 1"));
+            } else {
+                assert!(req.schedule.is_empty());
+            }
+            if kind == ScheduleKind::Once {
+                assert_eq!(
+                    req.form.as_ref().and_then(|f| f.date.as_deref()),
+                    Some("2026-12-25")
+                );
+            }
+        }
+        assert_eq!(ScheduleKind::from_wire("unknown"), ScheduleKind::Daily);
+
+        // Once with empty date preview and short non-ISO date.
+        let empty_once = JobDraft {
+            schedule_kind: ScheduleKind::Once,
+            once: String::new(),
+            prompt_source: PromptSource::File,
+            prompt_file: "prompts/review.md".to_string(),
+            description: "Review PRs".to_string(),
+            ..JobDraft::default()
+        };
+        assert_eq!(empty_once.schedule_preview(), "One-time run");
+        let file_req = empty_once.to_request();
+        assert_eq!(file_req.prompt_file.as_deref(), Some("prompts/review.md"));
+        assert!(file_req.prompt.is_none());
+        assert_eq!(file_req.description.as_deref(), Some("Review PRs"));
+
+        // Fallback inference when form is omitted: once -> Once, cron -> Custom, neither -> Daily.
+        let once_job = Job {
+            id: "j-once".to_string(),
+            once: Some("2026-12-30".to_string()),
+            prompt_file: Some("p.md".to_string()),
+            ..Job::default()
+        };
+        let d_once = JobDraft::from_job(&once_job);
+        assert_eq!(d_once.schedule_kind, ScheduleKind::Once);
+        assert_eq!(d_once.prompt_source, PromptSource::File);
+
+        let cron_job = Job {
+            id: "j-cron".to_string(),
+            cron: Some("*/5 * * * *".to_string()),
+            ..Job::default()
+        };
+        assert_eq!(
+            JobDraft::from_job(&cron_job).schedule_kind,
+            ScheduleKind::Custom
+        );
+        assert_eq!(
+            JobDraft::from_job(&Job::default()).schedule_kind,
+            ScheduleKind::Daily
+        );
+
+        let mut sched = ScheduledState::default();
+        sched.start_new("/workspace".to_string());
+        assert!(sched.selected_job_id.is_none());
+        assert_eq!(
+            sched.draft.as_ref().map(|d| d.cwd.as_str()),
+            Some("/workspace")
+        );
+
+        sched.select_job(&once_job);
+        assert_eq!(sched.selected_job_id.as_deref(), Some("j-once"));
+    }
 }

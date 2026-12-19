@@ -1265,4 +1265,61 @@ mod tests {
         restored.reset_all();
         assert!(!restored.is_custom(KeyAction::ThemePicker));
     }
+
+    #[test]
+    fn global_lookup_daemon_keys_set_prefs_map_and_special_glyphs() {
+        let mut mac = Keymap::defaults(true);
+        // EditItalic (Cmd+I) is editor-local, so lookup_global ignores it while lookup finds it.
+        let cmd_i = KeyCombo {
+            key: "i".to_string(),
+            cmd: true,
+            ctrl: false,
+            alt: false,
+            shift: false,
+        };
+        assert_eq!(mac.lookup(&cmd_i), Some(KeyAction::EditItalic));
+        assert_eq!(mac.lookup_global(&cmd_i), None);
+
+        // Customize an action and verify prefs map + daemon keys.set export + reset_action/clear_action.
+        let Some(shift_q) = KeyCombo::parse_wire("cmd+shift+q") else {
+            panic!("expected valid wire combo");
+        };
+        mac.set_bindings(KeyAction::Quit, vec![shift_q]);
+        let prefs = mac.to_prefs_map();
+        assert!(prefs.contains_key(KeyAction::Quit.id()));
+        let mut mac2 = Keymap::defaults(true);
+        mac2.apply_prefs_map(&prefs);
+        assert_eq!(mac2.shortcut_label(KeyAction::Quit).as_deref(), Some("⇧⌘Q"));
+
+        let daemon_payload = mac2.to_daemon_keys_set();
+        assert!(daemon_payload["sections"].is_array());
+        assert!(daemon_payload["fixed"].is_array());
+
+        mac2.clear_action(KeyAction::Quit);
+        assert!(mac2.bindings_for(KeyAction::Quit).is_empty());
+        mac2.reset_action(KeyAction::Quit);
+        assert_eq!(mac2.shortcut_label(KeyAction::Quit).as_deref(), Some("⌘Q"));
+
+        // Special key glyph formatting on macOS and non-macOS.
+        for (raw, mac_glyph) in [
+            ("enter", "↩"),
+            ("backspace", "⌫"),
+            ("left", "←"),
+            ("right", "→"),
+            ("up", "↑"),
+            ("down", "↓"),
+            ("tab", "⇥"),
+            ("escape", "⎋"),
+        ] {
+            let combo = KeyCombo {
+                key: raw.to_string(),
+                cmd: true,
+                ctrl: false,
+                alt: false,
+                shift: false,
+            };
+            assert!(combo.display(true).ends_with(mac_glyph));
+            assert!(!combo.display(false).is_empty());
+        }
+    }
 }

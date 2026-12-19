@@ -519,4 +519,93 @@ mod tests {
         assert_eq!(words, vec!["code", "--wait", "my path"]);
         assert_eq!(join_shell_words(&words), "code --wait \"my path\"");
     }
+
+    #[test]
+    fn from_map_apply_config_and_helpers_cover_all_fields() {
+        let mut remote_count = 0;
+        let mut acmd_count = 0;
+        for section in SettingsSection::all() {
+            assert!(!section.title().is_empty());
+            if section.supports_remote_host() {
+                remote_count += 1;
+            }
+            if section.needs_acmd() {
+                acmd_count += 1;
+            }
+        }
+        assert!(remote_count > 0 && acmd_count > 0);
+        assert!(SettingsSection::Harnesses.needs_acmd());
+        assert!(!SettingsSection::Appearance.needs_acmd());
+        assert!(SettingsSection::General.supports_remote_host());
+        assert!(!SettingsSection::Keyboard.supports_remote_host());
+
+        let mut values = BTreeMap::new();
+        values.insert("agent_remote_control".to_string(), json!(true));
+        values.insert("notify.enabled".to_string(), json!(false));
+        values.insert("notify.on_waiting".to_string(), json!(false));
+        values.insert("notify.on_error".to_string(), json!(false));
+        values.insert("notify.on_done".to_string(), json!(false));
+        values.insert("notify.on_paused".to_string(), json!(true));
+        values.insert("notify.done_min_duration".to_string(), json!("30s"));
+        values.insert("notify.cooldown".to_string(), json!("1m"));
+        values.insert("notify.sound".to_string(), json!("Ping"));
+        values.insert("speech.enabled".to_string(), json!(false));
+        values.insert("speech.voice".to_string(), json!("af_bella"));
+        values.insert("speech.speed".to_string(), json!(1.25));
+        values.insert("editor.preset".to_string(), json!("zed"));
+        values.insert("editor.command".to_string(), json!(["zed", "-w"]));
+        values.insert("editor.run_in".to_string(), json!("tab"));
+        values.insert("editor.target".to_string(), json!("git_root"));
+        values.insert("remote.new_sessions_remote".to_string(), json!(true));
+        values.insert("remote.host.enabled".to_string(), json!(true));
+        values.insert("remote.host.listen".to_string(), json!("all"));
+        values.insert("remote.host.port".to_string(), json!(7500));
+        values.insert("remote.host.port_fallback".to_string(), json!(false));
+        values.insert("remote.host.cert".to_string(), json!("/host.pem"));
+        values.insert("remote.client.cert".to_string(), json!("/client.pem"));
+        values.insert("archive.clear_after".to_string(), json!("24h"));
+        values.insert("worktrees.folder".to_string(), json!("/wt"));
+        values.insert("worktrees.setup".to_string(), json!("npm i"));
+        values.insert("web.enabled".to_string(), json!(true));
+        values.insert("web.port".to_string(), json!(8888));
+
+        let mut st = SettingsState::default();
+        st.apply_snapshot_settings(&values);
+        assert!(st.values.agent_remote_control);
+        assert_eq!(st.values.host_port, 7500);
+        assert_eq!(st.worktrees_folder_draft, "/wt");
+        assert_eq!(st.editor_command_draft, "zed -w");
+
+        // Snapshot settings are ignored while inspecting a remote host.
+        st.target_host = Some("remote-a".to_string());
+        st.apply_snapshot_settings(&BTreeMap::new());
+        assert_eq!(st.values.host_port, 7500);
+
+        let cfg = ConfigState {
+            path: "/home/u/.config/agent-command/config.toml".to_string(),
+            values,
+            versions: BTreeMap::from([("web.port".to_string(), "v9".to_string())]),
+            settings: vec![acmd_wire::Spec {
+                key: "speech.voice".to_string(),
+                suggestions: Some(vec!["af_heart".to_string(), "af_bella".to_string()]),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        st.apply_config(cfg);
+        assert!(st.loaded);
+        assert_eq!(st.voices, vec!["af_heart", "af_bella"]);
+
+        let (op, body) = st.build_set_request("web.port", json!(9000), false);
+        assert_eq!(op, "remote.config.set");
+        assert_eq!(body["versions"]["web.port"], json!("v9"));
+
+        assert_eq!(parse_go_duration_seconds(""), None);
+        assert_eq!(parse_go_duration_seconds("500ms"), Some(0.5));
+        assert_eq!(parse_go_duration_seconds("10x"), None);
+        assert_eq!(format_clear_after_days(0), "Never");
+        assert_eq!(format_clear_after_days(1), "1 day");
+        assert_eq!(format_clear_after_days(14), "14 days");
+        assert_eq!(split_shell_words("a 'b c'"), vec!["a", "b c"]);
+    }
 }

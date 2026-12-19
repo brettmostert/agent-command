@@ -467,4 +467,99 @@ mod tests {
         ps.close_focused();
         assert!(!ps.is_side_by_side());
     }
+
+    #[test]
+    fn split_show_set_equalize_keep_sessions_and_layout_persistence() {
+        let mut ps = PaneSets::new();
+        // Split on an empty tree simply shows the session.
+        ps.split(SplitDirection::Horizontal, "s1".to_string(), None);
+        assert_eq!(ps.shown().focused_session(), Some("s1"));
+        assert!(ps.active_set_id().is_none());
+
+        // Split with s2 and a daemon set ID creates an active set.
+        ps.split(
+            SplitDirection::Horizontal,
+            "s2".to_string(),
+            Some("set-a".to_string()),
+        );
+        assert_eq!(ps.active_set_id(), Some("set-a"));
+        assert_eq!(ps.set_id_of("s1"), Some("set-a"));
+        assert_eq!(ps.set_id_of("s2"), Some("set-a"));
+
+        // Splitting with an already-present session focuses it without duplicating.
+        ps.split(
+            SplitDirection::Vertical,
+            "s1".to_string(),
+            Some("set-a".to_string()),
+        );
+        assert_eq!(ps.shown().leaves().len(), 2);
+
+        // Add s3 into the active set.
+        ps.split(SplitDirection::Vertical, "s3".to_string(), None);
+        assert_eq!(ps.shown().leaves().len(), 3);
+        assert_eq!(ps.set_id_of("s3"), Some("set-a"));
+        assert_eq!(ps.members_in_pane_order().len(), 1);
+
+        // Switch to an unrelated standalone session -> set-a is saved in by_set.
+        ps.select("solo");
+        assert!(ps.active_set_id().is_none());
+        assert_eq!(ps.set_id_of("s2"), Some("set-a"));
+        assert_eq!(ps.members_in_pane_order().len(), 1);
+
+        // Moving a member out of an inactive set updates by_set; dropping below 2 removes it.
+        ps.move_out("s3");
+        assert_eq!(ps.members_in_pane_order().len(), 1);
+
+        // Re-opening set-a via show_set restores it, even if all panes were hidden.
+        ps.show_set("s1");
+        assert_eq!(ps.active_set_id(), Some("set-a"));
+        ps.edit_shown(|tree| {
+            tree.hide_focused();
+            tree.hide_focused();
+        });
+        assert!(ps.active_set_id().is_none());
+        ps.show_set("s1");
+        assert_eq!(ps.active_set_id(), Some("set-a"));
+        assert_eq!(ps.shown().shown_leaves().len(), 2);
+
+        // Equalize works in both normal and Side-by-Side modes.
+        ps.equalize();
+        let sbs = vec!["x1".to_string(), "x2".to_string()];
+        ps.show_side_by_side(&sbs, Some("x1"));
+        assert!(ps.active_set_id().is_none());
+        ps.select("x2");
+        assert!(ps.is_side_by_side());
+        ps.equalize();
+        ps.edit_shown(|t| t.equalize());
+        ps.leave_side_by_side();
+        assert!(!ps.is_side_by_side());
+
+        // Encode/decode saved layout round-trips and rejects old versions or corrupt JSON.
+        let encoded = ps.encode_for_saving().expect("encode layout");
+        let decoded = PaneSets::decode_saved(&encoded).expect("decode layout");
+        assert_eq!(decoded.active_set_id(), Some("set-a"));
+        assert!(PaneSets::decode_saved("not json").is_none());
+        assert!(PaneSets::decode_saved(r#"{"version":1,"panes":{}}"#).is_none());
+
+        // Reconcile drops removed sets and creates newly discovered inactive sets.
+        let mut daemon_sets = BTreeMap::new();
+        daemon_sets.insert(
+            "set-b".to_string(),
+            vec!["b1".to_string(), "b2".to_string()],
+        );
+        ps.reconcile(&daemon_sets);
+        assert!(ps.active_set_id().is_none());
+        assert_eq!(ps.set_id_of("b1"), Some("set-b"));
+
+        // keep_sessions prunes gone sessions from current, by_set, and side_by_side.
+        ps.show_side_by_side(&["b1".to_string(), "b2".to_string()], Some("b1"));
+        let keep: BTreeSet<String> = ["b1".to_string()].into_iter().collect();
+        ps.keep_sessions(&keep);
+        assert!(!ps.is_side_by_side());
+
+        // Standalone close_focused keeps a single valid pane tree.
+        ps.select("b1");
+        ps.close_focused();
+        assert_eq!(ps.shown().leaves().len(), 1);
+    }
 }

@@ -602,4 +602,101 @@ mod tests {
                 .contains("undoes")
         );
     }
+
+    #[test]
+    fn worktree_selection_file_diff_hydration_and_status_badges() {
+        let mut st = ChangesState {
+            open: true,
+            session_id: Some("s1".to_string()),
+            ..ChangesState::default()
+        };
+        let mut d = sample_diff();
+        d.worktrees = Some(vec![
+            acmd_wire::Worktree {
+                path: "/repo".to_string(),
+                branch: Some("main".to_string()),
+                current: Some(true),
+            },
+            acmd_wire::Worktree {
+                path: "/repo-wt".to_string(),
+                branch: Some("feat/wt".to_string()),
+                current: None,
+            },
+        ]);
+        st.apply_diff(d);
+        st.set_folders(false);
+        assert!(!st.rows().is_empty());
+
+        // Selecting a different worktree clears selection and sets worktree.
+        st.set_worktree(Some("/repo-wt".to_string()));
+        assert_eq!(st.worktree.as_deref(), Some("/repo-wt"));
+        assert!(st.selected_path.is_none());
+
+        // Explain request propagates selected worktree.
+        st.apply_diff(sample_diff());
+        let req = st.explain_file_request().expect("explain with worktree");
+        assert_eq!(req.worktree.as_deref(), Some("/repo-wt"));
+
+        // merge_file_diff hydrates hunks for a file.
+        let mut file_diff = Diff::default();
+        file_diff.files.push(ChangedFile {
+            path: "README.md".to_string(),
+            status: "added".to_string(),
+            hunks: Some(vec![Hunk {
+                header: "@@ -0,0 +1,1 @@".to_string(),
+                lines: vec![DiffLine {
+                    kind: "add".to_string(),
+                    new: Some(1),
+                    text: "# Hello".to_string(),
+                    ..Default::default()
+                }],
+            }]),
+            ..Default::default()
+        });
+        st.merge_file_diff(file_diff);
+        st.select_file("README.md");
+        assert_eq!(
+            st.selected_file()
+                .and_then(|f| f.hunks.as_ref())
+                .map(Vec::len),
+            Some(1)
+        );
+
+        // Status badges & empty-file messages cover all kinds.
+        for (status, expected) in [
+            ("added", "A"),
+            ("deleted", "D"),
+            ("renamed", "R"),
+            ("reverted", "="),
+            ("conflicted", "!"),
+            ("modified", "M"),
+        ] {
+            let f = ChangedFile {
+                path: "x".to_string(),
+                status: status.to_string(),
+                ..Default::default()
+            };
+            assert_eq!(diff_status_badge(&f), expected);
+        }
+        let bin = ChangedFile {
+            path: "img.png".to_string(),
+            binary: Some(true),
+            ..Default::default()
+        };
+        assert!(diff_why_empty(&bin).is_some());
+        let trunc = ChangedFile {
+            path: "big.bin".to_string(),
+            truncated: Some(true),
+            ..Default::default()
+        };
+        assert!(diff_why_empty(&trunc).is_some());
+
+        // Empty diff summaries for detached HEAD and branch==base.
+        let detached = Diff {
+            branch: String::new(),
+            base: "HEAD".to_string(),
+            ..Default::default()
+        };
+        assert!(!diff_summary(&detached).is_empty());
+    }
 }

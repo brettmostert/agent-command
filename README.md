@@ -37,7 +37,7 @@ Run Claude Code and Antigravity sessions, and terminals, side by side, in a nati
 
 - **Inbox** (⇧⌘I): finished turns, questions, permissions and errors from every agent. Read, reply, answer or go to the session. A session's messages read as a thread, with your prompts and your answers.
 - **Transcripts:** right-click a Claude or Antigravity session and choose View Transcript to read what its agent did, in its own window: your prompts, its replies, and each tool it ran with what it returned. It follows the session as it runs, and lists the sub-agents Claude started, each with a transcript of its own; the sidebar shows them under their session. `acmd transcript <id>` prints it in a terminal.
-- **Changes:** press ⇧⌘G to see what changed in a session's folder beside its terminal: the files, flat or in folders, and each one's diff since the branch left the default one, with what isn't committed marked. Right-click a file, a block or selected lines to ask the session's agent to explain it. In the terminal UI it's `d`.
+- **Changes:** press ⇧⌘G to see what changed in a session's folder beside its terminal: the files, flat or in folders, and each one's diff since the branch left the default one, with what isn't committed marked and a worktree picker when the repo has sibling worktrees. Right-click a file, a block or selected lines to ask the session's agent to explain it. In the terminal UI it's `d`.
 - **Reply popup:** messages open over other apps without taking your typing. Answer or reply from there.
 - **Notifications** when a session needs you, fails or finishes a long turn, including background work Claude started.
 - **Mute** a session or a group, so it opens no popup and posts no notification in this app.
@@ -254,9 +254,24 @@ It downloads the latest release, checks its SHA-256, and installs acmd in `~/.lo
 
 | Flag | Variable | What it does |
 | -- | -- | -- |
+| `--mode <m>` | `ACMD_MODE=<m>` | `headless` (daemon only), `client` (desktop UI + client daemon via `acmd init --client-only`), or `both` (daemon + desktop UI). Prompts interactively on a TTY when omitted. |
 | `--version 0.96.0` | `ACMD_VERSION=0.96.0` | Installs that version, not the latest. |
 | `--no-init` | `ACMD_NO_INIT=1` | Skips `acmd init`. |
-| `--uninstall` | `ACMD_UNINSTALL=1` | Runs `acmd uninstall --yes`, then removes acmd and its links. |
+| `--uninstall` | `ACMD_UNINSTALL=1` | Runs `acmd uninstall --yes`, then removes acmd, the desktop UI and their links. |
+
+### Cross-platform desktop UI (preview)
+
+A cross-platform native desktop UI (`app-desktop/`, built in Rust with [Rune](https://github.com/anomalyco/rune) and `libghostty-vt`) is being built in parallel for macOS, Linux and Windows alongside the existing macOS Swift app.
+
+- **Install with the unified installer:** run `scripts/install.sh` (or `scripts/install.ps1` on Windows) with `--mode both` or `--mode client` (or pick interactively on a TTY).
+- **Build from source:** requires the pinned Rust toolchain (`app-desktop/rust-toolchain.toml`) and `libghostty-vt` (`scripts/build-ghostty.sh --prebuilt` on macOS or `scripts/build-ghostty.sh` on Linux):
+
+```sh
+make desktop          # builds ./dist/agent-command-ui
+make lint-desktop     # Rune pin check, wire drift, rustfmt, clippy
+make test-desktop     # workspace unit tests + >= 80% LLVM coverage gate
+make test-desktop-ui  # audits all 16 headless Rune UI scenes (0 warnings)
+```
 
 ### The Linux UI
 
@@ -332,6 +347,7 @@ make help                # list targets
 make ci                  # lint, test (race + coverage), vuln, build
 scripts/build-ghostty.sh # build libghostty once
 make app                 # build "dist/Agent Command.app"
+make desktop             # build "./dist/agent-command-ui" (cross-platform Rust/Rune UI)
 make web                 # build the web UI's page, which acmd embeds
 ```
 

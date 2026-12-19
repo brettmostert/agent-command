@@ -1161,4 +1161,81 @@ mod tests {
             PaletteCommand::SelectSession("s2".to_string())
         );
     }
+
+    #[test]
+    fn palette_covers_groups_workspaces_sets_and_non_macos_shortcuts() {
+        let snap = Snapshot {
+            workspaces: Some(vec![acmd_wire::Workspace {
+                id: "ws1".to_string(),
+                name: "Main WS".to_string(),
+                ..Default::default()
+            }]),
+            groups: vec![Group {
+                id: "g1".to_string(),
+                name: "Backend".to_string(),
+                kind: "group".to_string(),
+                ..Default::default()
+            }],
+            sessions: vec![
+                Session {
+                    id: "s1".to_string(),
+                    name: "API".to_string(),
+                    group_id: Some("g1".to_string()),
+                    workspace_id: Some("ws1".to_string()),
+                    status: "paused".to_string(),
+                    harness_kind: "claude".to_string(),
+                    capabilities: Some(vec!["diff".to_string(), "transcript".to_string()]),
+                    ..Default::default()
+                },
+                Session {
+                    id: "s2".to_string(),
+                    name: "Worker".to_string(),
+                    group_id: Some("g1".to_string()),
+                    status: "waiting".to_string(),
+                    harness_kind: "claude".to_string(),
+                    ..Default::default()
+                },
+            ],
+            remote_hosts: Some(vec![acmd_wire::RemoteHost {
+                name: "linux-box".to_string(),
+                state: "connected".to_string(),
+                ..Default::default()
+            }]),
+            ..Default::default()
+        };
+        let keymap = Keymap::defaults(false);
+        let ctx = PaletteContext {
+            snapshot: Some(&snap),
+            focused_session_id: Some("s1"),
+            focused_group: None,
+            pane_count: 2,
+            in_set: true,
+            is_side_by_side: true,
+            speech_supported: true,
+            speech_enabled: false,
+            popup_enabled: false,
+            hosting_enabled: true,
+            ..PaletteContext::default()
+        };
+
+        let all = filter_palette(&ctx, &keymap, "");
+        assert!(
+            all.iter()
+                .any(|i| matches!(i.command, PaletteCommand::MoveOutOfSet(_)))
+        );
+        assert!(
+            all.iter()
+                .any(|i| matches!(i.command, PaletteCommand::ToggleSideBySide))
+        );
+        assert!(
+            all.iter()
+                .any(|i| matches!(i.command, PaletteCommand::ToggleGroupMute(_)))
+        );
+        assert!(all.iter().any(|i| i.title == "Turn speech on"));
+        assert!(all.iter().any(|i| i.title == "Turn popup on"));
+
+        // Subsequence match test.
+        let subseq = filter_palette(&ctx, &keymap, "shc");
+        assert!(!subseq.is_empty());
+    }
 }

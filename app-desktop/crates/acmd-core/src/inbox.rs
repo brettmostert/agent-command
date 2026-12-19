@@ -339,4 +339,78 @@ mod tests {
         assert_eq!(st.draft("new"), "Sounds good, proceed");
         assert_eq!(st.draft("old"), "");
     }
+
+    #[test]
+    fn history_merge_session_chronological_sort_answerable_and_next_selection() {
+        let snap = Snapshot {
+            sessions: vec![
+                Session {
+                    id: "s1".to_string(),
+                    name: "Planner".to_string(),
+                    status: "waiting".to_string(),
+                    ..Session::default()
+                },
+                Session {
+                    id: "s2".to_string(),
+                    name: "Stopped".to_string(),
+                    status: "finished".to_string(),
+                    ..Session::default()
+                },
+            ],
+            inbox: Some(vec![mk_item(10, "s1", "open", false)]),
+            ..Snapshot::default()
+        };
+        let history = vec![
+            mk_item(10, "s1", "open", false), // duplicate id should be deduped
+            mk_item(5, "s1", "handled", true),
+            InboxItem {
+                id: 8,
+                session_id: "s2".to_string(),
+                kind: "permission".to_string(),
+                state: "open".to_string(),
+                text: "Run tool?".to_string(),
+                ..InboxItem::default()
+            },
+            InboxItem {
+                id: 9,
+                session_id: "s1".to_string(),
+                kind: "question".to_string(),
+                state: "open".to_string(),
+                multipart: Some(true),
+                text: "Multi-part?".to_string(),
+                ..InboxItem::default()
+            },
+        ];
+
+        // Session filter returns chronological order (oldest first).
+        let st_sess = InboxState {
+            filter: InboxFilter::Session("s1".to_string()),
+            ..InboxState::default()
+        };
+        let thread = visible_inbox_items_with_history(Some(&snap), &history, &st_sess, &[], &[]);
+        assert_eq!(thread.len(), 3);
+        assert_eq!(thread[0].item.id, 5);
+        assert_eq!(thread[1].item.id, 9);
+        assert_eq!(thread[2].item.id, 10);
+
+        // Answerability checks multipart, finished session, and normal open item.
+        assert!(is_item_answerable(&thread[0]).is_err()); // handled
+        assert!(is_item_answerable(&thread[1]).is_err()); // multipart
+        assert!(is_item_answerable(&thread[2]).is_ok()); // open + waiting
+
+        let st_all = InboxState {
+            filter: InboxFilter::All,
+            ..InboxState::default()
+        };
+        let all = visible_inbox_items_with_history(Some(&snap), &history, &st_all, &[], &[]);
+        let Some(stopped_entry) = all.iter().find(|e| e.item.id == 8) else {
+            panic!("expected s2 item");
+        };
+        assert!(is_item_answerable(stopped_entry).is_err());
+
+        // next_inbox_selection picks next item, or previous when removing the last.
+        assert_eq!(next_inbox_selection(&thread, 5), Some(9));
+        assert_eq!(next_inbox_selection(&thread, 10), Some(9));
+        assert_eq!(next_inbox_selection(&thread, 999), None);
+    }
 }
