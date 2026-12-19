@@ -306,7 +306,7 @@ jobs:
           ghostty: "prebuilt"
           cache: "false"
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
-        if: matrix.os == 'linux'
+        if: matrix.os == 'linux' || matrix.os == 'windows'
         with:
           version: 0.17.0
           use-cache: false
@@ -319,8 +319,14 @@ jobs:
       - name: build libghostty-vt from source
         if: matrix.os == 'linux'
         run: ACMD_GHOSTTY_CACHE="$RUNNER_TEMP/ghostty" scripts/build-ghostty.sh
+      - name: build libghostty-vt from source (Windows)
+        if: matrix.os == 'windows'
+        shell: bash
+        run: ACMD_GHOSTTY_CACHE="$RUNNER_TEMP/ghostty" scripts/build-ghostty.sh --vt-only x86_64-windows-msvc
       - name: build and pack desktop UI
         shell: bash
+        env:
+          ACMD_REQUIRE_GHOSTTY_VT: "1"
         run: scripts/pack-desktop.sh "$VERSION" dist
       - name: checksums
         shell: bash

@@ -186,15 +186,15 @@ While attach and watch run, they count as this machine's terminal client, so `no
 
 acmd is the one program every machine needs. It runs the daemon, the sessions and the Claude Code hooks, and it's the CLI and the terminal UI. An app is a client of it, and optional. So there are two things you can install:
 
-- **The app and acmd**, for a machine you sit at: the Mac app, or the Linux UI on a Linux desktop.
-- **acmd only**, for a headless machine, one with no screen, or one you reach only from another. You use it with `acmd` and its terminal UI, or from another machine's app through [Remote sessions](#remote-sessions). On Windows it's always acmd only.
+- **The app and acmd**, for a machine you sit at: the desktop app on macOS, Linux or Windows.
+- **acmd only**, for a headless machine, one with no screen, or one you reach only from another. You use it with `acmd` and its terminal UI, or from another machine's app through [Remote sessions](#remote-sessions).
 
 | | macOS 26 or later, Apple Silicon | Linux (amd64, arm64) and WSL2 | Windows 10 1803 or later, or 11 (amd64, arm64) |
 | -- | -- | -- | -- |
-| **The app and acmd** | [Homebrew cask](#the-app-and-acmd) | acmd any way below, then [build the Linux UI](#the-linux-ui) | No app |
+| **The app and acmd** | [Homebrew cask](#the-app-and-acmd) or [`install.sh`](#acmd-only-with-the-install-script) | [`install.sh --mode both`](#acmd-only-with-the-install-script) | [Scoop (`agent-command`)](#windows) or [`install.ps1`](#windows) |
 | **acmd only, with Homebrew** | [Homebrew formula](#acmd-only) | [Homebrew formula](#acmd-only) | No |
 | **acmd only, with the install script** | [`install.sh`](#acmd-only-with-the-install-script) | [`install.sh`](#acmd-only-with-the-install-script) | [`install.ps1`](#windows) |
-| **acmd only, with Scoop** | No | No | [Scoop](#windows) |
+| **acmd only, with Scoop** | No | No | [Scoop (`acmd`)](#windows) |
 
 **Homebrew, Scoop or the install script?** Each installs the same acmd from the same release. Scoop and the install scripts run `acmd init`; with Homebrew, acmd sets itself up the first time it runs. Homebrew and Scoop upgrade it with the rest of what they manage. The install scripts need no Homebrew, no Scoop, no sudo and no admin, and upgrade acmd when you run them again. Use one of them per machine: two copies of acmd would mean two daemons, so an install script stops if acmd from Homebrew or Scoop is installed. The Mac app comes only as a cask, so it needs Homebrew.
 
@@ -287,10 +287,12 @@ Run `acmd uninstall` first: it ends running sessions, stops the daemon, removes 
 
 ### Windows
 
-acmd on Windows (Windows 10 1803 or later, or Windows 11; amd64 and arm64), with [Scoop](https://scoop.sh):
+Agent Command on Windows (Windows 10 1803 or later, or Windows 11), with [Scoop](https://scoop.sh):
 
 ```powershell
 scoop bucket add brettmostert https://github.com/brettmostert/scoop-bucket
+scoop install agent-command   # desktop UI + acmd client daemon (amd64)
+# Or daemon/CLI only (amd64 and arm64):
 scoop install acmd
 ```
 
@@ -300,7 +302,7 @@ Or, with no Scoop and no admin, in PowerShell:
 irm https://raw.githubusercontent.com/brettmostert/agent-command/main/scripts/install.ps1 | iex
 ```
 
-The install script does what Scoop does: it installs acmd in `%LOCALAPPDATA%\Programs\agent-command\<version>`, points the folder `current` there, puts `current` on your PATH and runs `acmd init`. Run it again to upgrade. If acmd from Scoop is installed, it stops: use `scoop update acmd` for that one. `irm … | iex` takes no arguments, so its options are the environment variables above: for example `$env:ACMD_UNINSTALL = 1` before it removes acmd.
+The install script prompts for **Both** (desktop UI + client daemon), **Headless** (daemon only), or **Client only** when run interactively (or set `$env:ACMD_MODE = "both"` / `"headless"` / `"client"`). It installs into `%LOCALAPPDATA%\Programs\agent-command\<version>`, points `current` there, puts `current` on your PATH and runs `acmd init`. Run it again to upgrade. If acmd from Scoop is installed, it stops: use `scoop update acmd agent-command` for Scoop installs. `irm … | iex` takes no arguments, so its options are the environment variables above: for example `$env:ACMD_UNINSTALL = 1` before it removes acmd.
 
 On Windows acmd only connects to hosts: it runs no sessions of its own, and can't host them. Pair it with a host as in [Windows](docs/remote-sessions.md#windows): over Tailscale it's `acmd remote tailscale on`, a sign-in as the same Tailscale account as the host, then `acmd remote tailscale add acmd-<host>`. Then `acmd` opens the terminal UI (`acmd --terminal` does too), with the host's sessions; `T` there shows Tailscale. `acmd list` shows the sessions on the command line. The install runs `acmd init`, which adds a logon task in Task Scheduler (`Agent Command daemon`) that starts the daemon hidden at logon, as you, with no password stored. acmd keeps its files in `%LOCALAPPDATA%\agent-command`, which only you can open. `scoop update acmd` upgrades it and restarts the daemon, and `scoop uninstall acmd` removes the task. WSL2 is Linux: use brew or `install.sh` there.
 
