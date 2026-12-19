@@ -75,7 +75,7 @@ jobs:
       - if: matrix.language == 'swift'
         uses: ./.github/actions/macos-tools
         with:
-          ghostty: "prebuilt"
+          metal: "true"
       - uses: github/codeql-action/init@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
         with:
           languages: ${{ matrix.language }}
@@ -85,12 +85,9 @@ jobs:
         env:
           GOOS: ${{ matrix.goos }}
           CGO_ENABLED: "0"
-      - name: build the app and the speech helper's own code
+      - name: build the speech helper's own code
         if: matrix.language == 'swift'
         run: |
-          # CodeQL's tracer runs the build under Rosetta, as x86_64; the Ghostty
-          # library is arm64 only, so the target is said.
-          swift build --package-path app --triple arm64-apple-macosx26.0
           swift build --package-path helpers/acmd-speech --target SpeechCore --triple arm64-apple-macosx26.0
       - name: build the speech helper with MLX
         if: matrix.language == 'swift'

@@ -1,0 +1,13 @@
+[package]
+name = "acmd-platform"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+acmd-core.workspace = true
+acmd-ipc.workspace = true
+acmd-wire.workspace = true
+
+[lints]
+workspace = true

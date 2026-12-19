@@ -150,8 +150,8 @@ jobs:
           speech: "true"
       - name: test (race + coverage gate)
         run: make test
-      - name: test with libghostty, and test the app
-        run: make test-vt test-app
+      - name: test with libghostty
+        run: make test-vt
       # A mistake in the cask template would otherwise first show up when a user
       # runs brew upgrade, after a release.
       - name: check the Homebrew cask
@@ -248,10 +248,6 @@ jobs:
         with:
           path: ~/.cache/agent-command/ghostty
           key: ${{ steps.ghostty.outputs.key }}
-      - name: install the Linux UI dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev libvte-2.91-gtk4-dev
       - name: build libghostty-vt
         run: scripts/build-ghostty.sh
       - name: lint
@@ -264,12 +260,8 @@ jobs:
         run: make test
       - name: test with libghostty-vt
         run: make test-vt
-      - name: test the Linux UI's daemon client and state
-        run: make test-ui-core
       - name: build
         run: make build
-      - name: build the Linux UI
-        run: make linux-ui
       # As the release packs them, so a release is never the first time.
       - name: pack the Windows zips, and check the Scoop manifest
         run: |
@@ -306,10 +298,10 @@ jobs:
         if: matrix.distro == 'debian'
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends ca-certificates curl git make gcc g++ pkg-config xz-utils procps libgtk-4-dev libadwaita-1-dev libvte-2.91-gtk4-dev
+          apt-get install -y --no-install-recommends ca-certificates curl git make gcc g++ pkg-config xz-utils procps
       - name: install the build tools (Arch)
         if: matrix.distro == 'arch'
-        run: pacman -Syu --noconfirm --needed base-devel git curl xz gtk4 libadwaita vte4
+        run: pacman -Syu --noconfirm --needed base-devel git curl xz
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -348,9 +340,88 @@ jobs:
         run: make test
       - name: test with libghostty-vt
         run: make test-vt
-      - name: test the Linux UI's daemon client and state
-        run: make test-ui-core
       - name: build
         run: make build
-      - name: build the Linux UI
-        run: make linux-ui
+
+  # Cross-platform Rust desktop UI (app-desktop/, Rune + libghostty-vt).
+  desktop:
+    name: desktop (${{ matrix.os }})
+    runs-on: ${{ matrix.runner }}
+    if: >-
+      !(startsWith(github.head_ref, 'release-please--')
+        && github.event.pull_request.head.repo.full_name == github.repository
+        && github.event.pull_request.user.login == 'brettmostert-release[bot]')
+      && !startsWith(github.event.head_commit.message, 'chore(main): release')
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos
+            runner: macos-26
+          - os: linux
+            runner: ubuntu-latest
+          - os: windows
+            runner: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - uses: ./.github/actions/macos-tools
+        if: matrix.os == 'macos'
+        with:
+          ghostty: "prebuilt"
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        if: matrix.os == 'linux'
+        with:
+          version: 0.17.0
+          use-cache: false
+      - name: name the Ghostty cache
+        if: matrix.os == 'linux'
+        id: ghostty
+        run: echo "key=ghostty-linux-$(zig version)-${{ hashFiles('scripts/build-ghostty.sh') }}" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: matrix.os == 'linux'
+        with:
+          path: ~/.cache/agent-command/ghostty
+          key: ${{ steps.ghostty.outputs.key }}
+      - name: install Linux desktop dependencies
+        if: matrix.os == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libwayland-dev libasound2-dev libgtk-3-dev libayatana-appindicator3-dev pkg-config clang
+      - name: build libghostty-vt
+        if: matrix.os == 'linux'
+        run: scripts/build-ghostty.sh
+      - name: ensure pinned Rust toolchain
+        shell: bash
+        run: |
+          cd app-desktop
+          rustc --version
+          cargo --version
+      - name: check Rune pins and wire codegen
+        shell: bash
+        run: |
+          scripts/check-rune-pins.sh
+          go run ./scripts/gen-rust-wire --check
+      - name: format and clippy
+        shell: bash
+        run: |
+          cd app-desktop
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets -- -D warnings
+      - name: test workspace
+        shell: bash
+        run: |
+          cd app-desktop
+          cargo test --workspace
+      - name: enforce >= 80% coverage gate
+        if: matrix.os != 'windows'
+        run: scripts/desktop-coverage.sh
+      - name: audit all 16 headless Rune scenes
+        if: matrix.os != 'windows'
+        run: scripts/test-desktop-ui.sh

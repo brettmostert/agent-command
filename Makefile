@@ -190,25 +190,19 @@ speech-test: ## Unit-test the Swift speech engine (helpers/acmd-speech)
 test-vt: ## Run the host's tests with libghostty-vt (needs scripts/build-ghostty.sh)
 	go test -race -shuffle=on -tags libghostty ./internal/vt ./internal/term
 
-.PHONY: test-app
-test-app: ## Run the app's tests and coverage gate (needs scripts/build-ghostty.sh)
-	swift test --package-path app --enable-code-coverage
-	go run ./scripts/app-coverage "$$(swift test --package-path app --show-codecov-path)"
-
 ifeq ($(UNAME_S),Darwin)
 CI_DARWIN_CHECKS := speech-test check-cask
 endif
-# The libghostty-vt and app tests need scripts/build-ghostty.sh first. Once it
-# has run, make ci runs them too, so it is everything CI checks.
+# The libghostty-vt tests need scripts/build-ghostty.sh first.
 ifneq ($(BUILD_TAGS),)
 CI_GHOSTTY_CHECKS := test-vt
-ifeq ($(UNAME_S),Darwin)
-CI_GHOSTTY_CHECKS += test-app
 endif
+ifneq ($(shell PATH="$(HOME)/.cargo/bin:$(PATH)" command -v cargo 2>/dev/null),)
+CI_DESKTOP_CHECKS := lint-desktop test-desktop test-desktop-ui
 endif
 
 .PHONY: ci
-ci: lint secrets test $(CI_WEB_CHECKS) $(CI_DARWIN_CHECKS) $(CI_GHOSTTY_CHECKS) vuln build ## Everything CI checks on a PR (the Ghostty tests once scripts/build-ghostty.sh has run)
+ci: lint secrets test $(CI_WEB_CHECKS) $(CI_DARWIN_CHECKS) $(CI_GHOSTTY_CHECKS) $(CI_DESKTOP_CHECKS) vuln build ## Everything CI checks on a PR
 
 # The web UI (app-web), which acmd embeds from internal/web/dist. npm ci
 # installs exactly what package-lock.json names, and runs no package's scripts.
@@ -271,16 +265,44 @@ speech-helper: ## Build the Swift speech engine into $(SPEECH_OUT)
 app: ## Build "dist/Agent Command.app" (needs scripts/build-ghostty.sh first)
 	scripts/build-app.sh
 
-# The Linux UI's own logic (daemon client, sidebar layout, palette, notice
-# routing) has unit tests that need no GTK.
-.PHONY: test-ui-core
-test-ui-core: ## Run the Linux UI's unit tests that need no GTK
-	go test -race -tags noui -cover ./internal/linuxui/...
+# Cross-platform Rust desktop UI (app-desktop/, using Rune and libghostty-vt).
+DESKTOP := $(CURDIR)/app-desktop
+CARGO_ENV := PATH="$(HOME)/.cargo/bin:$(PATH)"
 
-.PHONY: linux-ui
-linux-ui: ## Build ./dist/agent-command-ui (needs GTK4, libadwaita, vte4)
+.PHONY: desktop-wire
+desktop-wire: ## Regenerate app-desktop/crates/acmd-wire/src/wire_gen.rs from the op catalog schema
+	go run ./scripts/gen-rust-wire
+
+.PHONY: lint-desktop
+lint-desktop: ## Check Rune pins, wire codegen drift, rustfmt and clippy for app-desktop
+	scripts/check-rune-pins.sh
+	go run ./scripts/gen-rust-wire --check
+	cd $(DESKTOP) && $(CARGO_ENV) cargo fmt --all -- --check
+	cd $(DESKTOP) && $(CARGO_ENV) cargo clippy --workspace --all-targets -- -D warnings
+
+.PHONY: test-desktop
+test-desktop: ## Run Rust unit, wire fixture, libghostty-vt tests and >= 80% coverage gate for app-desktop
+	go run ./scripts/gen-rust-wire --check
+	cd $(DESKTOP) && $(CARGO_ENV) cargo test --workspace
+	$(CARGO_ENV) scripts/desktop-coverage.sh
+
+.PHONY: desktop-coverage
+desktop-coverage: ## Run the >= 80% LLVM line coverage gate for acmd-wire, acmd-ipc and acmd-core
+	$(CARGO_ENV) scripts/desktop-coverage.sh
+
+.PHONY: test-desktop-ui
+test-desktop-ui: ## Audit all 16 headless Rune UI scenes for zero layout warnings
+	$(CARGO_ENV) scripts/test-desktop-ui.sh
+
+.PHONY: vuln-desktop
+vuln-desktop: ## Scan app-desktop/Cargo.lock with cargo-audit (if installed)
+	cd $(DESKTOP) && $(CARGO_ENV) cargo audit
+
+.PHONY: desktop
+desktop: ## Build the cross-platform Rune desktop UI binary into ./dist/agent-command-ui
 	mkdir -p $(DIST)
-	CGO_ENABLED=1 go build -trimpath -ldflags '$(LDFLAGS)' -o $(DIST)/agent-command-ui ./cmd/agent-command-ui
+	cd $(DESKTOP) && $(CARGO_ENV) cargo build --profile release-thin -p acmd-ui
+	install -m 0755 $(DESKTOP)/target/release-thin/agent-command-ui $(DIST)/agent-command-ui
 
 .PHONY: build
 build: $(BUILD_WEB) ## Build ./dist/agent-command (+ acmd symlink, + acmd-speech on macOS) for this machine
@@ -289,8 +311,6 @@ build: $(BUILD_WEB) ## Build ./dist/agent-command (+ acmd symlink, + acmd-speech
 	ln -sf agent-command $(DIST)/acmd
 ifeq ($(UNAME_S),Darwin)
 	$(MAKE) speech-helper SPEECH_OUT=$(DIST)/acmd-speech
-else
-	@if pkg-config --exists gtk4 libadwaita-1 vte-2.91-gtk4 2>/dev/null; then $(MAKE) linux-ui; fi
 endif
 	$(DIST)/acmd version
 

@@ -12,8 +12,8 @@ Instructions for coding agents working in this repo, whatever the harness. `CONT
 
 - **Tests:** write tests of behaviour, not of how it's done. Keep coverage above 80%; `make test` enforces the coverage gates.
 - **acmd is in beta.** Don't keep legacy or compatibility code; the rule of supporting old versions for 3 months starts at 1.0. Existing features must not break, Remote sessions especially.
-- **One change updates every client.** A change to the wire or to an op updates the Go code, the macOS app (Swift, `app/`), the Linux UI (Zig, `app-linux/`) and the web UI (TypeScript, `app-web/`) in the same PR. A new view or feature of the macOS app that isn't in the web UI gets a follow-up ticket for it. The shared wire fixtures are in `internal/ipc/testdata/wire`. Regenerate them with `go test ./internal/ipc -update`, the op catalog's golden files with `go test ./internal/catalog -update`, and the web UI's types (`app-web/src/lib/wire.gen.ts`) with `npm run types` in `app-web/`.
-- **Gates before a PR:** `make lint`, `make test`, `make test-app`, `make test-web` and `make test-ui-core`. Run `make ci` where the machine can; it needs `scripts/build-ghostty.sh --prebuilt` once first.
+- **One change updates every client.** A change to the wire or to an op updates the Go code, the cross-platform desktop UI (Rust/Rune, `app-desktop/`) and the web UI (TypeScript, `app-web/`) in the same PR. A new view or feature of the desktop app that isn't in the web UI gets a follow-up ticket for it. The shared wire fixtures are in `internal/ipc/testdata/wire`. Regenerate them with `go test ./internal/ipc -update`, the op catalog's golden files with `go test ./internal/catalog -update`, the Rust desktop wire types with `make desktop-wire`, and the web UI's types (`app-web/src/lib/wire.gen.ts`) with `npm run types` in `app-web/`.
+- **Gates before a PR:** `make lint`, `make test`, `make lint-desktop`, `make test-desktop`, `make test-desktop-ui` and `make test-web`. Run `make ci` where the machine can; it needs `scripts/build-ghostty.sh --prebuilt` once first.
 
 ## Shipping
 
@@ -47,7 +47,7 @@ When a ticket is done, comment on it: what was built, what differs from the plan
   - `internal/catalog`: the op catalog and its scopes;
   - `internal/remote`: Remote sessions, over mTLS and yamux;
   - `internal/web`: the web UI's server, on localhost, with its built page in `internal/web/dist` (not committed; `make web` builds it).
-- **The clients:** `app/` is the macOS app (Swift), `app-linux/` the Linux UI (Zig), and `app-web/` the web UI (Svelte and TypeScript). `npm run dev` in `app-web/` serves it with live reload, and passes its requests to the daemon.
+- **The clients:** `app-desktop/` is the cross-platform native desktop UI (Rust, Rune and `libghostty-vt`, for macOS, Linux and Windows), and `app-web/` is the web UI (Svelte and TypeScript). `npm run dev` in `app-web/` serves it with live reload, and passes its requests to the daemon.
 - **Elsewhere:**
   - `helpers/acmd-speech`: the speech engine (Swift and MLX, macOS only);
   - `packaging/homebrew`: the cask;

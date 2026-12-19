@@ -1,0 +1,39 @@
+{
+    "version": "{{VERSION}}",
+    "description": "Agent Command desktop UI: cross-platform native desktop client built with Rune and libghostty-vt.",
+    "homepage": "https://github.com/brettmostert/agent-command",
+    "license": "MIT",
+    "depends": "acmd",
+    "notes": [
+        "Launch Agent Command from the Start Menu or run `agent-command-ui`.",
+        "On Windows acmd runs as a client daemon connecting to Remote hosts."
+    ],
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/brettmostert/homebrew-tap/releases/download/agent-command-v{{VERSION}}/agent-command-desktop-{{VERSION}}-windows-amd64.zip",
+            "extract_dir": "agent-command-desktop-{{VERSION}}",
+            "hash": "{{SHA256_DESKTOP_WINDOWS_AMD64}}"
+        }
+    },
+    "bin": "bin\\agent-command-ui.exe",
+    "shortcuts": [
+        [
+            "bin\\agent-command-ui.exe",
+            "Agent Command"
+        ]
+    ],
+    "checkver": {
+        "github": "https://github.com/brettmostert/agent-command"
+    },
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/brettmostert/homebrew-tap/releases/download/agent-command-v$version/agent-command-desktop-$version-windows-amd64.zip",
+                "extract_dir": "agent-command-desktop-$version"
+            }
+        },
+        "hash": {
+            "url": "$baseurl/checksums.txt"
+        }
+    }
+}

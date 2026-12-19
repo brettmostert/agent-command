@@ -1,0 +1,379 @@
+//! Centered modal overlays: Command Palette, Theme Picker, Full-Window Inbox, and Reply Popup.
+
+use acmd_core::{ActiveOverlay, PaletteCommand};
+use rune::tok::{Family, TextStyle};
+use rune::{Cursor, El, ScrollSpec, col, el, row, spacer, text, text_input};
+
+use crate::inbox_view::build_inbox_view;
+use crate::marks::session_mark;
+use crate::remote_browser_view::build_remote_browser_view;
+use crate::reply_popup_view::build_reply_popup;
+use crate::scheduled_view::build_scheduled_view;
+use crate::settings_view::build_settings_view;
+use crate::state::UiState;
+use crate::transcript_view::build_transcript_view;
+use crate::upkeep_views::{build_onboarding_modal, build_release_notes_modal, build_report_modal};
+use crate::workflows_view::{
+    build_confirm_dialog, build_fanout_modal, build_harness_picker, build_resume_browser,
+};
+
+/// Builds the currently active modal overlay (if any), pinned full-bleed over the window.
+#[must_use]
+pub fn build_overlay(state: &UiState) -> Option<El> {
+    match &state.app.overlay {
+        ActiveOverlay::None => None,
+        ActiveOverlay::CommandPalette { query, selected } => {
+            Some(build_command_palette(state, query, *selected))
+        }
+        ActiveOverlay::ThemePicker { selected, .. } => Some(build_theme_picker(state, *selected)),
+        ActiveOverlay::Inbox => Some(build_inbox_view(state)),
+        ActiveOverlay::ReplyPopup => Some(build_reply_popup(state)),
+        ActiveOverlay::Transcript => Some(build_transcript_view(state)),
+        ActiveOverlay::Scheduled => Some(build_scheduled_view(state)),
+        ActiveOverlay::HarnessPicker => Some(build_harness_picker(state)),
+        ActiveOverlay::FanOut => Some(build_fanout_modal(state)),
+        ActiveOverlay::ResumeBrowser => Some(build_resume_browser(state)),
+        ActiveOverlay::Settings => Some(build_settings_view(state)),
+        ActiveOverlay::RemoteBrowser => Some(build_remote_browser_view(state)),
+        ActiveOverlay::Onboarding => Some(build_onboarding_modal(state)),
+        ActiveOverlay::ReleaseNotes => Some(build_release_notes_modal(state)),
+        ActiveOverlay::Report => Some(build_report_modal(state)),
+        ActiveOverlay::Confirm(dlg) => Some(build_confirm_dialog(state, dlg)),
+    }
+}
+
+fn build_command_palette(state: &UiState, query: &str, selected: usize) -> El {
+    let t = state.ui_theme;
+    let items = state.palette_items(query);
+    let clamped_sel = selected.min(items.len().saturating_sub(1));
+
+    let search = text_input(&state.palette_edit, TextStyle::new(13.5, 450.0))
+        .key("palette-search")
+        .label("Search sessions and commands")
+        .w_full()
+        .single_line()
+        .placeholder("Jump to session or run a command…", t.text_muted)
+        .color(t.text_primary)
+        .caret(t.accent, t.selected)
+        .autofocus()
+        .on_edit(|ui: &mut UiState| &mut ui.palette_edit)
+        .on_input_change(|ui: &mut UiState, _| {
+            let next_q = ui.palette_edit.text.clone();
+            if let ActiveOverlay::CommandPalette { query, selected } = &mut ui.app.overlay {
+                *query = next_q;
+                *selected = 0;
+            }
+        })
+        .on_submit(|ui: &mut UiState, _| ui.submit_palette_selection());
+
+    let mut list = col()
+        .key("palette-results")
+        .w_full()
+        .max_h(320.0)
+        .py(4.0)
+        .gap(2.0)
+        .scroll(ScrollSpec::default());
+
+    if items.is_empty() {
+        list = list.child(
+            el().w_full().padding(14.0).child(
+                text("No matching sessions or commands")
+                    .font(TextStyle::new(12.0, 400.0))
+                    .color(t.text_muted),
+            ),
+        );
+    } else {
+        let mut last_group = String::new();
+        for (idx, item) in items.into_iter().enumerate() {
+            let is_sel = idx == clamped_sel;
+            let cmd = item.command.clone();
+
+            if item.group != last_group {
+                last_group = item.group.clone();
+                list = list.child(
+                    el().key(format!("pal-sec-{idx}"))
+                        .w_full()
+                        .px(10.0)
+                        .pt(if idx == 0 { 2.0 } else { 8.0 })
+                        .pb(2.0)
+                        .child(
+                            text(item.group.clone())
+                                .font(TextStyle::new(10.0, 650.0))
+                                .color(t.text_muted),
+                        ),
+                );
+            }
+
+            let mut line = row()
+                .key(format!("pal-item-{idx}"))
+                .role("button")
+                .label(item.title.clone())
+                .w_full()
+                .px(10.0)
+                .py(7.0)
+                .radius(6.0)
+                .center_y()
+                .gap(8.0)
+                .fill(if is_sel {
+                    t.selected
+                } else {
+                    rune::Color::TRANSPARENT
+                })
+                .hover(t.hover)
+                .cursor(Cursor::Pointer)
+                .on_press(move |ui: &mut UiState| ui.execute_palette_command(cmd.clone()));
+
+            if let PaletteCommand::SelectSession(ref sid) = item.command
+                && let Some(sess) = state.session(sid)
+            {
+                let sc = t.status_color(&sess.status);
+                line = line.child(session_mark(
+                    &sess.harness_kind,
+                    &sess.harness_name,
+                    &sess.status,
+                    sc,
+                ));
+            }
+
+            line = line.child(
+                text(item.title)
+                    .font(TextStyle::new(12.5, if is_sel { 600.0 } else { 450.0 }))
+                    .color(t.text_primary)
+                    .truncate()
+                    .shrink(),
+            );
+
+            if let Some(subtitle) = item.subtitle {
+                line = line.child(
+                    text(subtitle)
+                        .font(TextStyle::new(11.0, 400.0))
+                        .color(t.text_muted)
+                        .truncate()
+                        .shrink(),
+                );
+            }
+
+            line = line.child(spacer());
+
+            if let Some(shortcut) = item.shortcut {
+                line = line.child(
+                    text(shortcut)
+                        .font(TextStyle::new(10.5, 500.0).family(Family::Mono))
+                        .color(t.text_secondary),
+                );
+            }
+
+            list = list.child(line);
+        }
+    }
+
+    let palette_hdr = row()
+        .w_full()
+        .px(14.0)
+        .pt(8.0)
+        .pb(4.0)
+        .center_y()
+        .child(
+            text("Commands")
+                .font(TextStyle::new(11.0, 650.0))
+                .color(t.text_muted),
+        )
+        .child(spacer())
+        .child(
+            text("esc")
+                .font(TextStyle::new(10.0, 500.0).family(Family::Mono))
+                .color(t.text_muted),
+        );
+
+    let card = col()
+        .key("palette-card")
+        .role("dialog")
+        .label("Command Palette")
+        .w(540.0)
+        .radius(10.0)
+        .fill(t.sidebar_bg)
+        .border(1.0, t.border)
+        .shadow(12.0, 28.0, rune::Color::srgba_u8(0, 0, 0, 140))
+        .child(palette_hdr)
+        .child(
+            el().w_full()
+                .px(14.0)
+                .pb(10.0)
+                .border_sides([0.0, 0.0, 1.0, 0.0], t.border_subtle)
+                .child(search),
+        )
+        .child(el().w_full().px(6.0).child(list));
+
+    overlay_backdrop("palette-overlay", t.scrim, card)
+}
+
+fn build_theme_picker(state: &UiState, selected: usize) -> El {
+    let t = state.ui_theme;
+    let themes = state.filtered_themes();
+    let clamped_sel = selected.min(themes.len().saturating_sub(1));
+
+    let search = text_input(&state.theme_edit, TextStyle::new(13.0, 450.0))
+        .key("theme-search")
+        .label("Filter Ghostty themes")
+        .w_full()
+        .single_line()
+        .placeholder("Filter Ghostty themes… (live preview)", t.text_muted)
+        .color(t.text_primary)
+        .caret(t.accent, t.selected)
+        .autofocus()
+        .on_edit(|ui: &mut UiState| &mut ui.theme_edit)
+        .on_input_change(|ui: &mut UiState, _| {
+            let next_q = ui.theme_edit.text.clone();
+            if let ActiveOverlay::ThemePicker {
+                query, selected, ..
+            } = &mut ui.app.overlay
+            {
+                *query = next_q;
+                *selected = 0;
+            }
+            ui.preview_theme_index(0);
+        })
+        .on_submit(|ui: &mut UiState, _| ui.confirm_theme_picker());
+
+    let mut list = col()
+        .key("theme-list")
+        .w_full()
+        .max_h(300.0)
+        .py(4.0)
+        .gap(2.0)
+        .scroll(ScrollSpec::default());
+
+    if themes.is_empty() {
+        list = list.child(
+            el().w_full().padding(14.0).child(
+                text("No matching themes")
+                    .font(TextStyle::new(12.0, 400.0))
+                    .color(t.text_muted),
+            ),
+        );
+    } else {
+        for (idx, name) in themes.into_iter().enumerate() {
+            let is_sel = idx == clamped_sel;
+            let theme_name = name.clone();
+            list = list.child(
+                row()
+                    .key(format!("theme-item-{idx}"))
+                    .role("button")
+                    .label(name.clone())
+                    .w_full()
+                    .px(10.0)
+                    .py(7.0)
+                    .radius(6.0)
+                    .center_y()
+                    .fill(if is_sel {
+                        t.selected
+                    } else {
+                        rune::Color::TRANSPARENT
+                    })
+                    .hover(t.hover)
+                    .cursor(Cursor::Pointer)
+                    .on_press(move |ui: &mut UiState| {
+                        ui.apply_theme(&theme_name, true);
+                        ui.toast = Some(format!("Theme saved: {theme_name}"));
+                        ui.app.overlay = ActiveOverlay::None;
+                    })
+                    .child(
+                        text(name)
+                            .font(TextStyle::new(12.5, if is_sel { 650.0 } else { 450.0 }))
+                            .color(t.text_primary),
+                    )
+                    .child(spacer())
+                    .child(
+                        text(if is_sel { "Previewing" } else { "" })
+                            .font(TextStyle::new(10.5, 500.0))
+                            .color(t.accent),
+                    ),
+            );
+        }
+    }
+
+    let footer = row()
+        .w_full()
+        .px(12.0)
+        .py(8.0)
+        .center_y()
+        .gap(8.0)
+        .border_sides([1.0, 0.0, 0.0, 0.0], t.border_subtle)
+        .child(
+            text("↑/↓ preview · Enter saves · Esc restores")
+                .font(TextStyle::new(10.5, 400.0))
+                .color(t.text_muted),
+        )
+        .child(spacer())
+        .child(
+            el().key("theme-cancel")
+                .role("button")
+                .label("Cancel")
+                .px(8.0)
+                .py(4.0)
+                .radius(5.0)
+                .fill(t.surface)
+                .hover(t.hover)
+                .cursor(Cursor::Pointer)
+                .on_press(|ui: &mut UiState| ui.close_overlay())
+                .child(
+                    text("Cancel")
+                        .font(TextStyle::new(11.0, 550.0))
+                        .color(t.text_secondary),
+                ),
+        )
+        .child(
+            el().key("theme-apply")
+                .role("button")
+                .label("Apply theme")
+                .px(10.0)
+                .py(4.0)
+                .radius(5.0)
+                .fill(t.accent.alpha(0.26))
+                .hover(t.accent.alpha(0.38))
+                .cursor(Cursor::Pointer)
+                .on_press(|ui: &mut UiState| ui.confirm_theme_picker())
+                .child(
+                    text("Apply")
+                        .font(TextStyle::new(11.0, 600.0))
+                        .color(t.text_primary),
+                ),
+        );
+
+    let card = col()
+        .key("theme-card")
+        .role("dialog")
+        .label("Theme Picker")
+        .w(460.0)
+        .radius(10.0)
+        .fill(t.sidebar_bg)
+        .border(1.0, t.border)
+        .shadow(12.0, 28.0, rune::Color::srgba_u8(0, 0, 0, 140))
+        .child(
+            el().w_full()
+                .px(14.0)
+                .py(10.0)
+                .border_sides([0.0, 0.0, 1.0, 0.0], t.border_subtle)
+                .child(search),
+        )
+        .child(el().w_full().px(6.0).child(list))
+        .child(footer);
+
+    overlay_backdrop("theme-overlay", t.scrim, card)
+}
+
+fn overlay_backdrop(key: &'static str, scrim: rune::Color, card: El) -> El {
+    el().key(key)
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .fill(scrim)
+        .pt(68.0)
+        .items_start()
+        .justify_center()
+        .on_press(|ui: &mut UiState| ui.close_overlay())
+        .child(
+            el().on_press(|_ui: &mut UiState| {
+                // Absorb presses inside the modal card so backdrop dismiss does not fire.
+            })
+            .child(card),
+        )
+}

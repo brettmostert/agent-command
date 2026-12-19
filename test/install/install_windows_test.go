@@ -343,3 +343,23 @@ func TestPs1UninstallWithNothingInstalled(t *testing.T) {
 		})
 	}
 }
+
+func TestPs1UnifiedInstallModes(t *testing.T) {
+	for name, shell := range shells(t) {
+		t.Run(name, func(t *testing.T) {
+			rel := newRelease(t, "0.2.0").withDesktop(t)
+			s := newWinSandbox(t, shell, newTap(t, "0.2.0", rel))
+			out := s.mustRun("ACMD_MODE=client")
+
+			mustContain(t, out, "installed desktop UI 0.2.0")
+			s.pointsAt("0.2.0")
+			if _, err := os.Stat(s.root("current", "agent-command-ui.exe")); err != nil {
+				t.Fatalf("expected agent-command-ui.exe installed: %v", err)
+			}
+			got := logLines(t, s.log)
+			if len(got) != 1 || !strings.HasPrefix(got[0], "0.2.0 init --client-only ") {
+				t.Fatalf("acmd ran as %q, want init --client-only", got)
+			}
+		})
+	}
+}

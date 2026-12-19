@@ -29,6 +29,8 @@ Installs acmd, or upgrades it to the latest release.
   curl -fsSL …/install.sh | sh -s -- [options]
 
 Options, as flags or environment variables:
+  --mode <m>     ACMD_MODE=<m>     headless (daemon only), client (UI + remote client),
+                                   or both (daemon + UI). Prompts interactively on a TTY.
   --version <v>  ACMD_VERSION=<v>  install that version, not the latest
   --no-init      ACMD_NO_INIT=1    don't run acmd init
   --uninstall    ACMD_UNINSTALL=1  run acmd uninstall, then remove acmd
@@ -111,6 +113,34 @@ run_acmd() {
 	fi
 }
 
+# resolve_mode validates ACMD_MODE or prompts interactively when running on a TTY.
+resolve_mode() {
+	mode=${ACMD_MODE:-}
+	if [ -z "$mode" ]; then
+		if [ -t 1 ] && (: </dev/tty) 2>/dev/null; then
+			printf 'acmd install: choose what to install:\n' >/dev/tty
+			printf '  1) Both (daemon + desktop UI) [default]\n' >/dev/tty
+			printf '  2) Headless (daemon only)\n' >/dev/tty
+			printf '  3) Client only (desktop UI + client daemon for Remote hosts)\n' >/dev/tty
+			printf 'Selection [1-3]: ' >/dev/tty
+			choice=""
+			IFS= read -r choice </dev/tty || true
+			case $choice in
+			"" | 1) mode=both ;;
+			2) mode=headless ;;
+			3) mode=client ;;
+			*) die "invalid selection $choice (expected 1, 2, or 3)" ;;
+			esac
+		else
+			mode=headless
+		fi
+	fi
+	case $mode in
+	headless | client | both) ;;
+	*) die "unknown mode $mode (expected headless, client, or both)" ;;
+	esac
+}
+
 uninstall() {
 	current=$(installed)
 	if [ -z "$current" ]; then
@@ -118,12 +148,13 @@ uninstall() {
 		return
 	fi
 	run_acmd uninstall --yes
-	rm -f "$bin/acmd" "$bin/agent-command"
+	rm -f "$bin/acmd" "$bin/agent-command" "$bin/agent-command-ui"
 	rm -rf "$data"
 	say "removed acmd $current"
 }
 
 install() {
+	resolve_mode
 	plat=$(platform)
 	if command -v brew >/dev/null 2>&1; then
 		from_brew=$(brew list --versions acmd 2>/dev/null || true)
@@ -193,6 +224,40 @@ install() {
 		mv -f "$bin/.$name.new" "$bin/$name"
 	done
 
+	# Install the cross-platform desktop UI when mode is client or both.
+	if [ "$mode" = client ] || [ "$mode" = both ]; then
+		ui_line=$(grep -E "^[0-9a-f]{64}  agent-command-desktop-[^ ]+-$plat\.tar\.gz\$" "$tmp/checksums.txt" | head -n 1 || true)
+		if [ -n "$ui_line" ]; then
+			ui_sum=${ui_line%% *}
+			ui_file=${ui_line##* }
+			say "downloading desktop UI $version for $plat"
+			fetch "$releases/download/agent-command-v$version/$ui_file" "$tmp/$ui_file" || die "couldn't download $ui_file"
+			ui_got=$(sha256 "$tmp/$ui_file")
+			[ "$ui_got" = "$ui_sum" ] || die "$ui_file's SHA-256 is $ui_got, but the release says $ui_sum"
+			if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
+				gh attestation verify "$tmp/$ui_file" --repo "$repo" \
+					--signer-workflow "$repo/.github/workflows/release.yml" >"$tmp/attestation-ui" 2>&1 ||
+					die "$ui_file's build attestation doesn't check out: $(cat "$tmp/attestation-ui")"
+				say "checked $ui_file's build attestation"
+			fi
+			ui_unpack="$data/.unpack-ui.$$"
+			rm -rf "$ui_unpack"
+			mkdir "$ui_unpack"
+			tar -xzf "$tmp/$ui_file" -C "$ui_unpack"
+			ui_bin="$ui_unpack/agent-command-desktop-$version/bin/agent-command-ui"
+			[ -x "$ui_bin" ] || die "$ui_file has no bin/agent-command-ui"
+			cp "$ui_bin" "$data/$version/bin/agent-command-ui"
+			chmod 0755 "$data/$version/bin/agent-command-ui"
+			rm -rf "$ui_unpack"
+			rm -f "$bin/.agent-command-ui.new"
+			ln -s "$data/$version/bin/agent-command-ui" "$bin/.agent-command-ui.new"
+			mv -f "$bin/.agent-command-ui.new" "$bin/agent-command-ui"
+			say "installed desktop UI $version in $bin/agent-command-ui"
+		else
+			say "the release has no desktop UI archive for $plat; installed acmd only"
+		fi
+	fi
+
 	for dir in "$data"/*; do
 		[ -d "$dir" ] || continue
 		case ${dir##*/} in
@@ -208,7 +273,13 @@ install() {
 	fi
 
 	if on "${ACMD_NO_INIT:-}"; then
-		say "run acmd init to add the Claude Code hooks and the service"
+		if [ "$mode" = client ]; then
+			say "run acmd init --client-only to set up the client daemon"
+		else
+			say "run acmd init to add the Claude Code hooks and the service"
+		fi
+	elif [ "$mode" = client ]; then
+		run_acmd init --client-only
 	else
 		# Through the link, so the hooks and the service use the link, not
 		# this version's folder.
@@ -233,6 +304,15 @@ install() {
 main() {
 	while [ $# -gt 0 ]; do
 		case $1 in
+		--mode)
+			[ $# -ge 2 ] || die "--mode needs headless, client, or both"
+			ACMD_MODE=$2
+			shift 2
+			;;
+		--mode=*)
+			ACMD_MODE=${1#*=}
+			shift
+			;;
 		--version)
 			[ $# -ge 2 ] || die "--version needs a version"
 			ACMD_VERSION=$2

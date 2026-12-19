@@ -1,4 +1,4 @@
-# Installs acmd on Windows, with no Scoop and no admin:
+﻿# Installs acmd on Windows, with no Scoop and no admin:
 #
 #   irm https://raw.githubusercontent.com/brettmostert/agent-command/main/scripts/install.ps1 | iex
 #
@@ -11,6 +11,7 @@
 # is installed, it stops: upgrade that one with Scoop.
 #
 # irm … | iex passes no arguments, so the options are environment variables:
+#   $env:ACMD_MODE = "both"        headless (daemon only), client (UI + client daemon), or both
 #   $env:ACMD_VERSION = "0.96.0"   install that version, not the latest
 #   $env:ACMD_NO_INIT = 1          don't run acmd init
 #   $env:ACMD_UNINSTALL = 1        run acmd uninstall, then remove acmd
@@ -143,7 +144,35 @@
         Say "removed acmd $installed"
     }
 
+    function Resolve-Mode {
+        $mode = if ($env:ACMD_MODE) { $env:ACMD_MODE.Trim().ToLower() } else { '' }
+        if (-not $mode) {
+            $interactive = [Environment]::UserInteractive -and -not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected
+            if ($interactive) {
+                Write-Host 'acmd install: choose what to install:'
+                Write-Host '  1) Both (client daemon + desktop UI) [default]'
+                Write-Host '  2) Headless (daemon only)'
+                Write-Host '  3) Client only (desktop UI + client daemon)'
+                $choice = (Read-Host 'Selection [1-3]').Trim()
+                switch ($choice) {
+                    ''  { $mode = 'both' }
+                    '1' { $mode = 'both' }
+                    '2' { $mode = 'headless' }
+                    '3' { $mode = 'client' }
+                    default { Fail "invalid selection $choice (expected 1, 2, or 3)" }
+                }
+            } else {
+                $mode = 'headless'
+            }
+        }
+        if (@('headless', 'client', 'both') -notcontains $mode) {
+            Fail "unknown mode $mode (expected headless, client, or both)"
+        }
+        $mode
+    }
+
     function Install-Acmd {
+        $mode = Resolve-Mode
         $arch = Get-Arch
         $scoop = Get-ScoopAcmd
         if ($scoop) { Fail "acmd $scoop is installed with Scoop, so this script leaves it alone. Upgrade it with: scoop update acmd" }
@@ -197,6 +226,34 @@
             $dir = Join-Path $root $version
             if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
             Move-Item $unpack $dir
+
+            if ($mode -eq 'client' -or $mode -eq 'both') {
+                $uiSum = $null
+                $uiFile = $null
+                foreach ($line in Get-Content $sums) {
+                    if ($line -match ('^([0-9a-f]{64})  (agent-command-desktop-.+-windows-' + $arch + '\.zip)$')) {
+                        $uiSum, $uiFile = $Matches[1], $Matches[2]
+                        break
+                    }
+                }
+                if ($uiSum) {
+                    Say "downloading desktop UI $version for windows-$arch"
+                    $uiZip = Join-Path $tmp $uiFile
+                    $uiUrl = "$releases/download/agent-command-v$version/$uiFile"
+                    try { Invoke-WebRequest -UseBasicParsing -Uri $uiUrl -OutFile $uiZip } catch { Fail "couldn't download ${uiUrl}: $($_.Exception.Message)" }
+                    $uiGot = Get-Sha256 $uiZip
+                    if ($uiGot -ne $uiSum) { Fail "$uiFile's SHA-256 is $uiGot, but the release says $uiSum" }
+                    Test-Attestation $uiZip $uiFile
+                    $uiUnpack = Join-Path $tmp 'ui'
+                    Expand-Zip $uiZip $uiUnpack
+                    $uiExe = Join-Path $uiUnpack "agent-command-desktop-$version\bin\agent-command-ui.exe"
+                    if (-not (Test-Path $uiExe)) { Fail "$uiFile has no bin\agent-command-ui.exe" }
+                    Copy-Item $uiExe (Join-Path $dir 'agent-command-ui.exe') -Force
+                    Say "installed desktop UI $version in $current\agent-command-ui.exe"
+                } else {
+                    Say "the release has no desktop UI archive for windows-$arch; installed acmd only"
+                }
+            }
         } finally {
             Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $tmp
         }
@@ -221,9 +278,10 @@
             Say "installed acmd $version in $current"
         }
 
+        $initArgs = if ($mode -eq 'client') { @('init', '--client-only') } else { @('init') }
         if (On $env:ACMD_NO_INIT) {
             Say "run acmd init to add the logon task"
-        } elseif ((Invoke-Program $acmd @('init')) -ne 0) {
+        } elseif ((Invoke-Program $acmd $initArgs) -ne 0) {
             Fail "acmd init failed: run acmd init again once the problem it names is fixed"
         }
 

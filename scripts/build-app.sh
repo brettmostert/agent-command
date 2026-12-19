@@ -19,12 +19,12 @@ version="${ACMD_VERSION:-$(git -C "$root" describe --tags --match 'v[0-9]*' --al
 sha="$(git -C "$root" rev-parse --short HEAD)"
 date="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
-(cd "$root/app" && swift build -c release)
-bin="$(cd "$root/app" && swift build -c release --show-bin-path)"
+(cd "$root/app-desktop" && ACMD_APP_VERSION="${version#v}" PATH="$HOME/.cargo/bin:$PATH" cargo build --profile release-thin -p acmd-ui --bin agent-command-ui)
+bin="$root/app-desktop/target/release-thin/agent-command-ui"
 
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp "$bin/AgentCommand" "$app/Contents/MacOS/Agent Command"
+cp "$bin" "$app/Contents/MacOS/Agent Command"
 # The web UI's page, which acmd embeds.
 make -C "$root" web
 (cd "$root" && CGO_ENABLED=1 go build -trimpath -tags libghostty \
@@ -33,13 +33,14 @@ make -C "$root" web
 "$root/scripts/check-web.sh" "$dist/agent-command"
 # Next to it: mlx.metallib, where MLX looks.
 make -C "$root" speech-helper SPEECH_OUT="$dist/acmd-speech"
-cp -R "$root/app/Sources/AgentCommand/Resources/Fonts" "$app/Contents/Resources/Fonts"
 cp "$root/packaging/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"
 # The release notes, from CHANGELOG.md through the acmd just built. The app keeps
 # its own, since it and Homebrew's acmd can be at different versions.
 "$dist/agent-command" release-notes --json >"$app/Contents/Resources/release-notes.json"
-mkdir -p "$app/Contents/Resources/ghostty"
-cp -R "$root/app/vendor/ghostty-resources/themes" "$app/Contents/Resources/ghostty/themes"
+if [[ -d "$root/build/ghostty/ghostty-resources/themes" ]]; then
+	mkdir -p "$app/Contents/Resources/ghostty"
+	cp -R "$root/build/ghostty/ghostty-resources/themes" "$app/Contents/Resources/ghostty/themes"
+fi
 
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

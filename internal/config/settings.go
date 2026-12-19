@@ -98,6 +98,9 @@ var Specs = []Spec{
 	{Key: "default_harness", Type: TypeString, Default: "", Where: WhereHost,
 		Description: "The harness a plain new session runs in, by id (acmd harness list). Empty is the first one installed.",
 		get:         func(c Config) any { return c.DefaultHarness }, check: func(v any) (any, error) { return strings.TrimSpace(v.(string)), nil }},
+	{Key: "daemon.client_only", Type: TypeBool, Default: false, Where: WhereDevice,
+		Description: "Connect to Remote hosts without running local sessions, agent hooks or Hosting on this machine. Restart the daemon to apply.",
+		get:         func(c Config) any { return c.Daemon.ClientOnly }},
 
 	{Key: "notify.enabled", Type: TypeBool, Default: true, Where: WhereHost,
 		Description: "Notifications, for sessions that need you, fail, finish or stop.",

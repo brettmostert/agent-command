@@ -16,6 +16,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/brettmostert/agent-command/internal/config"
 	"github.com/brettmostert/agent-command/internal/doctor"
 	"github.com/brettmostert/agent-command/internal/ipc"
 	"github.com/brettmostert/agent-command/internal/paths"
@@ -124,8 +125,9 @@ func doctorEnv() (doctor.Env, error) {
 	}
 	exe, _ := executable()
 	pathList := loginPath()
+	cfg, _ := config.Load(p.Config())
 	return doctor.Env{
-		ClientOnly:   clientOnly,
+		ClientOnly:   isClientOnly(cfg),
 		OtherFolders: !onDefaultFolders(),
 		OthersCanUse: othersCanUse,
 		Home:         home,

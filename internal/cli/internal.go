@@ -100,7 +100,9 @@ the service, or without one runs the daemon in the foreground.`,
 				cfg.ClaudeDir = claudecli.ConfigDir(os.Getenv, home)
 				cfg.AgyDir = agycli.Dir(home)
 			}
+			var loadedCfg config.Config
 			if c, err := config.Load(p.Config()); err == nil {
+				loadedCfg = c
 				cfg.Notify = &c.Notify
 			} else {
 				logger.Printf("config: %v (notifications off)", err)
@@ -109,8 +111,8 @@ the service, or without one runs the daemon in the foreground.`,
 			cfg.Init = daemonInit
 			cfg.NeedsSetup = func() bool { return needsFirstSetup(p) }
 			cfg.Doctor = daemonDoctor
-			if clientOnly {
-				// Windows: it connects to hosts and runs no sessions of its own.
+			if isClientOnly(loadedCfg) {
+				// Client-only mode: connects to Remote hosts and runs no local sessions.
 				cfg.ClientOnly = true
 			} else {
 				localSessions(&cfg, p, logger)
