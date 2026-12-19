@@ -64,10 +64,19 @@ cp "$src_bin" "$stage/bin/$bin_name"
 chmod 0755 "$stage/bin/$bin_name" 2>/dev/null || true
 
 mkdir -p "$dist"
+dist="$(cd "$dist" && pwd)"
 name="agent-command-desktop-$version-$os-$arch"
 if [[ "$os" == "windows" ]]; then
 	out="$dist/$name.zip"
-	(cd "$top" && zip -q -r "$out" "$folder")
+	if command -v zip >/dev/null 2>&1; then
+		(cd "$top" && zip -q -r "$out" "$folder")
+	else
+		src_win="$(cygpath -w "$top/$folder")"
+		out_win="$(cygpath -w "$out")"
+		rm -f "$out"
+		powershell.exe -NoProfile -NonInteractive -Command \
+			"Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::CreateFromDirectory('$src_win', '$out_win', [IO.Compression.CompressionLevel]::Optimal, \$true)"
+	fi
 	echo "pack-desktop: packed $out"
 else
 	out="$dist/$name.tar.gz"

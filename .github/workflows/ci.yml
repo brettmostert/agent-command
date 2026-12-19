@@ -425,3 +425,21 @@ jobs:
       - name: audit all 16 headless Rune scenes
         if: matrix.os != 'windows'
         run: scripts/test-desktop-ui.sh
+      - name: smoke-test Windows desktop zip packaging
+        if: matrix.os == 'windows'
+        shell: bash
+        run: |
+          fake="$RUNNER_TEMP/agent-command-ui.exe"
+          printf 'fake' > "$fake"
+          scripts/pack-desktop.sh 0.0.0 "$RUNNER_TEMP/desktop-pack" "$fake"
+          test -s "$RUNNER_TEMP/desktop-pack/agent-command-desktop-0.0.0-windows-amd64.zip"
+      - name: verify Windows desktop zip layout
+        if: matrix.os == 'windows'
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'desktop-pack\agent-command-desktop-0.0.0-windows-amd64.zip'
+          $out = Join-Path $env:RUNNER_TEMP 'desktop-unpack'
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [IO.Compression.ZipFile]::ExtractToDirectory($zip, $out)
+          $exe = Join-Path $out 'agent-command-desktop-0.0.0\bin\agent-command-ui.exe'
+          if (-not (Test-Path $exe)) { throw "missing $exe in desktop zip" }
