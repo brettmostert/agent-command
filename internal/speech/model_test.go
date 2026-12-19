@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -44,18 +45,21 @@ func hostedEngine(t *testing.T, data []byte, sum string) *Engine {
 }
 
 func TestInstallDownloadsTheHostedModel(t *testing.T) {
-	data, sum := modelArchive(t, "NOTICE", "mlx-audio/repo/config.json")
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell script helper")
+	}
+	data, sum := modelArchive(t, "NOTICE", "onnx/kokoro-v1.0.int8.onnx")
 	e := hostedEngine(t, data, sum)
 	var out bytes.Buffer
 	must(t, e.Install(context.Background(), &out))
-	b, err := os.ReadFile(filepath.Join(e.modelUnpacked(), "repo", "config.json"))
-	if err != nil || string(b) != "data of mlx-audio/repo/config.json" {
+	b, err := os.ReadFile(filepath.Join(e.modelUnpacked(), "kokoro-v1.0.int8.onnx"))
+	if err != nil || string(b) != "data of onnx/kokoro-v1.0.int8.onnx" {
 		t.Errorf("model file: %q, %v", b, err)
 	}
 	if e.Status() != "" {
 		t.Errorf("status %q", e.Status())
 	}
-	for _, leftover := range []string{"model.tar.gz.part", "mlx-audio.part"} {
+	for _, leftover := range []string{"model.tar.gz.part", "onnx.part"} {
 		if _, err := os.Lstat(filepath.Join(e.home(), leftover)); err == nil {
 			t.Errorf("%s is still there", leftover)
 		}
@@ -63,7 +67,10 @@ func TestInstallDownloadsTheHostedModel(t *testing.T) {
 }
 
 func TestInstallReportsProgress(t *testing.T) {
-	data, sum := modelArchive(t, "mlx-audio/repo/config.json")
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell script helper")
+	}
+	data, sum := modelArchive(t, "onnx/kokoro-v1.0.int8.onnx")
 	e := hostedEngine(t, data, sum)
 	var seen []int
 	e.Progress = func(percent int) { seen = append(seen, percent) }
@@ -81,7 +88,7 @@ func TestInstallDoesntDownloadTwice(t *testing.T) {
 }
 
 func TestInstallRejectsAWrongChecksum(t *testing.T) {
-	data, _ := modelArchive(t, "mlx-audio/repo/config.json")
+	data, _ := modelArchive(t, "onnx/kokoro-v1.0.int8.onnx")
 	e := hostedEngine(t, data, "0000")
 	err := e.Install(context.Background(), &bytes.Buffer{})
 	if err == nil || !strings.Contains(err.Error(), "checksum") {

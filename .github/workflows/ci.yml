@@ -63,6 +63,8 @@ jobs:
       - name: check and test the web UI
         run: make test-web
 
+  # Job ID stays "swift" to match branch protection's required check name while
+  # testing and building the cross-platform Rust speech engine on macOS.
   swift:
     runs-on: macos-26
     if: >-
@@ -70,17 +72,15 @@ jobs:
         && github.event.pull_request.head.repo.full_name == github.repository
         && github.event.pull_request.user.login == 'brettmostert-release[bot]')
       && !startsWith(github.event.head_commit.message, 'chore(main): release')
-    timeout-minutes: 45
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/macos-tools
-        with:
-          metal: "true"
-          speech: "true"
       - name: speech engine unit tests + release build
-        run: make speech-test speech-helper
+        run: |
+          make speech-test speech-helper
+          ./build/acmd-speech --version
 
   vuln:
     runs-on: ubuntu-latest
@@ -147,7 +147,6 @@ jobs:
       - uses: ./.github/actions/macos-tools
         with:
           ghostty: "prebuilt"
-          speech: "true"
       - name: test (race + coverage gate)
         run: make test
       - name: test with libghostty
@@ -449,6 +448,15 @@ jobs:
         run: |
           cd app-desktop
           cargo test --workspace
+      - name: test and build Rust speech helper
+        shell: bash
+        run: |
+          cd helpers/acmd-speech
+          cargo fmt -- --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test
+          cargo build --release
+          ./target/release/acmd-speech --version
       - name: enforce >= 80% coverage gate
         if: matrix.os != 'windows'
         run: scripts/desktop-coverage.sh

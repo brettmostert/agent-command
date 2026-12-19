@@ -1,9 +1,9 @@
 // Package speech reads text aloud with Kokoro-82M
 // (https://huggingface.co/hexgrad/Kokoro-82M), a local text-to-speech
-// model. The model runs in acmd-speech, a Swift helper shipped
-// next to acmd that runs Kokoro on MLX through mlx-audio-swift
-// (helpers/acmd-speech) and answers on a unix socket. This package
-// installs it, starts it when needed, prepares text and asks it to speak.
+// model. The model runs in acmd-speech, a cross-platform Rust helper shipped
+// next to acmd that runs Kokoro on ONNX Runtime (helpers/acmd-speech) and
+// answers on a unix socket. This package installs it, starts it when needed,
+// prepares text and asks it to speak.
 package speech
 
 import (
@@ -46,7 +46,7 @@ type Engine struct {
 }
 
 // home holds the model.
-func (e *Engine) home() string    { return filepath.Join(e.Dir, "mlx") }
+func (e *Engine) home() string    { return filepath.Join(e.Dir, "onnx") }
 func (e *Engine) marker() string  { return filepath.Join(e.home(), "installed.json") }
 func (e *Engine) logFile() string { return filepath.Join(e.home(), "engine.log") }
 func (e *Engine) pidFile() string { return filepath.Join(e.home(), "engine.pid") }
@@ -54,7 +54,7 @@ func (e *Engine) pidFile() string { return filepath.Join(e.home(), "engine.pid")
 // Socket is the engine's socket; it depends on the voice, so a change
 // starts a new engine (the old one stops when idle).
 func (e *Engine) Socket() string {
-	h := sha256.Sum256([]byte("mlx\x00" + e.Voice))
+	h := sha256.Sum256([]byte("onnx\x00" + e.Voice))
 	return filepath.Join(e.Runtime, "tts-"+hex.EncodeToString(h[:4])+".sock")
 }
 
@@ -141,7 +141,7 @@ func (e *Engine) Install(ctx context.Context, out io.Writer) error {
 	if err := os.MkdirAll(e.home(), 0o700); err != nil {
 		return err
 	}
-	fmt.Fprintln(out, "Downloading Kokoro and its voices (about 360 MB, a minute or two)…")
+	fmt.Fprintln(out, "Downloading Kokoro and its voices (about 86 MB)…")
 	if err := e.downloadModel(ctx); err != nil {
 		return err
 	}
@@ -174,11 +174,14 @@ func (e *Engine) stopEngines() {
 // processCommand is the command line of a process ("" if gone);
 // swappable in tests.
 var processCommand = func(pid int) string {
-	out, err := exec.Command("ps", "-p", strconv.Itoa(pid), "-o", "command=").Output() // #nosec G204 -- a pid
+	p, err := proc.Lookup(pid)
 	if err != nil {
 		return ""
 	}
-	return strings.TrimSpace(string(out))
+	if len(p.Args) > 0 {
+		return strings.Join(p.Args, " ")
+	}
+	return p.Comm
 }
 
 // stopPID sends SIGTERM to the process in a pid file if it's still the

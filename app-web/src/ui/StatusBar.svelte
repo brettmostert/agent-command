@@ -34,7 +34,7 @@
   {#if needs}<button class="blue bold none" onclick={() => app.nextAttention()}>{needs} needs you</button>{/if}
   {#if busy}<span class="dim none">{busy} busy</span>{/if}
   {#if selected?.status_detail}<span class="dim cut" title="{nameOf(selected)}: {statusLine(selected)}">{statusLine(selected)}</span>{/if}
-  {#if speech.state?.installing}<span class="dim none" title="Downloading the speech model, about 360 MB. You can keep working.">{speech.state.progress !== undefined && speech.state.progress < 100 ? "Setting up speech" : "Finishing speech setup…"}{#if speech.state.progress !== undefined && speech.state.progress < 100}&nbsp;<progress max="100" value={speech.state.progress}></progress> {speech.state.progress}%{/if}</span>{/if}
+  {#if speech.state?.installing}<span class="dim none" title="Downloading the speech model, about 86 MB. You can keep working.">{speech.state.progress !== undefined && speech.state.progress < 100 ? "Setting up speech" : "Finishing speech setup…"}{#if speech.state.progress !== undefined && speech.state.progress < 100}&nbsp;<progress max="100" value={speech.state.progress}></progress> {speech.state.progress}%{/if}</span>{/if}
   {#if !inbox && speech.failure}<button class="yellow cut" title={speech.failure} onclick={() => speech.stop()}>{speech.failure}</button>{/if}
   <span class="grow"></span>
   {#if app.stale}<button class="yellow none" onclick={() => location.reload()}>acmd was upgraded: reload the page</button>{/if}

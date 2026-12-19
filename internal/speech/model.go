@@ -14,12 +14,12 @@ import (
 // The model and its text-processing resources, hosted by us at a fixed version
 // (scripts/package-speech-model.sh). The checksum is what makes it safe to unpack.
 const (
-	modelURL    = "https://github.com/brettmostert/homebrew-tap/releases/download/speech-model-v1/speech-model-v1.tar.gz"
-	modelSHA256 = "ff010e7ea795fd8001531a0c9467cb0bdf353f23d99f08bb9d5ceb5993b10e28"
+	modelURL    = "https://github.com/brettmostert/homebrew-tap/releases/download/speech-model-v2/speech-model-v2.tar.gz"
+	modelSHA256 = "a85a0cfebe2fc5176f6a56a809de465f72f72d1f64c345874f2094c724c1e7f2"
 )
 
 // modelUnpacked is where the archive's files end up: what the helper reads.
-func (e *Engine) modelUnpacked() string { return filepath.Join(e.home(), "mlx-audio") }
+func (e *Engine) modelUnpacked() string { return filepath.Join(e.home(), "onnx") }
 
 // downloadModel fetches the model into e.home(), unless a previous install did.
 func (e *Engine) downloadModel(ctx context.Context) error {
@@ -44,7 +44,7 @@ func (e *Engine) downloadModel(ctx context.Context) error {
 	if err := unpack(archive, unpacking); err != nil {
 		return fmt.Errorf("unpacking the model: %w", err)
 	}
-	return os.Rename(filepath.Join(unpacking, "mlx-audio"), e.modelUnpacked())
+	return os.Rename(filepath.Join(unpacking, "onnx"), e.modelUnpacked())
 }
 
 // progressWriter reports each new percentage of total as bytes pass through.

@@ -70,19 +70,10 @@ LDFLAGS   := -s -w \
 
 INSTALL_DIR ?= $(HOME)/.local/bin
 
-# The Swift speech engine (helpers/acmd-speech): arm64 only, built
-# with Xcode, which is the only way to compile MLX's Metal shaders. They ship
-# next to the helper as mlx.metallib, where MLX looks first. On the runner its
-# build folder lives in the tool cache, so checkouts don't rebuild MLX from
-# scratch.
+# The Rust speech engine (helpers/acmd-speech): Kokoro-82M via ONNX Runtime,
+# cross-platform across macOS, Linux, and Windows.
 SPEECH_PKG := $(CURDIR)/helpers/acmd-speech
-ifdef RUNNER_TOOL_CACHE
-SPEECH_SCRATCH ?= $(RUNNER_TOOL_CACHE)/acmd-swift-build
-else
-SPEECH_SCRATCH ?= $(SPEECH_PKG)/.build
-endif
 SPEECH_OUT ?= $(CURDIR)/build/acmd-speech
-SPEECH_PRODUCTS := $(SPEECH_SCRATCH)/xcode/Build/Products/Release
 
 ##@ General
 
@@ -183,8 +174,10 @@ check-scoop: ## Render the Scoop manifest with dummy values and check it
 	scripts/check-scoop.sh
 
 .PHONY: speech-test
-speech-test: ## Unit-test the Swift speech engine (helpers/acmd-speech)
-	swift run --package-path $(SPEECH_PKG) --scratch-path $(SPEECH_SCRATCH) speech-core-checks
+speech-test: ## Format, lint, and unit-test the Rust speech engine (helpers/acmd-speech)
+	cd $(SPEECH_PKG) && PATH="$(HOME)/.cargo/bin:$(PATH)" cargo fmt -- --check
+	cd $(SPEECH_PKG) && PATH="$(HOME)/.cargo/bin:$(PATH)" cargo clippy --all-targets -- -D warnings
+	cd $(SPEECH_PKG) && PATH="$(HOME)/.cargo/bin:$(PATH)" cargo test
 
 .PHONY: test-vt
 test-vt: ## Run the host's tests with libghostty-vt (needs scripts/build-ghostty.sh)
@@ -233,31 +226,10 @@ web: $(WEB_DIST)/index.html ## Build the web UI's page, for acmd to embed (needs
 
 
 .PHONY: speech-helper
-# With SPEECH_CACHE set (CI restores it, keyed on the helper's sources and
-# Xcode's version), a helper built there before is used as is, and a new build
-# is kept there for the next run.
-speech-helper: ## Build the Swift speech engine into $(SPEECH_OUT)
-	@if [ -n "$(SPEECH_CACHE)" ] && [ -x "$(SPEECH_CACHE)/acmd-speech" ] && [ -f "$(SPEECH_CACHE)/mlx.metallib" ]; then \
-		echo "acmd-speech: using the build in $(SPEECH_CACHE)"; \
-	else \
-		set -e; \
-		cd $(SPEECH_PKG) && xcodebuild -quiet -scheme acmd-speech -destination 'platform=macOS,arch=arm64' \
-			-derivedDataPath $(SPEECH_SCRATCH)/xcode -configuration Release \
-			-skipPackagePluginValidation -skipMacroValidation CODE_SIGNING_ALLOWED=NO build; \
-		if [ -n "$(SPEECH_CACHE)" ]; then \
-			mkdir -p $(SPEECH_CACHE); \
-			install -m 0755 $(SPEECH_PRODUCTS)/acmd-speech $(SPEECH_CACHE)/acmd-speech; \
-			install -m 0644 $(SPEECH_PRODUCTS)/mlx-swift_Cmlx.bundle/Contents/Resources/default.metallib $(SPEECH_CACHE)/mlx.metallib; \
-		fi; \
-	fi
+speech-helper: ## Build the Rust speech engine into $(SPEECH_OUT)
+	cd $(SPEECH_PKG) && PATH="$(HOME)/.cargo/bin:$(PATH)" cargo build --release
 	mkdir -p $(dir $(SPEECH_OUT))
-	@if [ -n "$(SPEECH_CACHE)" ]; then \
-		install -m 0755 $(SPEECH_CACHE)/acmd-speech $(SPEECH_OUT) && \
-		install -m 0644 $(SPEECH_CACHE)/mlx.metallib $(dir $(SPEECH_OUT))mlx.metallib; \
-	else \
-		install -m 0755 $(SPEECH_PRODUCTS)/acmd-speech $(SPEECH_OUT) && \
-		install -m 0644 $(SPEECH_PRODUCTS)/mlx-swift_Cmlx.bundle/Contents/Resources/default.metallib $(dir $(SPEECH_OUT))mlx.metallib; \
-	fi
+	install -m 0755 $(SPEECH_PKG)/target/release/acmd-speech $(SPEECH_OUT)
 	@if otool -L $(SPEECH_OUT) | grep -qi espeak; then echo "acmd-speech links espeak (GPL)"; exit 1; fi
 	$(SPEECH_OUT) --version
 

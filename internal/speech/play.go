@@ -94,6 +94,9 @@ func (e *Engine) Say(ctx context.Context, markdown string) error {
 
 // Stop stops whatever the engine is playing, if it's running at all.
 func (e *Engine) Stop(ctx context.Context) error {
+	if _, err := os.Stat(e.Socket()); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	_, err := e.request(ctx, map[string]any{"op": "stop"})
 	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED) {
 		return nil

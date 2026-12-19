@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -17,7 +18,13 @@ import (
 // fakeHelper writes an executable script that records its arguments.
 func fakeHelper(t *testing.T, dir, body string) string {
 	t.Helper()
-	p := filepath.Join(dir, HelperName)
+	p := filepath.Join(dir, helperFileName())
+	if runtime.GOOS == "windows" {
+		if err := os.WriteFile(p, []byte("@echo off\r\n"+body+"\r\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
 	if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body+"\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -50,12 +57,14 @@ func TestFindHelper(t *testing.T) {
 		t.Errorf("next to acmd: %q %v", got, err)
 	}
 	// through a symlink (brew's bin/acmd -> Cellar)
-	link := filepath.Join(t.TempDir(), "acmd")
-	_ = os.Symlink(filepath.Join(bin, "agent-command"), link)
-	_ = os.WriteFile(filepath.Join(bin, "agent-command"), nil, 0o700)
-	executable = func() (string, error) { return link, nil }
-	if got, err := FindHelper(); err != nil || filepath.Base(got) != HelperName {
-		t.Errorf("symlinked acmd: %q %v", got, err)
+	if runtime.GOOS != "windows" {
+		link := filepath.Join(t.TempDir(), "acmd")
+		_ = os.Symlink(filepath.Join(bin, "agent-command"), link)
+		_ = os.WriteFile(filepath.Join(bin, "agent-command"), nil, 0o700)
+		executable = func() (string, error) { return link, nil }
+		if got, err := FindHelper(); err != nil || filepath.Base(got) != helperFileName() {
+			t.Errorf("symlinked acmd: %q %v", got, err)
+		}
 	}
 	// the environment wins, and must be executable
 	t.Setenv("ACMD_SPEECH_HELPER", filepath.Join(dir, "nope"))
@@ -69,6 +78,9 @@ func TestFindHelper(t *testing.T) {
 }
 
 func TestInstallAndStatus(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell script helper")
+	}
 	e := testEngine(t)
 	e.Helper = ""
 	t.Setenv("ACMD_SPEECH_HELPER", filepath.Join(t.TempDir(), "missing"))
@@ -85,7 +97,7 @@ func TestInstallAndStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(args)
-	if got := strings.TrimSpace(string(b)); got != "--prefetch --dir "+filepath.Join(e.Dir, "mlx")+" --voice af_heart:0.6,af_bella:0.4" {
+	if got := strings.TrimSpace(string(b)); got != "--prefetch --dir "+filepath.Join(e.Dir, "onnx")+" --voice af_heart:0.6,af_bella:0.4" {
 		t.Errorf("helper args %q", got)
 	}
 	if e.Status() != "" {
@@ -113,11 +125,11 @@ func must(t *testing.T, err error) {
 	}
 }
 
-// oldEngines lays out what the engines before MLX (Python, then Core ML)
+// oldEngines lays out what previous engines (Python, Core ML, MLX)
 // left in the speech folder.
 func oldEngines(t *testing.T, e *Engine) []string {
 	t.Helper()
-	files := []string{"venv/bin/python", "engine.py", "engine.pid", "installed.json", "swift/engine.pid"}
+	files := []string{"venv/bin/python", "engine.py", "engine.pid", "installed.json", "swift/engine.pid", "mlx/installed.json"}
 	for _, f := range files {
 		must(t, os.MkdirAll(filepath.Dir(filepath.Join(e.Dir, f)), 0o700))
 		must(t, os.WriteFile(filepath.Join(e.Dir, f), []byte(`{"voice":"af_heart"}`), 0o600))
@@ -128,6 +140,9 @@ func oldEngines(t *testing.T, e *Engine) []string {
 // A speech folder with only old engines' files is not installed, and
 // installing leaves those files alone.
 func TestOldEnginesAreNotAnInstall(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell script helper")
+	}
 	e := testEngine(t)
 	e.Helper = fakeHelper(t, t.TempDir(), `exit 0`)
 	files := oldEngines(t, e)
@@ -157,6 +172,9 @@ func TestOldEnginesAreNotAnInstall(t *testing.T) {
 }
 
 func TestStopPIDOnlyStopsTheEngine(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX sleep and signal 0")
+	}
 	// a real process that isn't an engine: its pid is in the file, but
 	// it must not be signaled
 	c := exec.Command("sleep", "5")
@@ -189,19 +207,22 @@ func TestServeCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"/x/acmd-speech", "--serve", e.Socket(), "--dir", filepath.Join(e.Dir, "mlx"), "--voice", e.Voice, "--idle", "90"}
+	want := []string{"/x/acmd-speech", "--serve", e.Socket(), "--dir", filepath.Join(e.Dir, "onnx"), "--voice", e.Voice, "--idle", "90"}
 	if strings.Join(c.Args, " ") != strings.Join(want, " ") {
 		t.Errorf("args %q", c.Args)
 	}
 }
 
 func TestStartRunsHelper(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell script helper")
+	}
 	e := testEngine(t)
 	e.Helper = fakeHelper(t, t.TempDir(), `echo "boom" >&2; exit 1`)
-	must(t, os.MkdirAll(filepath.Join(e.Dir, "mlx"), 0o700))
+	must(t, os.MkdirAll(filepath.Join(e.Dir, "onnx"), 0o700))
 	must(t, os.WriteFile(e.marker(), []byte(`{"voice":"af_heart:0.6,af_bella:0.4"}`), 0o600))
 	err := e.Start(context.Background())
-	if err == nil || !strings.Contains(err.Error(), filepath.Join("mlx", "engine.log")) {
+	if err == nil || !strings.Contains(err.Error(), filepath.Join("onnx", "engine.log")) {
 		t.Fatalf("start: %v", err)
 	}
 	if b, _ := os.ReadFile(e.logFile()); !strings.Contains(string(b), "boom") {
@@ -228,6 +249,9 @@ func TestBench(t *testing.T) {
 }
 
 func TestOnlyAmericanEnglishVoices(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell script helper")
+	}
 	e := testEngine(t)
 	e.Helper = fakeHelper(t, t.TempDir(), "exit 0")
 	for _, voice := range []string{"bm_george", "af_heart:0.5,jf_alpha:0.5"} {

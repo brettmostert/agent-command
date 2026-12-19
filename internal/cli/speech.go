@@ -33,16 +33,16 @@ func speechEngine() (*speech.Engine, error) {
 
 // installQuestion asks to set up e.
 func installQuestion(e *speech.Engine) string {
-	return fmt.Sprintf("Set up speech in %s? It downloads Kokoro with its voices (about 360 MB). Nothing else on your Mac changes.", tilde(e.Dir))
+	return fmt.Sprintf("Set up speech in %s? It downloads Kokoro with its voices (about 86 MB). Nothing else on this machine changes.", tilde(e.Dir))
 }
 
 func newSpeechCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "speech",
-		Short: "Read responses aloud with a local text-to-speech model (Kokoro on MLX)",
-		Long: `acmd can read sessions' responses aloud with Kokoro, a text-to-speech model
-that runs on this Mac (Apple Silicon, MLX) in acmd-speech, a helper that
-ships with acmd. The voice is [speech] voice in config.toml.
+		Short: "Read responses aloud with a local text-to-speech model (Kokoro-82M)",
+		Long: `acmd can read sessions' responses aloud with Kokoro-82M, a local text-to-speech
+model that runs on this machine in acmd-speech, a helper that ships with acmd.
+The voice is [speech] voice in config.toml.
 ` + "`acmd speech install`" + ` downloads the model into acmd's own folder; ` + "`acmd speech bench`" + ` times it.`,
 	}
 	cmd.AddCommand(newSpeechInstallCmd(), newSpeechUninstallCmd(), newSpeechStatusCmd(), newSpeechSayCmd(), newSpeechStopCmd(), newSpeechBenchCmd())
@@ -53,7 +53,7 @@ func newSpeechInstallCmd() *cobra.Command {
 	var yes, progress bool
 	cmd := &cobra.Command{
 		Use:   "install",
-		Short: "Set up speech: download the model (about 360 MB)",
+		Short: "Set up speech: download the model (about 86 MB)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			e, err := speechEngine()
@@ -121,7 +121,7 @@ func newSpeechStatusCmd() *cobra.Command {
 			if st == "" {
 				st = "set up"
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Speech: %s\nModel:  Kokoro-82M on MLX (acmd-speech)\nVoice:  %s\nFolder: %s\n", st, e.Voice, tilde(e.Dir))
+			fmt.Fprintf(cmd.OutOrStdout(), "Speech: %s\nModel:  Kokoro-82M ONNX (acmd-speech)\nVoice:  %s\nFolder: %s\n", st, e.Voice, tilde(e.Dir))
 			switch running, speaking := e.EngineStatus(cmd.Context()); {
 			case speaking:
 				fmt.Fprintln(cmd.OutOrStdout(), "Engine: running, reading aloud")

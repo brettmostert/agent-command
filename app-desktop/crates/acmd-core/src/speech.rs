@@ -46,7 +46,7 @@ impl SpeechController {
         false
     }
 
-    /// True when this host platform can run `acmd-speech` (macOS Apple Silicon today).
+    /// True when this host has the `acmd-speech` helper installed.
     #[must_use]
     pub const fn is_supported(&self) -> bool {
         self.state.supported

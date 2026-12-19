@@ -1,0 +1,23 @@
+[package]
+name = "acmd-speech"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Cross-platform Kokoro-82M ONNX speech service for Agent Command"
+
+[[bin]]
+name = "acmd-speech"
+path = "src/main.rs"
+
+[dependencies]
+cpal = "0.15"
+ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "tls-native"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "tls-native", "coreml"] }
+
+[target.'cfg(windows)'.dependencies]
+uds_windows = "1.2"
