@@ -1,4 +1,4 @@
-//go:build libghostty
+//go:build libghostty && !windows
 
 package term
 

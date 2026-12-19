@@ -26,7 +26,7 @@ func Resolve(home, path string) string {
 	switch {
 	case path == "" || path == "~":
 		return home
-	case strings.HasPrefix(path, "~/"):
+	case strings.HasPrefix(path, "~/"), strings.HasPrefix(path, `~\`):
 		return filepath.Join(home, path[2:])
 	case !filepath.IsAbs(path):
 		return filepath.Join(home, path)

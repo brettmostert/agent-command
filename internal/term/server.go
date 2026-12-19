@@ -7,14 +7,26 @@ import (
 	"io"
 	"net"
 	"os"
-	"os/exec"
 	"sync"
 	"time"
 
-	"github.com/creack/pty"
-
 	"github.com/brettmostert/agent-command/internal/peer"
 )
+
+type winsize struct {
+	Rows uint16
+	Cols uint16
+}
+
+type hostPTY interface {
+	Read([]byte) (int, error)
+	Write([]byte) (int, error)
+	Resize(winsize) error
+	Hangup(exited <-chan struct{})
+	Wait() error
+	Front() (Front, bool)
+	Close() error
+}
 
 const (
 	initialRows, initialCols = 24, 80
@@ -58,17 +70,15 @@ func (s *Server) Serve(ctx context.Context) error {
 		return err
 	}
 
-	cmd := exec.Command(s.Shell[0], s.Shell[1:]...) // #nosec G204 -- the user's own shell
-	cmd.Dir, cmd.Env = s.Dir, s.Env
-	ptmx, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: initialRows, Cols: initialCols})
+	pt, err := startPTY(s.Shell, s.Dir, s.Env, winsize{Rows: initialRows, Cols: initialCols})
 	if err != nil {
 		return err
 	}
-	defer ptmx.Close()
+	defer pt.Close()
 	exited := make(chan struct{})
-	go func() { _ = cmd.Wait(); close(exited) }()
+	go func() { _ = pt.Wait(); close(exited) }()
 	var hangupOnce sync.Once
-	hangup := func() { hangupOnce.Do(func() { hangupGroup(cmd.Process, exited) }) }
+	hangup := func() { hangupOnce.Do(func() { pt.Hangup(exited) }) }
 	if s.Ready != nil {
 		s.Ready()
 	}
@@ -80,7 +90,7 @@ func (s *Server) Serve(ctx context.Context) error {
 		for {
 			select {
 			case b := <-answers:
-				_, _ = ptmx.Write(b)
+				_, _ = pt.Write(b)
 			case <-exited:
 				return
 			}
@@ -88,9 +98,9 @@ func (s *Server) Serve(ctx context.Context) error {
 	}()
 
 	st := &serverState{
-		ptmx:    ptmx,
+		pty:     pt,
 		clients: map[net.Conn]*client{},
-		size:    pty.Winsize{Rows: initialRows, Cols: initialCols},
+		size:    winsize{Rows: initialRows, Cols: initialCols},
 	}
 	st.screen = newScreen(initialRows, initialCols, s.Keep, func(b []byte) {
 		// While attached, the client's terminal answers. Called with mu held.
@@ -108,7 +118,7 @@ func (s *Server) Serve(ctx context.Context) error {
 		defer close(output)
 		buf := make([]byte, 32<<10)
 		for {
-			n, err := ptmx.Read(buf)
+			n, err := pt.Read(buf)
 			if n > 0 {
 				st.output(buf[:n])
 			}
@@ -143,7 +153,7 @@ func (s *Server) Serve(ctx context.Context) error {
 					_, _ = c.Write(b)
 					_ = c.Close()
 				case err == nil && typ == frameWrite:
-					_, _ = ptmx.Write(p)
+					_, _ = pt.Write(p)
 					_ = c.Close()
 				case err == nil && typ == frameText:
 					_, _ = c.Write([]byte(st.text()))
@@ -155,7 +165,7 @@ func (s *Server) Serve(ctx context.Context) error {
 					_, _ = c.Write(b)
 					_ = c.Close()
 				case err == nil && typ == frameFront:
-					if f, ok := st.front(cmd.Process.Pid); ok {
+					if f, ok := st.front(); ok {
 						b, _ := json.Marshal(f)
 						_, _ = c.Write(b)
 					}
@@ -202,12 +212,12 @@ type attachRequest struct {
 
 // serverState is what the server's goroutines share.
 type serverState struct {
-	ptmx *os.File
+	pty hostPTY
 
 	mu      sync.Mutex
 	screen  screen
 	clients map[net.Conn]*client
-	size    pty.Winsize
+	size    winsize
 	closed  bool
 	// active is the pane whose size the PTY has: the last to attach with a
 	// size, or that the user used. When it goes, the pane used before it
@@ -230,7 +240,7 @@ type client struct {
 	out    chan []byte
 	finish chan struct{} // the server is ending: send what's queued, then close
 	gone   chan struct{} // dropped: stop at once
-	size   pty.Winsize   // the size it asks for, zero until known
+	size   winsize       // the size it asks for, zero until known
 	used   uint64        // when it last became active (st.uses), 0 if never
 }
 
@@ -355,7 +365,7 @@ func (st *serverState) attach(a attachRequest) {
 	cl := newClient(a.conn)
 	st.clients[a.conn] = cl
 	if a.rows > 0 && a.cols > 0 {
-		cl.size = pty.Winsize{Rows: a.rows, Cols: a.cols}
+		cl.size = winsize{Rows: a.rows, Cols: a.cols}
 		st.activate(cl)
 	}
 	cl.out <- replayWithFocus(st.screen.Replay())
@@ -400,7 +410,7 @@ func (st *serverState) lastUsed() *client {
 
 // resized records the size a pane asks for, and applies it if the pane is
 // active or no pane is. Call with mu held.
-func (st *serverState) resized(c net.Conn, ws pty.Winsize) {
+func (st *serverState) resized(c net.Conn, ws winsize) {
 	cl, ok := st.clients[c]
 	if !ok {
 		return
@@ -432,7 +442,7 @@ func (st *serverState) input(c net.Conn, p []byte) []byte {
 }
 
 // resize gives the PTY a size. Call with mu held.
-func (st *serverState) resize(ws pty.Winsize) {
+func (st *serverState) resize(ws winsize) {
 	if ws == st.size {
 		if st.screen.Exact() || ws.Rows <= 1 {
 			return
@@ -441,23 +451,23 @@ func (st *serverState) resize(ws pty.Winsize) {
 		// redraw for a client that can't get the exact state.
 		nudge := ws
 		nudge.Rows--
-		_ = pty.Setsize(st.ptmx, &nudge)
+		_ = st.pty.Resize(nudge)
 	}
 	st.screen.Resize(int(ws.Rows), int(ws.Cols))
-	_ = pty.Setsize(st.ptmx, &ws)
+	_ = st.pty.Resize(ws)
 	st.size = ws
 }
 
 // front names the program in front of the PTY. It reads the PTY's descriptor,
 // so like resize it runs with mu held and not once the server is closed: Serve
 // closes the PTY after that.
-func (st *serverState) front(shellPid int) (Front, bool) {
+func (st *serverState) front() (Front, bool) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if st.closed {
 		return Front{}, false
 	}
-	return front(st.ptmx, shellPid)
+	return st.pty.Front()
 }
 
 func (st *serverState) text() string {
@@ -505,13 +515,13 @@ func (st *serverState) frames(c net.Conn, hangup func()) {
 			}
 			st.mu.Unlock()
 			if len(p) > 0 {
-				_, _ = st.ptmx.Write(p)
+				_, _ = st.pty.Write(p)
 			}
 		case frameResize:
 			if len(p) != 4 {
 				continue
 			}
-			ws := pty.Winsize{Rows: binary.BigEndian.Uint16(p), Cols: binary.BigEndian.Uint16(p[2:])}
+			ws := winsize{Rows: binary.BigEndian.Uint16(p), Cols: binary.BigEndian.Uint16(p[2:])}
 			if ws.Rows == 0 || ws.Cols == 0 {
 				continue
 			}

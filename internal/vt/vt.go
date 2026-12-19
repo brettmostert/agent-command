@@ -8,9 +8,10 @@
 package vt
 
 /*
-#cgo CFLAGS: -I${SRCDIR}/../../build/ghostty/vt/include
+#cgo CFLAGS: -DGHOSTTY_STATIC -I${SRCDIR}/../../build/ghostty/vt/include
 #cgo darwin LDFLAGS: ${SRCDIR}/../../build/ghostty/vt/lib/libghostty-vt.a -lc++
 #cgo linux LDFLAGS: ${SRCDIR}/../../build/ghostty/vt/lib/libghostty-vt.a -lstdc++
+#cgo windows LDFLAGS: ${SRCDIR}/../../build/ghostty/vt/lib/ghostty-vt-static.lib -lntdll -lkernel32
 #include <stdlib.h>
 #include <ghostty/vt.h>
 

@@ -187,6 +187,11 @@ func backupName(path, home string) string {
 	if rel, err := filepath.Rel(home, path); err == nil && !strings.HasPrefix(rel, "..") {
 		return rel
 	}
+	if vol := filepath.VolumeName(path); vol != "" {
+		rest := strings.TrimLeft(path[len(vol):], `/\`)
+		vol = strings.TrimRight(vol, ":")
+		return filepath.Join("root", vol, rest)
+	}
 	return filepath.Join("root", strings.TrimPrefix(path, "/"))
 }
 

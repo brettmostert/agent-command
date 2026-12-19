@@ -328,7 +328,7 @@ func findCommand(name string, env []string) (string, error) {
 	}
 	pathList := ""
 	for _, kv := range env {
-		if v, ok := strings.CutPrefix(kv, "PATH="); ok {
+		if k, v, ok := strings.Cut(kv, "="); ok && strings.EqualFold(k, "PATH") {
 			pathList = v
 		}
 	}

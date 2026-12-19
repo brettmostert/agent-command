@@ -7,10 +7,9 @@ import (
 	"github.com/brettmostert/agent-command/internal/paths"
 )
 
-// clientOnly is a machine whose daemon runs no sessions of its own: it keeps
-// known hosts, connects to them and passes on their sessions (Windows,
-// daemon.Config.ClientOnly). Hosting sessions there isn't planned.
-var clientOnly = runtime.GOOS == "windows"
+// clientOnly can be set in tests to simulate a client-only host; in production
+// client-only mode is opt-in via [daemon] client_only = true (`acmd init --client-only`).
+var clientOnly = false
 
 // isClientOnly reports whether this machine runs in client-only mode, either
 // because the OS requires it (Windows) or because config.toml opted into

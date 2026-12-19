@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -67,8 +69,13 @@ func ParseEnv0(out []byte) LoginEnv {
 	return env
 }
 
-// CaptureLoginEnv runs the user's login shell to read its environment.
+// CaptureLoginEnv runs the user's login shell to read its environment on Unix,
+// or captures the current user environment on Windows (where Task Scheduler
+// and GUI processes already inherit the user's registry environment).
 func CaptureLoginEnv(ctx context.Context, shell string) (LoginEnv, error) {
+	if runtime.GOOS == "windows" {
+		return captureProcessEnv(os.Environ()), nil
+	}
 	if shell == "" {
 		shell = DefaultShell()
 	}
@@ -85,6 +92,15 @@ func CaptureLoginEnv(ctx context.Context, shell string) (LoginEnv, error) {
 		return nil, fmt.Errorf("login shell %s reported no PATH", shell)
 	}
 	return env, nil
+}
+
+func captureProcessEnv(environ []string) LoginEnv {
+	var buf bytes.Buffer
+	for _, kv := range environ {
+		buf.WriteString(kv)
+		buf.WriteByte(0)
+	}
+	return ParseEnv0(buf.Bytes())
 }
 
 // Environ returns the environment as sorted KEY=VALUE pairs.

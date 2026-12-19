@@ -16,12 +16,19 @@ top="$(mktemp -d)"
 trap 'rm -rf "$top"' EXIT
 
 for arch in amd64 arm64; do
-	make -C "$root" build-windows WINDOWS_ARCH="$arch" VERSION="$version" DIST="$top"
-	out="$top/windows-$arch"
 	case "$arch" in
-	amd64) machine="x86-64" ;;
-	arm64) machine="(Aarch64|ARM64)" ;; # macOS's file says Aarch64, Linux's ARM64
+	amd64)
+		zig_target="x86_64-windows-gnu"
+		machine="x86-64"
+		;;
+	arm64)
+		zig_target="aarch64-windows-gnu"
+		machine="(Aarch64|ARM64)" # macOS's file says Aarch64, Linux's ARM64
+		;;
 	esac
+	"$root/scripts/build-ghostty.sh" --vt-only "$zig_target"
+	make -C "$root" build-windows WINDOWS_ARCH="$arch" WINDOWS_CGO=1 VERSION="$version" DIST="$top"
+	out="$top/windows-$arch"
 	for exe in acmd.exe acmdw.exe; do
 		info="$(go version -m "$out/$exe")"
 		grep -q "GOOS=windows" <<<"$info" && grep -q "GOARCH=$arch" <<<"$info" || {
@@ -30,6 +37,10 @@ for arch in amd64 arm64; do
 			exit 1
 		}
 	done
+	go version -m "$out/acmd.exe" | grep -q "libghostty" || {
+		echo "pack-windows: acmd.exe was built without libghostty" >&2
+		exit 1
+	}
 	# -trimpath keeps -ldflags out of the build info, and a Windows binary
 	# can't run here: the version is in it as a string.
 	LC_ALL=C grep -aqF "$version" "$out/acmd.exe" || {

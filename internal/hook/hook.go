@@ -170,12 +170,26 @@ func findAgent(pid int, info func(int) (Proc, error), name string) (Proc, bool) 
 		if err != nil {
 			return Proc{}, false
 		}
-		if p.Comm == name || len(p.Args) > 0 && filepath.Base(p.Args[0]) == name {
+		if matchesProcessName(p.Comm, name) || (len(p.Args) > 0 && matchesProcessName(filepath.Base(p.Args[0]), name)) {
 			return p, true
 		}
 		pid = p.PPid
 	}
 	return Proc{}, false
+}
+
+func matchesProcessName(got, want string) bool {
+	if got == want {
+		return true
+	}
+	lower := strings.ToLower(got)
+	for _, ext := range []string{".exe", ".cmd", ".bat", ".com"} {
+		if strings.HasSuffix(lower, ext) {
+			lower = lower[:len(lower)-len(ext)]
+			break
+		}
+	}
+	return lower == strings.ToLower(want)
 }
 
 // IsHeadless reports whether claude was started in print mode.

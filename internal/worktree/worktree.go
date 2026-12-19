@@ -189,7 +189,7 @@ func git(ctx context.Context, dir string, args ...string) (string, error) {
 func WithoutGitVars(env []string) []string {
 	var out []string
 	for _, kv := range env {
-		if !strings.HasPrefix(kv, "GIT_") {
+		if len(kv) < 4 || !strings.EqualFold(kv[:4], "GIT_") {
 			out = append(out, kv)
 		}
 	}
