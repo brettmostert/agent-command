@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.131.0](https://github.com/brettmostert/agent-command/compare/v0.130.0...v0.131.0) (2026-12-19)
+
+
+### Features
+
+* replace the macOS and Linux desktop apps with the cross-platform Rust app ([#338](https://github.com/brettmostert/agent-command/issues/338)) ([b6e8190](https://github.com/brettmostert/agent-command/commit/b6e81906a50c00fe240e699a7f9e82eccca7596b))
+
 ## [0.130.0](https://github.com/brettmostert/agent-command/compare/v0.129.0...v0.130.0) (2026-12-18)
 
 
