@@ -71,14 +71,23 @@ pub const fn default_client_kind() -> &'static str {
 
 #[must_use]
 pub fn default_caps() -> Vec<String> {
-    let mut caps = vec![
-        "notify".to_string(),
-        "sound".to_string(),
-        "attach".to_string(),
-    ];
     #[cfg(target_os = "macos")]
-    caps.push("speech".to_string());
-    caps
+    {
+        vec![
+            "notify".to_string(),
+            "sound".to_string(),
+            "attach".to_string(),
+            "speech".to_string(),
+        ]
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        vec![
+            "notify".to_string(),
+            "sound".to_string(),
+            "attach".to_string(),
+        ]
+    }
 }
 
 fn device_name() -> String {
