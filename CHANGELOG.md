@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.132.0](https://github.com/brettmostert/agent-command/compare/v0.131.1...v0.132.0) (2026-12-19)
+
+
+### Features
+
+* link libghostty-vt on windows and publish the Scoop desktop manifest ([#344](https://github.com/brettmostert/agent-command/issues/344)) ([edc8b64](https://github.com/brettmostert/agent-command/commit/edc8b64f083f967179562379f19a9792f0d3aac1))
+
 ## [0.131.1](https://github.com/brettmostert/agent-command/compare/v0.131.0...v0.131.1) (2026-12-19)
 
 
