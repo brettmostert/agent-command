@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.133.0](https://github.com/brettmostert/agent-command/compare/v0.132.0...v0.133.0) (2026-12-19)
+
+
+### Features
+
+* install the macOS app bundle with install.sh ([#346](https://github.com/brettmostert/agent-command/issues/346)) ([09710ed](https://github.com/brettmostert/agent-command/commit/09710edaa79da81bcc2f482de97862c039cbc85e))
+
 ## [0.132.0](https://github.com/brettmostert/agent-command/compare/v0.131.1...v0.132.0) (2026-12-19)
 
 
