@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -689,6 +690,9 @@ func (d *Daemon) applyHook(ctx context.Context, ev ipc.HookEvent) (ready string,
 	defer d.mu.Unlock()
 
 	sess := d.hostedSessionOf(ctx, ev.Context)
+	if sess != nil && core.IsAntigravityHook(ev.Name) && ignoreAntigravitySubagent(sess, e) {
+		return "", nil
+	}
 	switch {
 	case e.Kind == core.EventSetupFailed: // its own host's: no agent ran
 		if sess == nil {
@@ -715,6 +719,13 @@ func (d *Daemon) applyHook(ctx context.Context, ev ipc.HookEvent) (ready string,
 		}
 		if err != nil {
 			return "", err
+		}
+	}
+	if core.IsAntigravityHook(ev.Name) && e.Kind == core.HookStop && e.LastMessage == "" {
+		if trPath := cmp.Or(e.TranscriptPath, sess.TranscriptPath); trPath != "" {
+			if full, ok := d.transcripts.LastAntigravityReply(trPath); ok {
+				e.LastMessage = full
+			}
 		}
 	}
 	tr := core.Apply(sess, e)
@@ -749,6 +760,29 @@ func (d *Daemon) applyHook(ctx context.Context, ev ipc.HookEvent) (ready string,
 		ready = sess.ID
 	}
 	return ready, nil
+}
+
+// ignoreAntigravitySubagent filters hooks emitted by Antigravity background
+// subagents (which inherit ACMD_SESSION_ID but have their own conversationId
+// and a SYSTEM_MESSAGE-headed transcript) so they don't hijack the parent
+// session's conversation or transcript_path. If a session was already stuck on
+// a subagent transcript, a non-subagent hook heals it back to the parent.
+func ignoreAntigravitySubagent(sess *core.Session, e core.Event) bool {
+	if e.TranscriptPath != "" && transcript.IsAntigravitySubagent(e.TranscriptPath) {
+		return true
+	}
+	if sess.ClaudeSessionID == "" || e.SessionID == "" || e.SessionID == sess.ClaudeSessionID {
+		return false
+	}
+	if sess.TranscriptPath != "" && transcript.IsAntigravitySubagent(sess.TranscriptPath) {
+		sess.ClaudeSessionID = ""
+		sess.TranscriptPath = ""
+		sess.ClaudeHistory = slices.DeleteFunc(sess.ClaudeHistory, func(id string) bool { return id == e.SessionID })
+		return false
+	}
+	// A new SessionStart arriving while the parent turn is mid-flight is a
+	// newly spawned subagent whose transcript may not have flushed step 0 yet.
+	return e.Kind == core.HookSessionStart && sess.Status == core.StatusBusy
 }
 
 // hostedSessionOf is the session a hook's agent runs in, if it names one. This holds

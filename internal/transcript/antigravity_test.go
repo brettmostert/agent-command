@@ -86,3 +86,43 @@ func TestAntigravityTiesResultsToCallsAcrossReads(t *testing.T) {
 		t.Fatalf("after the result: %v", g)
 	}
 }
+
+func TestIsAntigravitySubagent(t *testing.T) {
+	mainPath := filepath.Join(agyLogs(t), "transcript.jsonl")
+	write(t, mainPath, `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"<USER_REQUEST>\nhi\n</USER_REQUEST>"}`+"\n")
+	if IsAntigravitySubagent(mainPath) {
+		t.Error("main conversation marked as subagent")
+	}
+
+	subPath := filepath.Join(agyLogs(t), "transcript.jsonl")
+	write(t, subPath, `{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","content":"The following is a <SYSTEM_MESSAGE>"}`+"\n")
+	if !IsAntigravitySubagent(subPath) {
+		t.Error("subagent transcript not detected")
+	}
+
+	if IsAntigravitySubagent("/tmp/not-antigravity.jsonl") {
+		t.Error("non-Antigravity path marked as subagent")
+	}
+}
+
+func TestLastAntigravityReply(t *testing.T) {
+	path := filepath.Join(agyLogs(t), "transcript.jsonl")
+	write(t, path, strings.Join([]string{
+		`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"<USER_REQUEST>\nfirst\n</USER_REQUEST>"}`,
+		`{"step_index":1,"type":"PLANNER_RESPONSE","content":"Earlier reply."}`,
+		`{"step_index":2,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"<USER_REQUEST>\nsecond\n</USER_REQUEST>"}`,
+	}, "\n")+"\n")
+
+	var r Reader
+	// After a new prompt with no reply yet, never return the previous turn's reply.
+	if got, ok := r.LastAntigravityReply(path); ok {
+		t.Fatalf("before turn 2 reply: got %q, want none", got)
+	}
+
+	// Once turn 2 writes its multi-section reply, return the full Markdown.
+	appendTo(t, path, `{"step_index":3,"type":"PLANNER_RESPONSE","content":"Summary:\n\n### 1. Details\nAll done."}`+"\n")
+	got, ok := r.LastAntigravityReply(path)
+	if !ok || got != "Summary:\n\n### 1. Details\nAll done." {
+		t.Fatalf("got (%q, %v), want full reply", got, ok)
+	}
+}

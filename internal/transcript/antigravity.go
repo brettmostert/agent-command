@@ -1,8 +1,10 @@
 package transcript
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,6 +40,62 @@ func AntigravityFull(path string) string {
 		return full
 	}
 	return path
+}
+
+// IsAntigravitySubagent reports whether path belongs to an Antigravity subagent
+// rather than the user's top-level conversation. Subagent transcripts start
+// with a SYSTEM / SYSTEM_MESSAGE step instead of USER_INPUT.
+func IsAntigravitySubagent(path string) bool {
+	if !IsAntigravity(path) {
+		return false
+	}
+	f, err := os.Open(AntigravityFull(path)) // #nosec G304 -- the agent's own transcript, from its hooks
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	r := bufio.NewReaderSize(io.LimitReader(f, 64<<10), 8<<10)
+	for {
+		line, err := r.ReadString('\n')
+		trimmed := strings.TrimSpace(line)
+		if trimmed != "" {
+			var head struct {
+				Source string `json:"source"`
+				Type   string `json:"type"`
+			}
+			if json.Unmarshal([]byte(trimmed), &head) != nil {
+				return false
+			}
+			return head.Type == "SYSTEM_MESSAGE" || head.Source == "SYSTEM"
+		}
+		if err != nil {
+			return false
+		}
+	}
+}
+
+// LastAntigravityReply returns the newest non-empty assistant reply from the
+// current turn of an Antigravity transcript (stopping at the most recent user
+// prompt so an earlier turn's reply is never returned).
+func (r *Reader) LastAntigravityReply(path string) (string, bool) {
+	if !IsAntigravity(path) {
+		return "", false
+	}
+	entries, err := r.Antigravity(path)
+	if err != nil {
+		return "", false
+	}
+	for i := len(entries) - 1; i >= 0; i-- {
+		switch entries[i].Kind {
+		case KindPrompt:
+			return "", false
+		case KindReply:
+			if t := strings.TrimSpace(entries[i].Text); t != "" {
+				return t, true
+			}
+		}
+	}
+	return "", false
 }
 
 // noteSkipped stands for a line that couldn't be read.

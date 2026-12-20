@@ -5,10 +5,12 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"strings"
 
 	"github.com/brettmostert/agent-command/internal/core"
 	"github.com/brettmostert/agent-command/internal/store"
 	"github.com/brettmostert/agent-command/internal/term"
+	"github.com/brettmostert/agent-command/internal/transcript"
 )
 
 // agentStateOnce applies what running Antigravity sessions last reported over
@@ -33,6 +35,11 @@ func (d *Daemon) agentStateOnce(ctx context.Context) (bool, error) {
 				// poll sees the idle.
 				if st.State == "idle" || st.State == "done" {
 					d.releasePrompt(s.ID)
+				}
+				if st.Seq != seen[s.ID] && st.State == "done" && s.TranscriptPath != "" && transcript.IsAntigravity(s.TranscriptPath) {
+					if full, ok := d.transcripts.LastAntigravityReply(s.TranscriptPath); ok && preferTranscriptReply(st.Msg, full) {
+						st.Msg = full
+					}
 				}
 				reports[s.ID] = st
 				if st.Seq != seen[s.ID] && st.State == "blocked" && d.cfg.HostScreen != nil {
@@ -123,6 +130,36 @@ func agentStateEvent(st term.AgentState) (core.Event, bool) {
 		return core.Event{}, false
 	}
 	return e, true
+}
+
+// preferTranscriptReply reports whether full (read from agy's transcript)
+// should replace preview (from agy's OSC 7501 done notification, which agy
+// truncates to the first paragraph or ~200 characters).
+func preferTranscriptReply(preview, full string) bool {
+	if full == "" {
+		return false
+	}
+	if preview == "" {
+		return true
+	}
+	if len(full) <= len(preview) {
+		return false
+	}
+	return matchesPreview(full, preview)
+}
+
+// matchesPreview reports whether preview (possibly ending with an ellipsis) is
+// a whitespace-normalized prefix of full.
+func matchesPreview(full, preview string) bool {
+	p := strings.TrimSpace(preview)
+	p = strings.TrimSuffix(p, "…")
+	p = strings.TrimSuffix(p, "...")
+	p = strings.Join(strings.Fields(p), " ")
+	if p == "" {
+		return true
+	}
+	f := strings.Join(strings.Fields(full), " ")
+	return strings.HasPrefix(f, p)
 }
 
 // blockedWhat words a block that came with no message.
