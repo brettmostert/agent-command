@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.135.1](https://github.com/brettmostert/agent-command/compare/v0.135.0...v0.135.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* read full Antigravity replies from transcript and ignore subagent hooks ([#355](https://github.com/brettmostert/agent-command/issues/355)) ([a837356](https://github.com/brettmostert/agent-command/commit/a837356a9d3e0e63d95f4a13cf78650b57b950ee))
+
 ## [0.135.0](https://github.com/brettmostert/agent-command/compare/v0.134.0...v0.135.0) (2026-12-19)
 
 
