@@ -50,6 +50,17 @@ func applyInbox(ctx context.Context, st *store.Store, s *core.Session, e core.Ev
 			return nil
 		}
 	}
+	if item.Kind == core.InboxDone && s.IsAntigravity() {
+		// Both antigravity:Stop (reading the transcript) and OSC 7501 done can
+		// deliver the turn's reply; avoid adding a duplicate Inbox item.
+		last, err := st.LastInboxItem(ctx, s.ID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		if last != nil && last.Kind == core.InboxDone && len(last.Text) >= len(item.Text) && matchesPreview(last.Text, item.Text) {
+			return nil
+		}
+	}
 	return st.AddInboxItem(ctx, *item)
 }
 

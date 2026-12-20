@@ -1,6 +1,10 @@
 package daemon
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -268,4 +272,151 @@ func TestAntigravityPermissionAnsweredFromTheInbox(t *testing.T) {
 	if typed.all() != "1" {
 		t.Errorf("typed %q, want the option's number", typed.all())
 	}
+}
+
+func writeAgyTranscript(t *testing.T, baseDir, convID string, lines ...string) string {
+	t.Helper()
+	logsDir := filepath.Join(baseDir, "brain", convID, ".system_generated", "logs")
+	must(t, os.MkdirAll(logsDir, 0o700))
+	p := filepath.Join(logsDir, "transcript.jsonl")
+	must(t, os.WriteFile(p, []byte(strings.Join(lines, "\n")+"\n"), 0o600))
+	return p
+}
+
+// agy truncates its OSC 7501 done report to a short preview (first paragraph or
+// ~200 chars), so acmd reads the full Markdown reply from agy's transcript and
+// deduplicates between antigravity:Stop and OSC 7501 done.
+func TestAntigravityFullReplyFromTranscript(t *testing.T) {
+	sessionsHere(t)
+	p := testPaths(t)
+	fh, fa := &fakeHosts{paths: p}, &fakeAgent{}
+	start(t, p, func(c *Config) { c.Hosts = fh; c.FrontEvery = 20 * time.Millisecond; c.HostAgent = fa.get })
+	c := dial(t, p)
+	s := newSess(t, c, ipc.NewRequest{Cwd: "/w/api", HarnessKind: core.HarnessAntigravity})
+	in := ipc.HookContext{HostSession: s.ID}
+	t0 := time.Now()
+
+	fullReply := "Both items are now shipped:\n\n### 1. First\nDetails one.\n\n### 2. Second\nDetails two."
+	trPath := writeAgyTranscript(t, t.TempDir(), "conv-main",
+		`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"<USER_REQUEST>\nstatus?\n</USER_REQUEST>"}`,
+		`{"step_index":1,"type":"PLANNER_RESPONSE","content":`+mustJSONStr(t, fullReply)+`}`,
+	)
+
+	// Start and finish turn via hooks.
+	must(t, c.Call(ipc.OpEvent, hookEvent("antigravity:PreInvocation",
+		`{"conversationId":"conv-main","transcriptPath":`+mustJSONStr(t, trPath)+`,"lastUserInput":"status?"}`, t0, in), nil))
+	must(t, c.Call(ipc.OpEvent, hookEvent("antigravity:Stop",
+		`{"conversationId":"conv-main","transcriptPath":`+mustJSONStr(t, trPath)+`,"terminationReason":"NO_TOOL_CALL"}`, t0.Add(time.Millisecond), in), nil))
+
+	// Then OSC 7501 done arrives with only the truncated first-line preview.
+	fa.report("done", "", "Both items are now shipped:")
+	time.Sleep(80 * time.Millisecond)
+
+	items := inboxOf(t, c, ipc.InboxRequest{SessionID: s.ID})
+	var doneItems []core.InboxItem
+	for _, it := range items {
+		if it.Kind == core.InboxDone {
+			doneItems = append(doneItems, it)
+		}
+	}
+	if len(doneItems) != 1 || doneItems[0].Text != fullReply {
+		t.Fatalf("done items = %+v, want 1 item with full reply %q", doneItems, fullReply)
+	}
+
+	// Second turn: Stop fires before transcript flushes, then OSC 7501 done
+	// arrives with a truncated preview after the transcript writes the full reply.
+	turn2Full := "Second turn summary:\n\n- Bullet A\n- Bullet B"
+	f, err := os.OpenFile(trPath, os.O_APPEND|os.O_WRONLY, 0o600)
+	must(t, err)
+	_, err = f.WriteString(`{"step_index":2,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"<USER_REQUEST>\nnext\n</USER_REQUEST>"}` + "\n")
+	must(t, err)
+	must(t, f.Close())
+
+	t1 := time.Now()
+	must(t, c.Call(ipc.OpEvent, hookEvent("antigravity:PreInvocation",
+		`{"conversationId":"conv-main","transcriptPath":`+mustJSONStr(t, trPath)+`,"lastUserInput":"next"}`, t1, in), nil))
+	must(t, c.Call(ipc.OpEvent, hookEvent("antigravity:Stop",
+		`{"conversationId":"conv-main","transcriptPath":`+mustJSONStr(t, trPath)+`,"terminationReason":"NO_TOOL_CALL"}`, t1.Add(time.Millisecond), in), nil))
+
+	f, err = os.OpenFile(trPath, os.O_APPEND|os.O_WRONLY, 0o600)
+	must(t, err)
+	_, err = f.WriteString(`{"step_index":3,"type":"PLANNER_RESPONSE","content":` + mustJSONStr(t, turn2Full) + "}\n")
+	must(t, err)
+	must(t, f.Close())
+
+	time.Sleep(5 * time.Millisecond)
+	fa.report("done", "", "Second turn summary:…")
+	waitFor(t, "second turn full reply in Inbox", func() bool {
+		for _, it := range snapshot(t, c).Inbox {
+			if it.SessionID == s.ID && it.Kind == core.InboxDone && it.Text == turn2Full {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// Antigravity background subagents inherit ACMD_SESSION_ID and fire hooks with
+// their own conversationId and SYSTEM_MESSAGE-headed transcript. They must not
+// hijack the parent session's conversation or transcript path.
+func TestAntigravitySubagentDoesNotHijackSession(t *testing.T) {
+	sessionsHere(t)
+	p := testPaths(t)
+	start(t, p, func(c *Config) { c.Hosts = &fakeHosts{paths: p} })
+	c := dial(t, p)
+	s := newSess(t, c, ipc.NewRequest{Cwd: "/w/api", HarnessKind: core.HarnessAntigravity})
+	in := ipc.HookContext{HostSession: s.ID}
+	t0 := time.Now()
+	base := t.TempDir()
+
+	mainTr := writeAgyTranscript(t, base, "conv-parent",
+		`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"<USER_REQUEST>\nwork\n</USER_REQUEST>"}`,
+	)
+	subTr := writeAgyTranscript(t, base, "conv-sub",
+		`{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","content":"<SYSTEM_MESSAGE>task</SYSTEM_MESSAGE>"}`,
+	)
+
+	must(t, c.Call(ipc.OpEvent, hookEvent("antigravity:SessionStart",
+		`{"conversationId":"conv-parent","transcriptPath":`+mustJSONStr(t, mainTr)+`}`, t0, in), nil))
+	must(t, c.Call(ipc.OpEvent, hookEvent("antigravity:PreInvocation",
+		`{"conversationId":"conv-parent","transcriptPath":`+mustJSONStr(t, mainTr)+`,"lastUserInput":"work"}`, t0.Add(time.Millisecond), in), nil))
+
+	// Subagent fires SessionStart (even without transcript path yet), PreInvocation, and Stop mid-turn.
+	must(t, c.Call(ipc.OpEvent, hookEvent("antigravity:SessionStart",
+		`{"conversationId":"conv-sub"}`, t0.Add(2*time.Millisecond), in), nil))
+	must(t, c.Call(ipc.OpEvent, hookEvent("antigravity:PreInvocation",
+		`{"conversationId":"conv-sub","transcriptPath":`+mustJSONStr(t, subTr)+`}`, t0.Add(3*time.Millisecond), in), nil))
+	must(t, c.Call(ipc.OpEvent, hookEvent("antigravity:Stop",
+		`{"conversationId":"conv-sub","transcriptPath":`+mustJSONStr(t, subTr)+`,"terminationReason":"NO_TOOL_CALL"}`, t0.Add(4*time.Millisecond), in), nil))
+
+	got := sessionByID(t, c, s.ID)
+	if got.ClaudeSessionID != "conv-parent" || got.TranscriptPath != mainTr || got.Status != core.StatusBusy {
+		t.Fatalf("after subagent hooks: id=%q tr=%q status=%s", got.ClaudeSessionID, got.TranscriptPath, got.Status)
+	}
+
+	// A session that was already hijacked onto a subagent transcript (e.g. before
+	// this fix) self-heals back to its parent conversation on the next parent hook.
+	hijacked := seedSession(t, p, &core.Session{
+		Kind:            core.KindHosted,
+		HarnessKind:     core.HarnessAntigravity,
+		Cwd:             "/w/api",
+		ClaudeSessionID: "conv-sub",
+		ClaudeHistory:   []string{"conv-parent"},
+		TranscriptPath:  subTr,
+		Status:          core.StatusDone,
+	})
+	must(t, c.Call(ipc.OpEvent, hookEvent("antigravity:PreInvocation",
+		`{"conversationId":"conv-parent","transcriptPath":`+mustJSONStr(t, mainTr)+`,"lastUserInput":"resume"}`,
+		time.Now(), ipc.HookContext{HostSession: hijacked}), nil))
+	healed := sessionByID(t, c, hijacked)
+	if healed.ClaudeSessionID != "conv-parent" || healed.TranscriptPath != mainTr {
+		t.Fatalf("hijacked session did not heal: id=%q tr=%q", healed.ClaudeSessionID, healed.TranscriptPath)
+	}
+}
+
+func mustJSONStr(t *testing.T, s string) string {
+	t.Helper()
+	b, err := json.Marshal(s)
+	must(t, err)
+	return string(b)
 }
