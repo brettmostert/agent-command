@@ -759,11 +759,11 @@ fn build_warnings_popover(state: &UiState) -> El {
         .child(body);
 
     el().key("warnings-popover-scrim")
-        .pin(Some(0.0), Some(0.0), Some(24.0), Some(0.0))
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(24.0))
         .on_press(|ui: &mut UiState| {
             ui.status_warnings_open = false;
         })
-        .child(el().pin(None, None, Some(6.0), Some(10.0)).child(card))
+        .child(el().pin(Some(10.0), None, None, Some(6.0)).child(card))
 }
 
 fn build_popup_menu_popover(state: &UiState) -> El {
@@ -881,11 +881,11 @@ fn build_popup_menu_popover(state: &UiState) -> El {
     }
 
     el().key("popup-menu-scrim")
-        .pin(Some(0.0), Some(0.0), Some(24.0), Some(0.0))
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(24.0))
         .on_press(|ui: &mut UiState| {
             ui.status_popup_menu_open = false;
         })
-        .child(el().pin(None, Some(110.0), Some(6.0), None).child(card))
+        .child(el().pin(None, None, Some(110.0), Some(6.0)).child(card))
 }
 
 fn menu_check_row(

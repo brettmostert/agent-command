@@ -1,7 +1,9 @@
 //! Context-aware Command Palette and Session Quick Switcher, matching
 //! `app/Sources/AgentCommand/Palette.swift`.
 
-use acmd_wire::{Group, Session, Snapshot, Workspace};
+use crate::moves::{MoveTo, Picked, destinations};
+use crate::sidebar::entity_key;
+use acmd_wire::{Group, Session, Snapshot};
 
 use crate::keymap::{KeyAction, Keymap};
 use crate::mute::{is_group_muted, is_session_muted};
@@ -55,13 +57,11 @@ pub enum PaletteCommand {
         id: String,
         on: bool,
     },
-    MoveSessionToGroup {
+    /// Asks where to move the current session.
+    OpenMove(String),
+    MoveSession {
         id: String,
-        group_id: Option<String>,
-    },
-    MoveSessionToWorkspace {
-        id: String,
-        workspace_id: String,
+        to: MoveTo,
     },
     OpenInEditor(String),
     OpenChanges,
@@ -326,78 +326,33 @@ pub fn filter_palette(ctx: &PaletteContext<'_>, keymap: &Keymap, query: &str) ->
             });
         }
 
-        // Move session to another group or No Group (on same host, outside schedule groups)
+        // Move it to another place on its host
         if let Some(s) = snap {
-            let in_schedule = sess
-                .group_id
-                .as_deref()
-                .is_some_and(|gid| s.groups.iter().any(|g| g.id == gid && g.kind == "schedule"));
-            if !in_schedule {
-                for g in &s.groups {
-                    if g.archived_at.is_some()
-                        || g.kind == "schedule"
-                        || g.kind == "fanout"
-                        || g.host.as_deref().unwrap_or("") != sess.host.as_deref().unwrap_or("")
-                        || sess.group_id.as_deref() == Some(g.id.as_str())
-                    {
-                        continue;
-                    }
-                    items.push(PaletteItem {
-                        id: format!("sess:move_grp:{}", g.id),
-                        group: section.clone(),
-                        title: format!("Move to {}", g.name),
-                        subtitle: None,
-                        shortcut: None,
-                        keywords: "group organize".to_string(),
-                        command: PaletteCommand::MoveSessionToGroup {
-                            id: sess.id.clone(),
-                            group_id: Some(g.id.clone()),
-                        },
-                    });
-                }
-                if sess.group_id.as_deref().is_some_and(|g| !g.is_empty()) {
-                    items.push(PaletteItem {
-                        id: "sess:move_nogrp".to_string(),
-                        group: section.clone(),
-                        title: "Move to No Group".to_string(),
-                        subtitle: None,
-                        shortcut: None,
-                        keywords: "ungroup".to_string(),
-                        command: PaletteCommand::MoveSessionToGroup {
-                            id: sess.id.clone(),
-                            group_id: None,
-                        },
-                    });
-                }
-                if let Some(workspaces) = &s.workspaces {
-                    let same_host_ws: Vec<&Workspace> = workspaces
-                        .iter()
-                        .filter(|w| {
-                            w.archived_at.is_none()
-                                && w.host.as_deref().unwrap_or("")
-                                    == sess.host.as_deref().unwrap_or("")
-                        })
-                        .collect();
-                    if same_host_ws.len() > 1 {
-                        for ws in same_host_ws {
-                            if sess.workspace_id.as_deref() == Some(ws.id.as_str()) {
-                                continue;
-                            }
-                            items.push(PaletteItem {
-                                id: format!("sess:move_ws:{}", ws.id),
-                                group: section.clone(),
-                                title: format!("Move to workspace {}", ws.name),
-                                subtitle: None,
-                                shortcut: None,
-                                keywords: "workspace".to_string(),
-                                command: PaletteCommand::MoveSessionToWorkspace {
-                                    id: sess.id.clone(),
-                                    workspace_id: ws.id.clone(),
-                                },
-                            });
-                        }
-                    }
-                }
+            let places = destinations(s, &Picked::session(&sess.id));
+            if !places.is_empty() {
+                items.push(PaletteItem {
+                    id: "sess:move".to_string(),
+                    group: section.clone(),
+                    title: "Move…".to_string(),
+                    subtitle: Some(disp.clone()),
+                    shortcut: None,
+                    keywords: "group folder workspace organize".to_string(),
+                    command: PaletteCommand::OpenMove(sess.id.clone()),
+                });
+            }
+            for place in places {
+                items.push(PaletteItem {
+                    id: format!("sess:move:{:?}", place.to),
+                    group: section.clone(),
+                    title: format!("Move to {}", place.title),
+                    subtitle: (!place.place.is_empty()).then_some(place.place),
+                    shortcut: None,
+                    keywords: "group organize".to_string(),
+                    command: PaletteCommand::MoveSession {
+                        id: sess.id.clone(),
+                        to: place.to,
+                    },
+                });
             }
         }
     }
@@ -408,7 +363,7 @@ pub fn filter_palette(ctx: &PaletteContext<'_>, keymap: &Keymap, query: &str) ->
             let name = s
                 .groups
                 .iter()
-                .find(|g| g.id == fg)
+                .find(|g| entity_key(g.host.as_deref(), &g.id) == fg)
                 .map_or(fg, |g| g.name.as_str());
             items.push(PaletteItem {
                 id: "grp:leave_focus".to_string(),
@@ -1036,7 +991,8 @@ fn push_group_context_items(
     ctx: &PaletteContext<'_>,
     items: &mut Vec<PaletteItem>,
 ) {
-    if ctx.focused_group != Some(grp.id.as_str()) {
+    let key = entity_key(grp.host.as_deref(), &grp.id);
+    if ctx.focused_group != Some(key.as_str()) {
         items.push(PaletteItem {
             id: format!("grp:focus:{}", grp.id),
             group: "Groups".to_string(),
@@ -1044,7 +1000,7 @@ fn push_group_context_items(
             subtitle: None,
             shortcut: None,
             keywords: "sidebar focus group".to_string(),
-            command: PaletteCommand::FocusGroup(Some(grp.id.clone())),
+            command: PaletteCommand::FocusGroup(Some(key)),
         });
     }
     let muted = is_group_muted(&grp.id, snap, ctx.muted_groups);

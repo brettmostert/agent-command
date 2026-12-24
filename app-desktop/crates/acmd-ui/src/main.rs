@@ -2,16 +2,25 @@
 
 mod changes_view;
 mod context_menu;
+mod inbox_keys;
 mod inbox_view;
+mod keys;
 mod markdown_view;
 mod marks;
+mod move_dialog;
+#[cfg(test)]
+mod op_check;
 mod overlays;
 mod pane_view;
 mod platform_bridge;
 mod remote_browser_view;
 mod reply_popup_view;
+mod scheduled_keys;
 mod scheduled_view;
 mod settings_view;
+mod sidebar_actions;
+#[cfg(test)]
+mod sidebar_tests;
 mod sidebar_view;
 mod state;
 mod status_bar;
@@ -26,7 +35,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, SystemTime};
 
-use acmd_core::{ActiveOverlay, ConnectionState, KeyCombo, ReportKind, SettingsSection};
+use acmd_core::{ActiveOverlay, ConnectionState, KeyAction, ReportKind, SettingsSection};
 use acmd_ipc::{ClientIdentity, DaemonClient, Paths, SnapshotAssembler};
 use acmd_platform::{PlatformCaps, app_log_path, rotate_app_log};
 use rune::tok::TextStyle;
@@ -51,6 +60,7 @@ fn view(state: &UiState, cx: &mut Cx<UiState>) -> El {
         12.0
     });
     let trailing_inset = insets.trailing.max(12.0);
+    let window = cx.window_size();
     let titlebar_h = insets.height.max(32.0);
 
     let titlebar = row()
@@ -114,7 +124,7 @@ fn view(state: &UiState, cx: &mut Cx<UiState>) -> El {
         root = root.child(popover);
     }
 
-    if let Some(menu) = build_context_menu(state) {
+    if let Some(menu) = build_context_menu(state, window) {
         root = root.child(menu);
     }
 
@@ -125,7 +135,7 @@ fn view(state: &UiState, cx: &mut Cx<UiState>) -> El {
     root
 }
 
-fn handle_key_preview(ui: &mut UiState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
+fn handle_key_preview(ui: &mut UiState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     ui.record_user_activity();
 
     if matches!(ev.key, Key::Escape)
@@ -200,7 +210,7 @@ fn handle_key_preview(ui: &mut UiState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
                     ui.app.shortcuts.clash = None;
                     return true;
                 }
-                if let Some(combo) = key_event_to_combo_for_recording(ev) {
+                if let Some(combo) = keys::combo_of(ev) {
                     ui.record_shortcut_combo(combo);
                     return true;
                 }
@@ -217,106 +227,13 @@ fn handle_key_preview(ui: &mut UiState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
             }
         }
         ActiveOverlay::Inbox => {
-            if matches!(ev.key, Key::Escape) {
-                ui.close_overlay();
+            if inbox_keys::key(ui, ev, tx) {
                 return true;
             }
-            if (ev.mods.cmd || ev.mods.ctrl) && matches!(ev.key, Key::Enter) {
-                if let Some(id) = ui.app.inbox.selected_id {
-                    ui.submit_inbox_reply(id);
-                }
+        }
+        ActiveOverlay::Scheduled => {
+            if scheduled_keys::key(ui, ev, tx) {
                 return true;
-            }
-            if !ev.mods.cmd
-                && !ev.mods.ctrl
-                && !ev.mods.alt
-                && matches!(ev.key, Key::Down | Key::Up)
-            {
-                let entries = acmd_core::visible_inbox_items_with_history(
-                    ui.app.snapshot.as_ref(),
-                    &ui.inbox_history,
-                    &ui.app.inbox,
-                    &ui.app.prefs.muted_sessions,
-                    &ui.app.prefs.muted_groups,
-                );
-                if !entries.is_empty() {
-                    let cur = ui
-                        .app
-                        .inbox
-                        .selected_id
-                        .and_then(|id| entries.iter().position(|e| e.item.id == id))
-                        .unwrap_or(0);
-                    let next = if matches!(ev.key, Key::Down) {
-                        (cur + 1) % entries.len()
-                    } else {
-                        (cur + entries.len() - 1) % entries.len()
-                    };
-                    ui.select_inbox_item(entries[next].item.id);
-                }
-                return true;
-            }
-            // Quick-action keys when reply composer is empty / unfocused (`1-9`, `u`, `d`, `g`, `x`).
-            if !ev.mods.cmd
-                && !ev.mods.ctrl
-                && !ev.mods.alt
-                && ui.inbox_reply_edit.text.is_empty()
-                && let Key::Text(ref ch) = ev.key
-                && let Some(sel_id) = ui.app.inbox.selected_id
-            {
-                match ch.as_str() {
-                    "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" => {
-                        if let Ok(num) = ch.parse::<i64>() {
-                            let entries = acmd_core::visible_inbox_items_with_history(
-                                ui.app.snapshot.as_ref(),
-                                &ui.inbox_history,
-                                &ui.app.inbox,
-                                &ui.app.prefs.muted_sessions,
-                                &ui.app.prefs.muted_groups,
-                            );
-                            if entries.iter().any(|e| {
-                                e.item.id == sel_id
-                                    && e.item
-                                        .options
-                                        .as_deref()
-                                        .is_some_and(|opts| (num as usize) <= opts.len())
-                            }) {
-                                ui.answer_inbox_option(sel_id, num);
-                                return true;
-                            }
-                        }
-                    }
-                    "u" => {
-                        ui.toggle_inbox_item_read(sel_id);
-                        return true;
-                    }
-                    "d" => {
-                        ui.dismiss_inbox_item(sel_id);
-                        return true;
-                    }
-                    "x" => {
-                        ui.app.inbox.toggle_mark(sel_id);
-                        return true;
-                    }
-                    "g" => {
-                        let entries = acmd_core::visible_inbox_items_with_history(
-                            ui.app.snapshot.as_ref(),
-                            &ui.inbox_history,
-                            &ui.app.inbox,
-                            &ui.app.prefs.muted_sessions,
-                            &ui.app.prefs.muted_groups,
-                        );
-                        if let Some(sid) = entries
-                            .iter()
-                            .find(|e| e.item.id == sel_id)
-                            .map(|e| e.item.session_id.clone())
-                        {
-                            ui.close_overlay();
-                            ui.select_session(&sid);
-                            return true;
-                        }
-                    }
-                    _ => {}
-                }
             }
         }
         ActiveOverlay::ReplyPopup => {
@@ -350,73 +267,86 @@ fn handle_key_preview(ui: &mut UiState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
             }
         }
         ActiveOverlay::Transcript
-        | ActiveOverlay::Scheduled
         | ActiveOverlay::HarnessPicker
         | ActiveOverlay::FanOut
         | ActiveOverlay::ResumeBrowser
         | ActiveOverlay::RemoteBrowser
-        | ActiveOverlay::Onboarding
-        | ActiveOverlay::Confirm(_) => {
+        | ActiveOverlay::Onboarding => {
             if matches!(ev.key, Key::Escape) {
                 ui.close_overlay();
+                return true;
+            }
+        }
+        ActiveOverlay::Confirm(_) => {
+            if matches!(ev.key, Key::Escape) {
+                ui.close_overlay();
+                return true;
+            }
+            if matches!(ev.key, Key::Enter) && tx.focused() != Some("dlg-cancel") {
+                ui.confirm_active_dialog();
+                return true;
+            }
+        }
+        ActiveOverlay::Move(_) => {
+            if move_dialog::key(ui, ev) {
                 return true;
             }
         }
         ActiveOverlay::None => {}
     }
 
-    // Intercept global/app/pane/goto shortcuts before focused controls (ignoring modal-scoped Edit/List/Inbox/Scheduled keys).
-    if let Some(combo) = key_event_to_combo(ev)
+    let covered = !matches!(ui.app.overlay, ActiveOverlay::None)
+        || ui.crud_modal.is_some()
+        || ui.context_menu.is_some();
+
+    if ui.sidebar_focused && !covered && !tx.text_focused() && ui.sidebar_key(ev, tx) {
+        return true;
+    }
+
+    if let Some(combo) = keys::chord_of(ev)
         && let Some(action) = ui.app.keymap.lookup_global(&combo)
     {
-        ui.execute_action(action);
-        return true;
+        if !covered || works_over_overlays(action) {
+            ui.execute_action(action);
+            return true;
+        }
+        if action == KeyAction::ClosePane {
+            ui.crud_modal = None;
+            ui.context_menu = None;
+            ui.close_overlay();
+            return true;
+        }
     }
 
     false
 }
 
+/// Whether a shortcut still works with something open over the panes. One that
+/// changes what's behind it doesn't: you couldn't see what it did.
+fn works_over_overlays(action: KeyAction) -> bool {
+    matches!(
+        action,
+        KeyAction::CommandPalette
+            | KeyAction::ThemePicker
+            | KeyAction::OpenInbox
+            | KeyAction::OpenScheduled
+            | KeyAction::OpenSettings
+            | KeyAction::OpenShortcuts
+            | KeyAction::ToggleReplyPopup
+            | KeyAction::GlobalReplyPopup
+            | KeyAction::GlobalActivateApp
+            | KeyAction::ReadAloud
+            | KeyAction::Quit
+    )
+}
+
+/// Answers a key when nothing has the keyboard. It goes to the session you're
+/// in, whose terminal takes the keyboard back.
 fn handle_global_key(ui: &mut UiState, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    handle_key_preview(ui, ev, tx)
-}
-
-fn key_event_to_combo(ev: &KeyEvent) -> Option<KeyCombo> {
-    // Only consider chorded shortcuts (with primary modifier or Alt) so plain typing passes through.
-    let has_chord_mod = ev.mods.cmd || ev.mods.ctrl || ev.mods.alt || ev.mods.logo;
-    if !has_chord_mod {
-        return None;
+    if handle_key_preview(ui, ev, tx) {
+        return true;
     }
-    key_event_to_combo_for_recording(ev)
-}
-
-fn key_event_to_combo_for_recording(ev: &KeyEvent) -> Option<KeyCombo> {
-    let key = match &ev.key {
-        Key::Command(ch) => ch.to_ascii_lowercase().to_string(),
-        Key::Text(s) if s.chars().count() == 1 => s.to_ascii_lowercase(),
-        Key::Left => "left".to_string(),
-        Key::Right => "right".to_string(),
-        Key::Up => "up".to_string(),
-        Key::Down => "down".to_string(),
-        Key::Enter => "enter".to_string(),
-        Key::Backspace => "backspace".to_string(),
-        Key::Escape => "escape".to_string(),
-        Key::Tab => "tab".to_string(),
-        _ => return None,
-    };
-
-    #[cfg(target_os = "macos")]
-    let (cmd, ctrl) = (ev.mods.cmd || ev.mods.logo, ev.mods.ctrl);
-
-    #[cfg(not(target_os = "macos"))]
-    let (cmd, ctrl) = (ev.mods.logo, ev.mods.ctrl || ev.mods.cmd);
-
-    Some(KeyCombo {
-        key,
-        cmd,
-        ctrl,
-        alt: ev.mods.alt,
-        shift: ev.mods.shift,
-    })
+    pane_view::type_in_focused_terminal(ui, ev, tx)
 }
 
 fn seed_demo_scene(ui: &mut UiState) {
@@ -499,6 +429,31 @@ fn seed_report_scene(ui: &mut UiState) {
     ui.open_report_modal(ReportKind::Bug);
 }
 
+/// The Move dialog, over a sidebar with rows marked.
+fn seed_move_scene(ui: &mut UiState) {
+    ui.seed_demo_state();
+    ui.enter_sidebar();
+    for id in ui.listed_sessions().into_iter().take(2) {
+        ui.toggle_sidebar_mark(&id);
+    }
+    ui.ask_move(ui.action_targets());
+}
+
+/// The sidebar with the keyboard, rows marked, and a session's menu open.
+fn seed_sidebar_scene(ui: &mut UiState) {
+    ui.seed_demo_state();
+    ui.enter_sidebar();
+    let ids = ui.listed_sessions();
+    for id in ids.iter().take(2) {
+        ui.toggle_sidebar_mark(id);
+    }
+    if let Some(last) = ids.last() {
+        ui.set_sidebar_cursor(last.clone());
+        let target = context_menu::ContextMenuTarget::Session(last.clone());
+        ui.open_context_menu(target, 180.0, 700.0);
+    }
+}
+
 type SceneEntry = (&'static str, fn(&mut UiState));
 
 static SCENES: &[SceneEntry] = &[
@@ -518,6 +473,8 @@ static SCENES: &[SceneEntry] = &[
     ("onboarding", seed_onboarding_scene),
     ("release-notes", seed_release_notes_scene),
     ("report", seed_report_scene),
+    ("move", seed_move_scene),
+    ("sidebar", seed_sidebar_scene),
 ];
 
 fn main() {

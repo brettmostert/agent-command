@@ -1,0 +1,558 @@
+//! Drives the window with keys, clicks and drags, to test what the sidebar does.
+#![allow(clippy::expect_used)]
+
+use acmd_core::{ActiveOverlay, KeyAction};
+use acmd_wire::{Group, Session, Snapshot, Workspace};
+use rune::{Env, Key, KeyEvent, KeyPlatform, Mods, Runtime};
+use serde_json::{Value, json};
+
+use crate::state::UiState;
+use crate::terminal_host::TypedInput;
+
+struct Window {
+    rt: Runtime<UiState>,
+}
+
+fn session(id: &str, group: Option<&str>) -> Session {
+    Session {
+        id: id.to_string(),
+        name: id.to_string(),
+        status: "idle".to_string(),
+        harness_kind: "claude".to_string(),
+        group_id: group.map(str::to_string),
+        workspace_id: Some("w1".to_string()),
+        created_at: Some(format!("2026-12-01T00:00:{:02}Z", id.len())),
+        ..Session::default()
+    }
+}
+
+fn group(id: &str, order: i64) -> Group {
+    Group {
+        id: id.to_string(),
+        name: id.to_string(),
+        kind: "group".to_string(),
+        order: Some(order),
+        workspace_id: Some("w1".to_string()),
+        ..Group::default()
+    }
+}
+
+/// Group api holds a and bb, group web holds ccc, and dddd is in no group.
+fn snapshot() -> Snapshot {
+    Snapshot {
+        workspaces: Some(vec![Workspace {
+            id: "w1".to_string(),
+            name: "Work".to_string(),
+            default: Some(true),
+            ..Workspace::default()
+        }]),
+        groups: vec![group("api", 1), group("web", 2)],
+        sessions: vec![
+            session("a", Some("api")),
+            session("bb", Some("api")),
+            session("ccc", Some("web")),
+            session("dddd", None),
+        ],
+        ..Snapshot::default()
+    }
+}
+
+impl Window {
+    fn new(snap: Snapshot) -> Self {
+        let mut ui = UiState::new(None, None, None);
+        ui.demo_mode = true;
+        ui.app.sidebar.sort_ascending = true;
+        ui.app.snapshot = Some(snap);
+        ui.select_session("a");
+        let mut rt = Runtime::new(ui, crate::view, (1200.0, 760.0), Env::new(true, 1.0));
+        rt.set_key_platform(KeyPlatform::Mac);
+        rt.on_key = Some(crate::handle_global_key);
+        let mut w = Self { rt };
+        w.frame();
+        w
+    }
+
+    fn frame(&mut self) {
+        self.rt.settle_all();
+        self.rt.frame(1.0 / 60.0);
+        self.rt.frame(1.0 / 60.0);
+    }
+
+    fn press(&mut self, key: Key, mods: Mods) {
+        self.rt.key(KeyEvent { key, mods });
+        self.frame();
+    }
+
+    /// Presses an action's shortcut, which differs between platforms.
+    fn shortcut(&mut self, action: KeyAction) {
+        let combo = self.rt.state.app.keymap.bindings_for(action)[0].clone();
+        let letter = combo.key.chars().next().expect("it has a key");
+        let mods = Mods {
+            cmd: combo.cmd || combo.ctrl,
+            shift: combo.shift,
+            alt: combo.alt,
+            ..Mods::NONE
+        };
+        self.press(Key::Command(letter), mods);
+    }
+
+    fn keys(&mut self, keys: &str) {
+        for c in keys.chars() {
+            self.press(Key::Text(c.to_string()), Mods::NONE);
+        }
+    }
+
+    fn focus_sidebar(&mut self) {
+        self.shortcut(KeyAction::FocusSidebar);
+    }
+
+    fn click(&mut self, key: &str) {
+        self.rt.click(key);
+        self.frame();
+    }
+
+    fn at(&self, key: &str) -> (f32, f32) {
+        self.rt.find(key).expect("the row is showing")
+    }
+
+    fn rect(&self, key: &str) -> [f32; 4] {
+        self.rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .expect("it's showing")
+            .rect
+    }
+
+    fn drag(&mut self, from: &str, to: &str) {
+        let (from, to) = (self.at(from), self.at(to));
+        self.rt.pointer_move(from.0, from.1);
+        self.rt.pointer_down(from.0, from.1);
+        for step in 1..=8 {
+            let part = step as f32 / 8.0;
+            self.rt.pointer_move(
+                from.0 + (to.0 - from.0) * part,
+                from.1 + (to.1 - from.1) * part,
+            );
+            self.rt.frame(1.0 / 60.0);
+        }
+        self.rt.pointer_up(to.0, to.1);
+        self.frame();
+    }
+
+    fn right_click(&mut self, key: &str) {
+        let (x, y) = self.at(key);
+        self.rt.secondary_down(x, y);
+        self.rt.secondary_up(x, y);
+        self.frame();
+    }
+
+    fn cursor(&self) -> Option<&str> {
+        self.rt.state.sidebar_cursor.as_deref()
+    }
+
+    fn shown(&self) -> Option<&str> {
+        self.rt.state.focused_session_id()
+    }
+
+    fn sent(&mut self) -> Vec<(&'static str, Value)> {
+        std::mem::take(&mut self.rt.state.sent_ops)
+    }
+
+    fn terminal(&mut self, id: &str) -> TypedInput {
+        let typed = self.rt.state.terminals.attach_for_test(id);
+        self.frame();
+        typed
+    }
+}
+
+#[test]
+fn the_cursor_goes_up_and_down_and_only_return_shows_a_session() {
+    let mut w = Window::new(snapshot());
+    w.focus_sidebar();
+    assert_eq!(w.cursor(), Some("a"));
+
+    w.press(Key::Down, Mods::NONE);
+    assert_eq!(w.cursor(), Some("bb"));
+    assert_eq!(w.shown(), Some("a"), "moving the cursor shows nothing");
+    w.keys("jj");
+    assert_eq!(w.cursor(), Some("ccc"));
+    w.press(Key::Enter, Mods::NONE);
+    assert_eq!(w.shown(), Some("ccc"));
+    assert!(w.rt.state.sidebar_focused, "you can keep going");
+
+    w.press(Key::Up, Mods::NONE);
+    assert_eq!(w.cursor(), Some("group:web"));
+    for _ in 0..9 {
+        w.press(Key::Up, Mods::NONE);
+    }
+    assert_eq!(w.cursor(), Some("group:api"), "it stops at the top");
+
+    w.press(Key::Escape, Mods::NONE);
+    assert!(!w.rt.state.sidebar_focused);
+}
+
+#[test]
+fn groups_collapse_and_expand_from_the_keyboard() {
+    let mut w = Window::new(snapshot());
+    w.focus_sidebar();
+    w.press(Key::Up, Mods::NONE);
+    w.press(Key::Left, Mods::NONE);
+    assert_eq!(w.rt.find("sess-a"), None);
+    w.press(Key::Down, Mods::NONE);
+    assert_eq!(w.cursor(), Some("group:web"), "it passes what's hidden");
+    w.press(Key::Up, Mods::NONE);
+    w.press(Key::Right, Mods::NONE);
+    assert!(w.rt.find("sess-a").is_some());
+    w.press(Key::Enter, Mods::NONE);
+    assert_eq!(w.rt.find("sess-a"), None);
+}
+
+#[test]
+fn numbers_count_down_the_sidebar() {
+    let mut w = Window::new(snapshot());
+    w.shortcut(KeyAction::Session3);
+    assert_eq!(w.shown(), Some("ccc"));
+    w.focus_sidebar();
+    w.keys("2");
+    assert_eq!(w.shown(), Some("bb"));
+}
+
+#[test]
+fn typing_goes_to_the_terminal_after_a_row_is_clicked() {
+    let mut w = Window::new(snapshot());
+    let (a, bb) = (w.terminal("a"), w.terminal("bb"));
+    w.keys("hi");
+    assert_eq!(a.take(), "hi");
+
+    w.click("sess-bb");
+    w.keys("ls");
+    w.press(Key::Enter, Mods::NONE);
+    assert_eq!((a.take(), bb.take()), (String::new(), "ls\r".to_string()));
+
+    w.focus_sidebar();
+    w.keys("qz");
+    assert_eq!(bb.take(), "", "the sidebar has the keyboard");
+    w.press(Key::Escape, Mods::NONE);
+    w.keys("ok");
+    assert_eq!(bb.take(), "ok");
+}
+
+#[test]
+fn marked_rows_are_archived_together_after_a_yes() {
+    let mut w = Window::new(snapshot());
+    w.focus_sidebar();
+    w.keys("xjxx");
+    w.keys("x");
+    assert_eq!(w.rt.state.sidebar_marked.len(), 2);
+    assert!(w.rt.find("sidebar-marks").is_some());
+
+    w.click("marks-archive");
+    assert!(w.sent().is_empty());
+    w.press(Key::Enter, Mods::NONE);
+    assert_eq!(
+        w.sent(),
+        [(
+            "session.archive",
+            json!({ "targets": [{ "id": "a" }, { "id": "bb" }] })
+        )]
+    );
+    assert!(w.rt.state.sidebar_marked.is_empty());
+    assert_eq!(
+        w.cursor(),
+        Some("group:web"),
+        "it goes to the next row left"
+    );
+}
+
+#[test]
+fn escape_clears_marks_before_it_leaves_the_sidebar() {
+    let mut w = Window::new(snapshot());
+    w.focus_sidebar();
+    w.keys("x");
+    w.press(Key::Escape, Mods::NONE);
+    assert!(w.rt.state.sidebar_marked.is_empty());
+    assert!(w.rt.state.sidebar_focused);
+    w.press(Key::Escape, Mods::NONE);
+    assert!(!w.rt.state.sidebar_focused);
+}
+
+#[test]
+fn right_click_move_opens_a_dialog_that_moves_the_session() {
+    let mut w = Window::new(snapshot());
+    w.right_click("sess-a");
+    w.click("ctx-move");
+    assert!(matches!(w.rt.state.app.overlay, ActiveOverlay::Move(_)));
+    w.keys("web");
+    w.press(Key::Enter, Mods::NONE);
+    assert_eq!(
+        w.sent(),
+        [(
+            "session.move",
+            json!({ "targets": [{ "id": "a" }], "group_id": "web" })
+        )]
+    );
+    assert_eq!(w.rt.state.app.overlay, ActiveOverlay::None);
+}
+
+#[test]
+fn a_new_group_from_the_move_dialog_takes_what_was_moving() {
+    let mut w = Window::new(snapshot());
+    w.focus_sidebar();
+    w.keys("xjx");
+    w.keys("m");
+    w.press(Key::Up, Mods::NONE);
+    w.press(Key::Up, Mods::NONE);
+    w.press(Key::Enter, Mods::NONE);
+    w.keys("ops");
+    w.press(Key::Enter, Mods::NONE);
+    let sent = w.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        (sent[0].0, &sent[0].1["text"]),
+        ("group.create", &json!("ops"))
+    );
+
+    // The daemon's answer.
+    let picked = acmd_core::Picked::from_cursor_ids(["a", "bb"]);
+    w.rt.state.move_into_new_group(picked, group("ops", 3));
+    assert_eq!(
+        w.sent(),
+        [(
+            "session.move",
+            json!({ "targets": [{ "id": "a" }, { "id": "bb" }], "group_id": "ops" })
+        )]
+    );
+}
+
+#[test]
+fn rows_are_dragged_into_groups_and_groups_past_each_other() {
+    let mut w = Window::new(snapshot());
+    w.drag("sess-a", "grp-web");
+    w.drag("grp-web", "grp-api");
+    w.drag("sess-bb", "sess-dddd");
+    assert_eq!(
+        w.sent(),
+        [
+            (
+                "session.move",
+                json!({ "targets": [{ "id": "a" }], "group_id": "web" })
+            ),
+            ("group.move", json!({ "group_id": "web", "before": "api" })),
+            (
+                "session.move",
+                json!({ "targets": [{ "id": "bb" }], "workspace_id": "w1" })
+            ),
+        ]
+    );
+    assert_eq!(w.rt.state.drop_over, None);
+}
+
+#[test]
+fn a_click_selects_a_group_and_its_arrow_collapses_it() {
+    let mut w = Window::new(snapshot());
+    w.click("grp-web");
+    assert_eq!(w.rt.state.selected_group.as_deref(), Some("web"));
+    assert!(w.rt.find("sess-ccc").is_some());
+    w.click("grp-arrow-web");
+    assert_eq!(w.rt.find("sess-ccc"), None);
+}
+
+#[test]
+fn focus_mode_uses_the_selected_group_and_leaves_again() {
+    let mut w = Window::new(snapshot());
+    w.click("grp-web");
+    w.click("btn-focus-mode");
+    assert_eq!(w.rt.find("sess-a"), None);
+    assert!(w.rt.find("sess-ccc").is_some());
+    w.click("btn-focus-mode");
+    assert!(w.rt.find("sess-a").is_some());
+}
+
+#[test]
+fn return_again_resumes_a_stopped_session() {
+    let mut snap = snapshot();
+    snap.sessions[1].status = "paused".to_string();
+    let mut w = Window::new(snap);
+    w.focus_sidebar();
+    w.press(Key::Down, Mods::NONE);
+    w.press(Key::Enter, Mods::NONE);
+    assert_eq!(w.shown(), Some("bb"));
+    assert!(w.sent().is_empty());
+    w.press(Key::Enter, Mods::NONE);
+    assert_eq!(
+        w.sent(),
+        [("resume", json!({ "targets": [{ "id": "bb" }] }))]
+    );
+}
+
+#[test]
+fn a_menu_opens_at_the_pointer_and_stays_in_the_window() {
+    let mut w = Window::new(snapshot());
+    let (x, y) = w.at("sess-a");
+    w.right_click("sess-a");
+    let [left, top, ..] = w.rect("sidebar-context-menu");
+    assert!((left - x).abs() < 1.0 && (top - y).abs() < 1.0);
+
+    w.rt.state.open_context_menu(
+        crate::context_menu::ContextMenuTarget::Session("a".to_string()),
+        1190.0,
+        750.0,
+    );
+    w.frame();
+    let [left, top, width, height] = w.rect("sidebar-context-menu");
+    assert!(left + width <= 1200.0 && top + height <= 760.0);
+    assert!(top > 200.0, "it's as near the pointer as it fits");
+}
+
+#[test]
+fn status_bar_popovers_open_over_what_was_clicked() {
+    let mut w = Window::new(snapshot());
+    w.rt.state.status_warnings_open = true;
+    w.frame();
+    let card = |w: &Window, scrim: &str| {
+        let info = w.rt.elements();
+        let at = info
+            .iter()
+            .position(|e| e.key.as_deref() == Some(scrim))
+            .expect("it's open");
+        info[at + 1].rect
+    };
+    let [left, top, _, height] = card(&w, "warnings-popover-scrim");
+    assert!(
+        left < 20.0 && top + height > 700.0,
+        "above the warnings, at the left"
+    );
+
+    w.rt.state.status_warnings_open = false;
+    w.rt.state.status_popup_menu_open = true;
+    w.frame();
+    let [left, top, width, height] = card(&w, "popup-menu-scrim");
+    assert!(
+        left + width > 1000.0 && top + height > 700.0,
+        "above the bell, at the right"
+    );
+}
+
+#[test]
+fn shortcuts_for_the_panes_wait_until_nothing_covers_them() {
+    let mut w = Window::new(snapshot());
+    w.rt.state.open_inbox();
+    w.frame();
+    w.shortcut(KeyAction::ClosePane);
+    assert_eq!(w.rt.state.app.overlay, ActiveOverlay::None);
+    assert_eq!(w.shown(), Some("a"), "it closed the Inbox, not the pane");
+}
+
+#[test]
+fn an_unseen_session_and_an_archived_one_are_sent_as_targets() {
+    let mut snap = snapshot();
+    snap.sessions[1].host = Some("studio".to_string());
+    let mut ui = Window::new(snap).rt.state;
+    ui.sent_ops.clear();
+    ui.mark_session_seen("bb");
+    ui.unarchive_session("bb");
+    let target = json!({ "targets": [{ "id": "bb", "host": "studio" }] });
+    assert_eq!(
+        ui.sent_ops,
+        [
+            ("session.seen", target.clone()),
+            ("session.unarchive", target)
+        ]
+    );
+}
+
+#[test]
+fn a_search_box_has_the_keyboard_as_soon_as_it_opens_and_gives_it_back() {
+    let mut w = Window::new(snapshot());
+    let a = w.terminal("a");
+    w.rt.state.open_command_palette();
+    w.frame();
+    w.keys("ccc");
+    w.press(Key::Escape, Mods::NONE);
+    w.keys("ls");
+    assert_eq!(a.take(), "ls");
+
+    w.rt.state.open_command_palette();
+    w.frame();
+    w.keys("ccc");
+    w.press(Key::Enter, Mods::NONE);
+    assert_eq!(w.shown(), Some("ccc"));
+}
+
+#[test]
+fn inbox_keys_work_on_the_list_and_never_on_a_reply_being_typed() {
+    let mut snap = snapshot();
+    let item = |id: i64, session: &str| acmd_wire::InboxItem {
+        id,
+        session_id: session.to_string(),
+        kind: "done".to_string(),
+        ..acmd_wire::InboxItem::default()
+    };
+    snap.inbox = Some(vec![item(1, "a"), item(2, "bb")]);
+    let mut w = Window::new(snap);
+    w.rt.state.open_inbox();
+    w.frame();
+    let first = w.rt.state.app.inbox.selected_id;
+    w.keys("j");
+    let second = w.rt.state.app.inbox.selected_id;
+    assert_ne!(first, second);
+
+    w.keys("rdud");
+    assert_eq!(w.rt.state.inbox_reply_edit.text, "dud");
+    assert!(w.sent().is_empty());
+    w.press(Key::Escape, Mods::NONE);
+    assert_eq!(w.rt.state.app.overlay, ActiveOverlay::Inbox);
+
+    w.keys("d");
+    assert_eq!(
+        w.sent(),
+        [(
+            "inbox.dismiss",
+            json!({ "items": [{ "id": second.expect("one is selected") }] })
+        )]
+    );
+}
+
+#[test]
+fn the_status_bar_works_under_the_inbox() {
+    let mut w = Window::new(snapshot());
+    w.rt.state.open_inbox();
+    w.frame();
+    w.click("status-inbox-stacked");
+    assert_eq!(w.rt.state.app.inbox.layout, acmd_core::InboxLayout::Stacked);
+    w.click("status-inbox-cols");
+    assert_eq!(w.rt.state.app.inbox.layout, acmd_core::InboxLayout::Columns);
+}
+
+#[test]
+fn scheduled_keys_work_on_the_list_and_not_while_typing() {
+    let mut snap = snapshot();
+    let job = |id: &str| acmd_wire::Job {
+        id: id.to_string(),
+        name: id.to_string(),
+        ..acmd_wire::Job::default()
+    };
+    snap.jobs = Some(vec![job("one"), job("two")]);
+    let mut w = Window::new(snap);
+    w.rt.state.open_scheduled_jobs();
+    w.frame();
+    w.keys("jjp");
+    assert_eq!(
+        w.sent(),
+        [("job.pause", json!({ "id": "two", "paused": true }))]
+    );
+
+    w.keys("erpn");
+    assert!(w.rt.state.job_name_edit.text.contains("rpn"));
+    assert!(w.sent().is_empty(), "it was typed in the name");
+    w.press(Key::Escape, Mods::NONE);
+    assert_eq!(w.rt.state.app.overlay, ActiveOverlay::Scheduled);
+
+    w.keys("kr");
+    assert_eq!(w.sent(), [("job.run", json!({ "id": "one" }))]);
+    w.press(Key::Backspace, Mods::NONE);
+    assert!(w.sent().is_empty(), "deleting asks first");
+    w.press(Key::Enter, Mods::NONE);
+    assert_eq!(w.sent(), [("job.delete", json!({ "id": "one" }))]);
+}

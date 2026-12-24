@@ -98,27 +98,105 @@ impl Default for SidebarOptions {
 }
 
 impl SidebarOptions {
-    /// Toggles Focus mode for `group_key`: collapses all other groups, restoring previous
-    /// collapse state when leaving Focus mode.
-    pub fn toggle_focus_group(&mut self, group_key: &str, all_group_keys: &[String]) {
+    /// Focuses a group, or leaves focus when it's the focused one. The other
+    /// groups collapse, but the group it's in and the groups inside it stay
+    /// open. Leaving brings back what was collapsed before.
+    pub fn toggle_focus_group(&mut self, group_key: &str, groups: &[Group]) {
         if self.focused_group.as_deref() == Some(group_key) {
-            self.focused_group = None;
-            if let Some(prev) = self.saved_collapsed_groups.take() {
-                self.collapsed_groups = prev;
-            }
+            self.leave_focus();
             return;
         }
         if self.saved_collapsed_groups.is_none() {
             self.saved_collapsed_groups = Some(self.collapsed_groups.clone());
         }
         self.focused_group = Some(group_key.to_string());
-        self.collapsed_groups.clear();
-        for k in all_group_keys {
-            if k != group_key {
-                self.collapsed_groups.insert(k.clone());
-            }
+        self.view = SidebarViewMode::Groups;
+        let key = |g: &Group| entity_key(g.host.as_deref(), &g.id);
+        let parent = |g: &Group| {
+            g.parent
+                .as_deref()
+                .filter(|p| !p.is_empty())
+                .map(|p| entity_key(g.host.as_deref(), p))
+        };
+        let around = groups.iter().find(|g| key(g) == group_key).and_then(parent);
+        self.collapsed_groups = groups
+            .iter()
+            .filter(|g| {
+                let k = key(g);
+                k != group_key
+                    && Some(&k) != around.as_ref()
+                    && parent(g).as_deref() != Some(group_key)
+            })
+            .map(key)
+            .collect();
+    }
+
+    /// Leaves Focus mode, bringing back what was collapsed before.
+    pub fn leave_focus(&mut self) {
+        self.focused_group = None;
+        if let Some(before) = self.saved_collapsed_groups.take() {
+            self.collapsed_groups = before;
         }
     }
+}
+
+/// The sidebar cursor's id for a group's header. A session's is its own id.
+#[must_use]
+pub fn group_cursor_id(key: &str) -> String {
+    format!("group:{key}")
+}
+
+/// The key of the group whose header has this cursor id, if it's a header's.
+#[must_use]
+pub fn cursor_group_key(id: &str) -> Option<&str> {
+    id.strip_prefix("group:")
+}
+
+/// What the sidebar's cursor stops on: group headers and live sessions, from
+/// the top. It passes by workspace headers and the archive.
+#[must_use]
+pub fn cursor_ids(rows: &[SidebarRow]) -> Vec<String> {
+    rows.iter()
+        .filter_map(|row| match row {
+            SidebarRow::GroupHeader { key, .. } => Some(group_cursor_id(key)),
+            SidebarRow::Session {
+                id,
+                archived: false,
+                ..
+            } => Some(id.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The live sessions the sidebar lists, from the top: what 1 to 9 count.
+#[must_use]
+pub fn listed_session_ids(rows: &[SidebarRow]) -> Vec<String> {
+    cursor_ids(rows)
+        .into_iter()
+        .filter(|id| cursor_group_key(id).is_none())
+        .collect()
+}
+
+/// The sessions that need you, as the daemon ranks them: the most urgent first,
+/// then the one waiting longest. What the sidebar filters out counts too.
+#[must_use]
+pub fn attention_ids(snap: &Snapshot) -> Vec<String> {
+    let mut need: Vec<(i64, &str, &str)> = snap
+        .sessions
+        .iter()
+        .filter(|s| s.archived_at.is_none())
+        .filter_map(|s| {
+            let a = s.attention.as_ref()?;
+            Some((
+                a.rank,
+                a.since.as_deref().unwrap_or_default(),
+                s.id.as_str(),
+            ))
+        })
+        .collect();
+    need.sort_unstable();
+    need.into_iter().map(|(_, _, id)| id.to_string()).collect()
 }
 
 /// Visual set connector for a session row belonging to a multi-pane set.
@@ -758,7 +836,9 @@ fn group_in_workspace(g: &Group, ws: &Workspace) -> bool {
     }
 }
 
-fn entity_key(host: Option<&str>, id: &str) -> String {
+/// A group's or workspace's key: `host/id`, or `id` on this machine.
+#[must_use]
+pub fn entity_key(host: Option<&str>, id: &str) -> String {
     match host {
         Some(h) if !h.is_empty() => format!("{h}/{id}"),
         _ => id.to_string(),
@@ -901,18 +981,31 @@ mod tests {
     fn focus_mode_collapses_other_groups_and_restores_previous() {
         let mut opts = SidebarOptions::default();
         opts.collapsed_groups.insert("g3".to_string());
-        let all = vec!["g1".to_string(), "g2".to_string(), "g3".to_string()];
+        let group = |id: &str, parent: Option<&str>| Group {
+            id: id.to_string(),
+            parent: parent.map(str::to_string),
+            ..Default::default()
+        };
+        let all = [
+            group("g1", Some("g2")),
+            group("g2", None),
+            group("g3", None),
+            group("g4", None),
+            group("in-g1", Some("g1")),
+        ];
 
         opts.toggle_focus_group("g1", &all);
         assert_eq!(opts.focused_group.as_deref(), Some("g1"));
         assert!(!opts.collapsed_groups.contains("g1"));
-        assert!(opts.collapsed_groups.contains("g2"));
+        assert!(!opts.collapsed_groups.contains("g2"), "it's around g1");
+        assert!(!opts.collapsed_groups.contains("in-g1"));
         assert!(opts.collapsed_groups.contains("g3"));
+        assert!(opts.collapsed_groups.contains("g4"));
 
         // Leaving Focus mode restores only g3 collapsed.
         opts.toggle_focus_group("g1", &all);
         assert!(opts.focused_group.is_none());
-        assert!(!opts.collapsed_groups.contains("g2"));
+        assert!(!opts.collapsed_groups.contains("g4"));
         assert!(opts.collapsed_groups.contains("g3"));
     }
 

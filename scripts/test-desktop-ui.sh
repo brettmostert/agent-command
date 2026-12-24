@@ -46,6 +46,8 @@ scenes = [
     ("onboarding", ["Agent Command"]),
     ("release-notes", ["Release Notes"]),
     ("report", ["Report"]),
+    ("move", ["Move", "New Group"]),
+    ("sidebar", ["marked", "Archive"]),
 ]
 
 failed = []

@@ -1,39 +1,25 @@
 //! Right-click sidebar context menus and Group / Folder / Workspace CRUD dialogs.
 
-use acmd_core::{ConfirmDialog, PaletteCommand};
+use acmd_core::{
+    ConfirmDialog, KeyAction, PaletteCommand, Picked, destinations, entity_key, is_agent_session,
+    session_title, step_group, step_workspace,
+};
+use acmd_wire::{Group, Session, Workspace};
 use rune::tok::TextStyle;
-use rune::{Color, Cursor, El, col, el, row, spacer, text, text_input};
+use rune::{Color, Cursor, El, ScrollSpec, col, el, row, spacer, text, text_input};
 
+use crate::sidebar_actions::is_stopped;
 use crate::state::UiState;
 
-/// Target entity for the floating sidebar context menu.
+/// What the open context menu is for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ContextMenuTarget {
-    Session {
-        id: String,
-        name: String,
-        cwd: String,
-        host: Option<String>,
-        archived: bool,
-        in_set: bool,
-        is_agent: bool,
-    },
-    Group {
-        id: String,
-        name: String,
-        host: Option<String>,
-        is_folder: bool,
-        path: Option<String>,
-        color: Option<String>,
-    },
-    Workspace {
-        id: String,
-        name: String,
-        host: Option<String>,
-        path: Option<String>,
-        description: Option<String>,
-        is_default: bool,
-    },
+    /// A session, by id.
+    Session(String),
+    /// A group, by key.
+    Group(String),
+    /// A workspace, by key.
+    Workspace(String),
 }
 
 /// Open right-click context menu positioned in window coordinates.
@@ -71,304 +57,490 @@ const GROUP_COLOR_SWATCHES: [(&str, u8, u8, u8); 8] = [
     ("fixed-pink", 245, 189, 230),
 ];
 
-/// Builds the floating right-click context menu anchored at `(x, y)`.
+type MenuAction = Box<dyn Fn(&mut UiState)>;
+
+enum MenuRow {
+    Item {
+        key: String,
+        label: String,
+        danger: bool,
+        run: MenuAction,
+    },
+    Line,
+}
+
+/// A menu's rows, from the top.
+#[derive(Default)]
+struct Menu(Vec<MenuRow>);
+
+impl Menu {
+    fn item(&mut self, key: &str, label: impl Into<String>, run: impl Fn(&mut UiState) + 'static) {
+        self.0.push(MenuRow::Item {
+            key: format!("ctx-{key}"),
+            label: label.into(),
+            danger: false,
+            run: Box::new(run),
+        });
+    }
+
+    fn danger(
+        &mut self,
+        key: &str,
+        label: impl Into<String>,
+        run: impl Fn(&mut UiState) + 'static,
+    ) {
+        self.item(key, label, run);
+        if let Some(MenuRow::Item { danger, .. }) = self.0.last_mut() {
+            *danger = true;
+        }
+    }
+
+    /// Runs a command of the palette.
+    fn command(&mut self, key: &str, label: impl Into<String>, command: PaletteCommand) {
+        self.item(key, label, move |ui| {
+            ui.execute_palette_command(command.clone());
+        });
+    }
+
+    fn line(&mut self) {
+        if !matches!(self.0.last(), None | Some(MenuRow::Line)) {
+            self.0.push(MenuRow::Line);
+        }
+    }
+
+    fn height(&self) -> f32 {
+        let rows: f32 = self
+            .0
+            .iter()
+            .map(|r| match r {
+                MenuRow::Item { .. } => ITEM_HEIGHT,
+                MenuRow::Line => LINE_HEIGHT,
+            })
+            .sum();
+        rows + 12.0
+    }
+}
+
+const MENU_WIDTH: f32 = 232.0;
+const ITEM_HEIGHT: f32 = 25.0;
+const LINE_HEIGHT: f32 = 7.0;
+const MENU_MARGIN: f32 = 8.0;
+
+/// Where a menu's edge goes so all of it is in the window.
+fn menu_edge(at: f32, size: f32, window: f32) -> f32 {
+    at.min(window - size - MENU_MARGIN).max(MENU_MARGIN)
+}
+
+/// Whether the daemon says a session can do something. An older one says nothing.
+fn can(s: &Session, what: &str) -> bool {
+    s.capabilities
+        .as_ref()
+        .is_none_or(|c| c.iter().any(|c| c == what))
+}
+
+/// What applies to everything marked, for a menu opened on a marked row.
+fn marked_menu(state: &UiState, picked: Picked) -> Menu {
+    let mut menu = Menu::default();
+    let what = state
+        .app
+        .snapshot
+        .as_ref()
+        .map(|s| picked.describe(s))
+        .unwrap_or_default();
+    let p = picked.clone();
+    menu.item("move", format!("Move {what}…"), move |ui| {
+        ui.ask_move(p.clone())
+    });
+    if picked.sessions.len() > 1 {
+        let ids = picked.sessions.clone();
+        menu.item("side", "Show Side by Side", move |ui| {
+            ui.show_side_by_side(&ids)
+        });
+    }
+    if picked.groups.is_empty() {
+        let p = picked.clone();
+        menu.item("rename", format!("Rename {what}…"), move |ui| {
+            ui.ask_rename(p.clone())
+        });
+    }
+    let p = picked.clone();
+    menu.item("mute", "Mute or Unmute", move |ui| ui.toggle_mute(&p));
+    menu.item("unmark", "Clear Marks", |ui| ui.sidebar_marked.clear());
+    menu.line();
+    menu.danger("archive", format!("Archive {what}…"), move |ui| {
+        ui.ask_archive(picked.clone())
+    });
+    menu
+}
+
+fn archived_session_menu(s: &Session) -> Menu {
+    let mut menu = Menu::default();
+    if can(s, "transcript") {
+        menu.command(
+            "transcript",
+            "View Transcript",
+            PaletteCommand::OpenTranscript(s.id.clone()),
+        );
+    }
+    if can(s, "unarchive") {
+        let id = s.id.clone();
+        menu.item("unarchive", "Unarchive", move |ui| {
+            ui.unarchive_session(&id)
+        });
+    }
+    if can(s, "purge") {
+        let (id, name) = (s.id.clone(), session_title(s));
+        menu.line();
+        menu.danger("purge", "Delete…", move |ui| {
+            ui.open_confirm_dialog(ConfirmDialog::PurgeSession {
+                id: id.clone(),
+                name: name.clone(),
+            });
+        });
+    }
+    menu
+}
+
+fn session_menu(state: &UiState, s: &Session) -> Menu {
+    let picked = state.row_targets(&s.id);
+    if picked.len() > 1 {
+        return marked_menu(state, picked);
+    }
+    if s.archived_at.is_some() {
+        return archived_session_menu(s);
+    }
+    let id = || s.id.clone();
+    let local = s.host.as_deref().unwrap_or_default().is_empty();
+    let mut menu = Menu::default();
+    if is_stopped(&s.status) && can(s, "resume") {
+        let id = id();
+        menu.item("resume", "Resume", move |ui| ui.open_session_row(&id));
+        menu.line();
+    }
+    if state.app.panes.is_side_by_side() {
+        menu.item("leave-side", "Leave Side by Side", |ui| {
+            ui.execute_action(KeyAction::SideBySide);
+        });
+    }
+    menu.command("rename", "Rename…", PaletteCommand::RenameSession(id()));
+    if state
+        .app
+        .snapshot
+        .as_ref()
+        .is_some_and(|snap| !destinations(snap, &picked).is_empty())
+    {
+        menu.command("move", "Move…", PaletteCommand::OpenMove(id()));
+    }
+    if state.app.panes.set_id_of(&s.id).is_some() {
+        menu.command(
+            "move-out",
+            "Move Out of Set",
+            PaletteCommand::MoveOutOfSet(id()),
+        );
+    }
+    let muted = state.app.is_session_muted(&s.id);
+    menu.command(
+        "mute",
+        if muted { "Unmute" } else { "Mute" },
+        PaletteCommand::ToggleSessionMute(id()),
+    );
+    menu.line();
+    menu.command("inbox", "Inbox", PaletteCommand::InboxForSession(id()));
+    if can(s, "diff") {
+        let id = id();
+        menu.item("changes", "View Changes", move |ui| {
+            ui.select_session(&id);
+            ui.execute_palette_command(PaletteCommand::OpenChanges);
+        });
+    }
+    if can(s, "transcript") && is_agent_session(s) {
+        menu.command(
+            "transcript",
+            "View Transcript",
+            PaletteCommand::OpenTranscript(id()),
+        );
+    }
+    if local {
+        menu.command(
+            "editor",
+            "Open in Editor",
+            PaletteCommand::OpenInEditor(id()),
+        );
+    }
+    if is_agent_session(s) {
+        menu.command("takeover", "Take Over…", PaletteCommand::TakeOverInto(id()));
+    }
+    if can(s, "set_remote") && s.capabilities.is_some() {
+        let on = !s.remote.unwrap_or(false);
+        menu.command(
+            "remote",
+            if on {
+                "Turn Remote On"
+            } else {
+                "Turn Remote Off"
+            },
+            PaletteCommand::SetSessionRemote { id: id(), on },
+        );
+    }
+    menu.line();
+    let mut copy = |key: &str, label: &str, value: Option<&str>| {
+        if let Some(value) = value.filter(|v| !v.is_empty()) {
+            menu.command(
+                key,
+                format!("Copy {label}"),
+                PaletteCommand::CopyText {
+                    label: label.to_string(),
+                    text: value.to_string(),
+                },
+            );
+        }
+    };
+    copy("copy-id", "Session ID", Some(&s.id));
+    copy(
+        "copy-agent",
+        "Agent Session ID",
+        s.claude_session_id.as_deref(),
+    );
+    copy("copy-cwd", "Folder Path", Some(&s.cwd));
+    copy(
+        "copy-transcript",
+        "Transcript Path",
+        s.transcript_path.as_deref(),
+    );
+    menu.line();
+    menu.danger("archive", "Archive…", {
+        let id = id();
+        move |ui| ui.ask_archive(Picked::session(&id))
+    });
+    menu
+}
+
+fn group_menu(state: &UiState, key: &str, g: &Group) -> Menu {
+    let picked = state.row_targets(&acmd_core::group_cursor_id(key));
+    if picked.len() > 1 {
+        return marked_menu(state, picked);
+    }
+    let k = || key.to_string();
+    let snap = state.app.snapshot.as_ref();
+    let from_daemon = matches!(g.kind.as_str(), "schedule" | "fanout");
+    let mut menu = Menu::default();
+    if !from_daemon {
+        let key = k();
+        menu.item("new", "New Session Here…", move |ui| {
+            ui.selected_group = Some(key.clone());
+            ui.open_harness_picker();
+        });
+        menu.line();
+    }
+    if g.kind != "schedule" {
+        let label = if g.kind == "folder" {
+            "Edit Folder…"
+        } else {
+            "Edit Group…"
+        };
+        let key = k();
+        menu.item("edit", label, move |ui| ui.edit_group(&key));
+    }
+    if snap.is_some_and(|s| !destinations(s, &picked).is_empty()) {
+        let picked = picked.clone();
+        menu.item("move", "Move…", move |ui| ui.ask_move(picked.clone()));
+    }
+    for (name, label, up) in [("up", "Move Up", true), ("down", "Move Down", false)] {
+        if snap.is_some_and(|s| step_group(s, key, up).is_some()) {
+            let key = k();
+            menu.item(name, label, move |ui| ui.step_group(&key, up));
+        }
+    }
+    menu.line();
+    let focused = state.app.sidebar.focused_group.as_deref() == Some(key);
+    let focus_key = k();
+    menu.item(
+        "focus",
+        if focused { "Leave Focus" } else { "Focus" },
+        move |ui| {
+            ui.toggle_group_focus(&focus_key);
+        },
+    );
+    let beside = state.group_side_by_side_ids(key);
+    if beside.len() > 1 {
+        menu.item("side", "Show Side by Side", move |ui| {
+            ui.show_side_by_side(&beside)
+        });
+    }
+    let muted = state.app.prefs.muted_groups.contains(&g.id);
+    menu.item("mute", if muted { "Unmute" } else { "Mute" }, move |ui| {
+        ui.toggle_mute(&picked);
+    });
+    menu.line();
+    let archive_key = k();
+    menu.danger("archive", "Archive…", move |ui| {
+        ui.ask_archive(Picked::group(&archive_key))
+    });
+    if g.kind != "schedule" {
+        let key = k();
+        menu.danger("delete", "Delete…", move |ui| ui.ask_delete_group(&key));
+    }
+    menu
+}
+
+fn workspace_menu(state: &UiState, key: &str, w: &Workspace) -> Menu {
+    let host = w.host.clone().filter(|h| !h.is_empty());
+    let mut menu = Menu::default();
+    let ws_key = key.to_string();
+    menu.item("new", "New Session Here…", move |ui| {
+        ui.selected_group = None;
+        ui.selected_workspace = Some(ws_key.clone());
+        ui.open_harness_picker();
+    });
+    for (name, label, folder) in [
+        ("group", "New Group…", false),
+        ("folder", "New Folder…", true),
+    ] {
+        let (host, id) = (host.clone(), w.id.clone());
+        menu.item(name, label, move |ui| {
+            ui.open_group_crud_modal(None, host.clone(), Some(id.clone()), folder, "", "", "blue");
+        });
+    }
+    menu.line();
+    let shown = state.app.sidebar.workspace.as_deref() == Some(key);
+    let show = (!shown).then(|| key.to_string());
+    menu.command(
+        "only",
+        if shown {
+            "Show All Workspaces"
+        } else {
+            "Show Only This"
+        },
+        PaletteCommand::ShowWorkspace(show),
+    );
+    let snap = state.app.snapshot.as_ref();
+    for (name, label, up) in [("up", "Move Up", true), ("down", "Move Down", false)] {
+        if snap.is_some_and(|s| step_workspace(s, key, up).is_some()) {
+            let key = key.to_string();
+            menu.item(name, label, move |ui| ui.step_workspace(&key, up));
+        }
+    }
+    let edit = w.clone();
+    menu.item("edit", "Edit Workspace…", move |ui| {
+        ui.open_workspace_crud_modal(
+            Some(edit.id.clone()),
+            edit.host.clone().filter(|h| !h.is_empty()),
+            &edit.name,
+            edit.path.as_deref().unwrap_or(""),
+            edit.description.as_deref().unwrap_or(""),
+        );
+    });
+    menu.line();
+    for (i, link) in w.links.iter().flatten().enumerate() {
+        let name = link
+            .name
+            .as_deref()
+            .filter(|n| !n.is_empty())
+            .unwrap_or(&link.url);
+        let url = link.url.clone();
+        menu.item(&format!("link-{i}"), format!("Open {name}"), move |ui| {
+            ui.open_url(&url)
+        });
+    }
+    if !w.default.unwrap_or(false) {
+        let (id, name) = (w.id.clone(), w.name.clone());
+        menu.line();
+        menu.danger("archive", "Archive Workspace…", move |ui| {
+            ui.ask_archive_workspace(&id, host.clone(), &name);
+        });
+    }
+    menu
+}
+
+/// Builds the floating right-click context menu at the pointer, inside a window
+/// of the given size.
 #[must_use]
-pub fn build_context_menu(state: &UiState) -> Option<El> {
-    let menu = state.context_menu.as_ref()?;
+pub fn build_context_menu(state: &UiState, window: (f32, f32)) -> Option<El> {
+    let open = state.context_menu.as_ref()?;
+    let snap = state.app.snapshot.as_ref()?;
     let t = state.ui_theme;
+    let menu = match &open.target {
+        ContextMenuTarget::Session(id) => session_menu(state, state.session(id)?),
+        ContextMenuTarget::Group(key) => {
+            group_menu(state, key, acmd_core::moves::group(snap, key)?)
+        }
+        ContextMenuTarget::Workspace(key) => workspace_menu(
+            state,
+            key,
+            snap.workspaces
+                .iter()
+                .flatten()
+                .find(|w| entity_key(w.host.as_deref(), &w.id) == *key)?,
+        ),
+    };
+    let tallest = window.1 - 2.0 * MENU_MARGIN;
+    let left = menu_edge(open.x, MENU_WIDTH, window.0);
+    let top = menu_edge(open.y, menu.height().min(tallest), window.1);
 
     let mut card = col()
         .key("sidebar-context-menu")
         .role("menu")
         .label("Context menu")
-        .w(216.0)
+        .w(MENU_WIDTH)
+        .max_h(tallest)
         .padding(5.0)
-        .gap(2.0)
         .radius(8.0)
         .fill(t.sidebar_bg)
         .border(1.0, t.border)
         .shadow(10.0, 24.0, Color::srgba_u8(0, 0, 0, 160))
-        .on_press(|_ui: &mut UiState| {});
-
-    match &menu.target {
-        ContextMenuTarget::Session {
-            id,
-            name,
-            cwd,
-            host,
-            archived,
-            in_set,
-            is_agent,
-        } => {
-            if *archived {
-                let sid_unarch = id.clone();
-                let host_unarch = host.clone();
-                let sid_purge = id.clone();
-                let name_purge = name.clone();
-                card = card
-                    .child(ctx_item("ctx-unarchive", "Unarchive", t, move |ui| {
-                        ui.context_menu = None;
-                        let mut body = serde_json::json!({ "id": sid_unarch });
-                        if let Some(h) = host_unarch.as_deref().filter(|h| !h.is_empty()) {
-                            body["host"] = serde_json::json!(h);
-                        }
-                        ui.send_daemon_op("session.unarchive", body);
-                    }))
-                    .child(ctx_danger_item("ctx-purge", "Delete…", t, move |ui| {
-                        ui.context_menu = None;
-                        ui.open_confirm_dialog(ConfirmDialog::PurgeSession {
-                            id: sid_purge.clone(),
-                            name: name_purge.clone(),
-                        });
-                    }));
-            } else {
-                let sid_rename = id.clone();
-                let name_rename = name.clone();
-                let sid_ed = id.clone();
-                let sid_ch = id.clone();
-                let sid_tr = id.clone();
-                let sid_mute = id.clone();
-                let is_muted = state.app.is_session_muted(id);
-                let sid_copy_id = id.clone();
-                let cwd_copy = cwd.clone();
-                let sid_arch = id.clone();
-                let name_arch = name.clone();
-
-                card = card
-                    .child(ctx_item("ctx-rename", "Rename…", t, move |ui| {
-                        ui.context_menu = None;
-                        ui.open_confirm_dialog(ConfirmDialog::RenameSession {
-                            id: sid_rename.clone(),
-                            current_name: name_rename.clone(),
-                        });
-                    }))
-                    .child(ctx_item("ctx-editor", "Open in Editor", t, move |ui| {
-                        ui.context_menu = None;
-                        ui.execute_palette_command(PaletteCommand::OpenInEditor(sid_ed.clone()));
-                    }))
-                    .child(ctx_item("ctx-changes", "View Changes", t, move |ui| {
-                        ui.context_menu = None;
-                        ui.select_session(&sid_ch);
-                        ui.execute_palette_command(PaletteCommand::OpenChanges);
-                    }));
-
-                if *is_agent {
-                    card = card.child(ctx_item(
-                        "ctx-transcript",
-                        "View Transcript",
-                        t,
-                        move |ui| {
-                            ui.context_menu = None;
-                            ui.execute_palette_command(PaletteCommand::OpenTranscript(
-                                sid_tr.clone(),
-                            ));
-                        },
-                    ));
-                }
-
-                card = card
-                    .child(el().w_full().h(1.0).my(2.0).fill(t.border_subtle))
-                    .child(ctx_item(
-                        "ctx-mute",
-                        if is_muted {
-                            "Unmute Notifications"
+        .scroll(ScrollSpec::default())
+        .on_background_press(|_ui: &mut UiState| {});
+    for entry in menu.0 {
+        card = card.child(match entry {
+            MenuRow::Line => el()
+                .w_full()
+                .h(LINE_HEIGHT)
+                .py(3.0)
+                .child(el().w_full().h(1.0).fill(t.border_subtle)),
+            MenuRow::Item {
+                key,
+                label,
+                danger,
+                run,
+            } => row()
+                .key(key)
+                .role("menuitem")
+                .label(label.clone())
+                .w_full()
+                .h(ITEM_HEIGHT)
+                .px(9.0)
+                .radius(5.0)
+                .center_y()
+                .hover(if danger {
+                    t.status_error.alpha(0.18)
+                } else {
+                    t.hover
+                })
+                .cursor(Cursor::Pointer)
+                .on_press(move |ui: &mut UiState| {
+                    ui.context_menu = None;
+                    run(ui);
+                })
+                .child(
+                    text(label)
+                        .font(TextStyle::new(11.5, 500.0))
+                        .color(if danger {
+                            t.status_error
                         } else {
-                            "Mute Notifications"
-                        },
-                        t,
-                        move |ui| {
-                            ui.context_menu = None;
-                            ui.toggle_session_mute(&sid_mute);
-                        },
-                    ));
-
-                if *in_set {
-                    let sid_out = id.clone();
-                    card = card.child(ctx_item("ctx-move-out", "Move out of Set", t, move |ui| {
-                        ui.context_menu = None;
-                        ui.move_out_of_set(&sid_out);
-                    }));
-                }
-
-                card = card
-                    .child(ctx_item("ctx-copy-id", "Copy Session ID", t, move |ui| {
-                        ui.context_menu = None;
-                        ui.copy_text_with_tag("ctx-id", "Session ID", &sid_copy_id);
-                    }))
-                    .child(ctx_item("ctx-copy-cwd", "Copy Folder Path", t, move |ui| {
-                        ui.context_menu = None;
-                        ui.copy_text_with_tag("ctx-cwd", "Folder path", &cwd_copy);
-                    }))
-                    .child(el().w_full().h(1.0).my(2.0).fill(t.border_subtle))
-                    .child(ctx_danger_item("ctx-archive", "Archive…", t, move |ui| {
-                        ui.context_menu = None;
-                        ui.open_confirm_dialog(ConfirmDialog::ArchiveSession {
-                            id: sid_arch.clone(),
-                            name: name_arch.clone(),
-                        });
-                    }));
-            }
-        }
-        ContextMenuTarget::Group {
-            id,
-            name,
-            host,
-            is_folder,
-            path,
-            color,
-        } => {
-            let gid_new = id.clone();
-            let gid_edit = id.clone();
-            let name_edit = name.clone();
-            let host_edit = host.clone();
-            let path_edit = path.clone();
-            let color_edit = color.clone().unwrap_or_else(|| "blue".to_string());
-            let is_folder_val = *is_folder;
-            let gid_focus = id.clone();
-            let gid_mute = id.clone();
-            let group_muted = state.app.prefs.muted_groups.contains(id);
-            let gid_arch = id.clone();
-            let host_arch = host.clone();
-            let name_arch = name.clone();
-
-            card = card
-                .child(ctx_item(
-                    "ctx-grp-new",
-                    "New Session Here…",
-                    t,
-                    move |ui| {
-                        ui.context_menu = None;
-                        ui.selected_group_id = Some(gid_new.clone());
-                        ui.open_harness_picker();
-                    },
-                ))
-                .child(ctx_item(
-                    "ctx-grp-edit",
-                    if is_folder_val {
-                        "Edit Folder…"
-                    } else {
-                        "Edit Group…"
-                    },
-                    t,
-                    move |ui| {
-                        ui.context_menu = None;
-                        ui.open_group_crud_modal(
-                            Some(gid_edit.clone()),
-                            host_edit.clone(),
-                            None,
-                            is_folder_val,
-                            &name_edit,
-                            path_edit.as_deref().unwrap_or(""),
-                            &color_edit,
-                        );
-                    },
-                ))
-                .child(ctx_item("ctx-grp-focus", "Toggle Focus", t, move |ui| {
-                    ui.context_menu = None;
-                    ui.selected_group_id = Some(gid_focus.clone());
-                    ui.toggle_focus_mode();
-                }))
-                .child(ctx_item(
-                    "ctx-grp-mute",
-                    if group_muted {
-                        "Unmute Group"
-                    } else {
-                        "Mute Group"
-                    },
-                    t,
-                    move |ui| {
-                        ui.context_menu = None;
-                        ui.execute_palette_command(PaletteCommand::ToggleGroupMute(
-                            gid_mute.clone(),
-                        ));
-                    },
-                ))
-                .child(el().w_full().h(1.0).my(2.0).fill(t.border_subtle))
-                .child(ctx_danger_item(
-                    "ctx-grp-arch",
-                    "Archive Group…",
-                    t,
-                    move |ui| {
-                        ui.context_menu = None;
-                        ui.ask_archive_group(&gid_arch, host_arch.clone(), &name_arch);
-                    },
-                ));
-        }
-        ContextMenuTarget::Workspace {
-            id,
-            name,
-            host,
-            path,
-            description,
-            is_default,
-        } => {
-            let ws_new = id.clone();
-            let ws_grp = id.clone();
-            let host_grp = host.clone();
-            let ws_edit = id.clone();
-            let name_edit = name.clone();
-            let host_edit = host.clone();
-            let path_edit = path.clone();
-            let desc_edit = description.clone();
-
-            card = card
-                .child(ctx_item("ctx-ws-new", "New Session Here…", t, move |ui| {
-                    ui.context_menu = None;
-                    ui.selected_workspace_id = Some(ws_new.clone());
-                    ui.open_harness_picker();
-                }))
-                .child(ctx_item("ctx-ws-new-grp", "New Group…", t, move |ui| {
-                    ui.context_menu = None;
-                    ui.open_group_crud_modal(
-                        None,
-                        host_grp.clone(),
-                        Some(ws_grp.clone()),
-                        false,
-                        "",
-                        "",
-                        "blue",
-                    );
-                }))
-                .child(ctx_item("ctx-ws-edit", "Edit Workspace…", t, move |ui| {
-                    ui.context_menu = None;
-                    ui.open_workspace_crud_modal(
-                        Some(ws_edit.clone()),
-                        host_edit.clone(),
-                        &name_edit,
-                        path_edit.as_deref().unwrap_or(""),
-                        desc_edit.as_deref().unwrap_or(""),
-                    );
-                }));
-
-            if !*is_default {
-                let ws_arch = id.clone();
-                let host_arch = host.clone();
-                let name_arch = name.clone();
-                card = card
-                    .child(el().w_full().h(1.0).my(2.0).fill(t.border_subtle))
-                    .child(ctx_danger_item(
-                        "ctx-ws-arch",
-                        "Archive Workspace…",
-                        t,
-                        move |ui| {
-                            ui.context_menu = None;
-                            ui.ask_archive_workspace(&ws_arch, host_arch.clone(), &name_arch);
-                        },
-                    ));
-            }
-        }
+                            t.text_primary
+                        })
+                        .truncate(),
+                ),
+        });
     }
-
-    let left = menu.x.clamp(8.0, 960.0);
-    let top = menu.y.clamp(36.0, 440.0);
 
     Some(
         el().key("sidebar-context-scrim")
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .on_press(|ui: &mut UiState| {
+            .on_background_press(|ui: &mut UiState| {
                 ui.context_menu = None;
             })
-            .child(el().pin(Some(top), None, None, Some(left)).child(card)),
+            .child(el().pin(Some(left), Some(top), None, None).child(card)),
     )
 }
 
@@ -559,7 +731,7 @@ pub fn build_crud_modal(state: &UiState) -> Option<El> {
             ),
     );
 
-    Some(
+    Some(crate::overlays::as_modal(
         el().key("crud-modal-scrim")
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .fill(Color::srgba_u8(0, 0, 0, 120))
@@ -568,57 +740,11 @@ pub fn build_crud_modal(state: &UiState) -> Option<El> {
                 ui.crud_modal = None;
             })
             .child(card),
-    )
+    ))
 }
 
 fn field_label(label: &str, t: crate::theme::UiTheme) -> El {
     text(label)
         .font(TextStyle::new(11.0, 600.0))
         .color(t.text_secondary)
-}
-
-fn ctx_item(
-    key: &'static str,
-    label: &'static str,
-    t: crate::theme::UiTheme,
-    on_press: impl Fn(&mut UiState) + 'static,
-) -> El {
-    el().key(key)
-        .role("menuitem")
-        .label(label)
-        .w_full()
-        .px(9.0)
-        .py(5.0)
-        .radius(5.0)
-        .hover(t.hover)
-        .cursor(Cursor::Pointer)
-        .on_press(on_press)
-        .child(
-            text(label)
-                .font(TextStyle::new(11.5, 500.0))
-                .color(t.text_primary),
-        )
-}
-
-fn ctx_danger_item(
-    key: &'static str,
-    label: &'static str,
-    t: crate::theme::UiTheme,
-    on_press: impl Fn(&mut UiState) + 'static,
-) -> El {
-    el().key(key)
-        .role("menuitem")
-        .label(label)
-        .w_full()
-        .px(9.0)
-        .py(5.0)
-        .radius(5.0)
-        .hover(t.status_error.alpha(0.18))
-        .cursor(Cursor::Pointer)
-        .on_press(on_press)
-        .child(
-            text(label)
-                .font(TextStyle::new(11.5, 550.0))
-                .color(t.status_error),
-        )
 }
