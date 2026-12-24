@@ -1,24 +1,187 @@
-//! Right-hand resizable Changes (diff) drawer matching `v0.129.0` (`ChangesView.swift`):
+//! Changes: a panel beside the panes, a strip of counts, or a window of its own:
 //! one unified view since the branch left the default branch, yellow uncommitted dots &
 //! line stripes, Flat vs Folders tree toggle, gutter-separated selectable diff lines,
 //! and Explain File / Block / Selection.
 
 use acmd_core::{diff_since, diff_status_badge, diff_summary, diff_why_empty, diff_worktree_label};
 use rune::tok::{Family, TextStyle};
-use rune::{Cursor, Drag, El, Phase, ScrollSpec, col, el, row, spacer, text};
+use rune::{Cursor, Cx, Drag, El, Phase, ScrollSpec, col, el, row, spacer, text};
 
+use crate::changes_actions::row_key;
+use crate::context_menu::{ContextMenuTarget, build_context_menu};
 use crate::state::UiState;
+use crate::theme::UiTheme;
 
-/// Builds the right-hand Changes drawer when `state.app.changes.open` is true.
+/// Changes beside the panes: the panel, or a strip of counts. Nothing when it's
+/// closed, or in its own window.
 #[must_use]
 pub fn build_changes_drawer(state: &UiState) -> Option<El> {
-    if !state.app.changes.open {
+    if !state.app.changes.open || state.app.prefs.changes_popped_out {
         return None;
     }
-
+    if state.app.prefs.changes_collapsed {
+        return Some(build_changes_strip(state));
+    }
     let t = state.ui_theme;
     let width = state.app.prefs.changes_width.clamp(300.0, 680.0);
-    let initial_width = width;
+    let resize_handle = el()
+        .key("changes-resize-handle")
+        .w(4.0)
+        .h_full()
+        .fill(t.border)
+        .hover(t.accent.alpha(0.55))
+        .cursor(Cursor::ResizeColumn)
+        .on_drag(move |ui: &mut UiState, d: &mut Drag, _| {
+            if d.phase == Phase::Down {
+                d.data = width;
+                return;
+            }
+            let next = (d.data - d.dx).clamp(300.0, 680.0);
+            ui.app.prefs.changes_width = next;
+            if d.phase == Phase::Up {
+                ui.save_prefs();
+            }
+        });
+    Some(
+        row()
+            .key("changes-container")
+            .h_full()
+            .min_h(0.0)
+            .child(resize_handle)
+            .child(build_changes_panel(state, false).w(width)),
+    )
+}
+
+/// Changes in a window of its own.
+pub fn changes_window_view(state: &UiState, cx: &mut Cx<UiState>) -> El {
+    let window = cx.window_size();
+    let mut root = el()
+        .key("changes-window")
+        .w_full()
+        .h_full()
+        .fill(state.ui_theme.sidebar_bg)
+        .child(build_changes_panel(state, true).w_full());
+    if state
+        .context_menu
+        .as_ref()
+        .is_some_and(|m| m.target.in_changes())
+        && let Some(menu) = build_context_menu(state, window)
+    {
+        root = root.child(menu);
+    }
+    root
+}
+
+/// The collapsed panel: how many files there are of each kind, and how many
+/// lines came and went.
+fn build_changes_strip(state: &UiState) -> El {
+    let t = state.ui_theme;
+    let changes = &state.app.changes;
+    let mut strip = col()
+        .key("changes-strip")
+        .role("complementary")
+        .label("Changes, collapsed")
+        .w(48.0)
+        .h_full()
+        .fill(t.sidebar_bg)
+        .border_sides([0.0, 0.0, 0.0, 1.0], t.border)
+        .py(8.0)
+        .gap(6.0)
+        .items_center()
+        .child(
+            el().key("changes-expand")
+                .role("button")
+                .label("Expand changes")
+                .help("Expand changes")
+                .size(32.0, 28.0)
+                .radius(6.0)
+                .center()
+                .hover(t.hover)
+                .cursor(Cursor::Pointer)
+                .on_press(|ui: &mut UiState| ui.set_changes_collapsed(false))
+                .child(
+                    text("«")
+                        .font(TextStyle::new(14.0, 600.0))
+                        .color(t.text_secondary),
+                ),
+        );
+    for of in changes.counts() {
+        let color = badge_color(of.badge, t);
+        let first = of.first.clone();
+        strip = strip.child(
+            col()
+                .key(format!("changes-strip-{}", of.badge))
+                .role("button")
+                .label(format!("{} {}", of.count, of.label))
+                .help(format!("{} {}: show them", of.count, of.label))
+                .size(36.0, 38.0)
+                .radius(7.0)
+                .center()
+                .gap(1.0)
+                .fill(t.surface)
+                .hover(t.hover)
+                .cursor(Cursor::Pointer)
+                .on_press(move |ui: &mut UiState| {
+                    ui.set_changes_collapsed(false);
+                    ui.select_changes_file(&first);
+                })
+                .child(
+                    text(of.badge)
+                        .font(TextStyle::new(11.5, 700.0).family(Family::Mono))
+                        .color(color),
+                )
+                .child(
+                    text(of.count.to_string())
+                        .font(TextStyle::new(9.5, 600.0))
+                        .color(t.text_secondary),
+                ),
+        );
+    }
+    let (added, removed) = changes.totals();
+    let mut foot = col().key("changes-strip-lines").items_center().gap(2.0);
+    for (n, sign, color, what) in [
+        (added, "+", t.status_running, "lines added"),
+        (removed, "−", t.status_error, "lines removed"),
+        (
+            changes.uncommitted_count() as i64,
+            "●",
+            t.status_waiting,
+            "files not committed",
+        ),
+    ] {
+        if n > 0 {
+            foot = foot.child(
+                el().help(format!("{n} {what}")).child(
+                    text(format!("{sign}{}", short_count(n)))
+                        .font(TextStyle::new(9.5, 600.0).family(Family::Mono))
+                        .color(color),
+                ),
+            );
+        }
+    }
+    strip.child(foot)
+}
+
+/// A count that fits the strip: 950, 1.2k, 34k.
+fn short_count(n: i64) -> String {
+    match n {
+        ..1000 => n.to_string(),
+        1000..10_000 => format!("{}.{}k", n / 1000, n % 1000 / 100),
+        _ => format!("{}k", n / 1000),
+    }
+}
+
+fn badge_color(badge: &str, t: UiTheme) -> rune::Color {
+    match badge {
+        "A" | "?" => t.status_running,
+        "D" | "!" => t.status_error,
+        "R" => t.accent,
+        _ => t.status_waiting,
+    }
+}
+
+fn build_changes_panel(state: &UiState, in_window: bool) -> El {
+    let t = state.ui_theme;
     let changes = &state.app.changes;
     let (total_add, total_del) = changes.totals();
     let uncommitted_count = changes.uncommitted_count();
@@ -30,25 +193,6 @@ pub fn build_changes_drawer(state: &UiState) -> Option<El> {
         .unwrap_or(&[]);
     let active_root = changes.diff.as_ref().map_or("", |d| d.root.as_str());
     let has_worktree_switcher = worktrees.len() > 1;
-
-    let resize_handle = el()
-        .key("changes-resize-handle")
-        .w(4.0)
-        .h_full()
-        .fill(t.border)
-        .hover(t.accent.alpha(0.55))
-        .cursor(Cursor::ResizeColumn)
-        .on_drag(move |ui: &mut UiState, d: &mut Drag, _| {
-            if d.phase == Phase::Down {
-                d.data = initial_width;
-                return;
-            }
-            let next = (d.data - d.dx).clamp(300.0, 680.0);
-            ui.app.prefs.changes_width = next;
-            if d.phase == Phase::Up {
-                ui.save_prefs();
-            }
-        });
 
     let summary_slot = if has_worktree_switcher {
         row()
@@ -97,7 +241,7 @@ pub fn build_changes_drawer(state: &UiState) -> Option<El> {
         )
     };
 
-    let header = row()
+    let mut header = row()
         .key("changes-header")
         .w_full()
         .h(34.0)
@@ -120,13 +264,36 @@ pub fn build_changes_drawer(state: &UiState) -> Option<El> {
             |ui: &mut UiState| ui.refresh_changes(),
         ))
         .child(drawer_chip(
-            "changes-close",
-            "×",
-            "Close changes",
+            "changes-pop-out",
+            if in_window { "Put Back" } else { "↗" },
+            if in_window {
+                "Put Changes back beside the panes"
+            } else {
+                "Open Changes in its own window"
+            },
             false,
             t,
-            |ui: &mut UiState| ui.toggle_changes_drawer(),
+            |ui: &mut UiState| ui.set_changes_popped_out(!ui.app.prefs.changes_popped_out),
         ));
+    if !in_window {
+        header = header
+            .child(drawer_chip(
+                "changes-collapse",
+                "»",
+                "Collapse to a strip of counts",
+                false,
+                t,
+                |ui: &mut UiState| ui.set_changes_collapsed(true),
+            ))
+            .child(drawer_chip(
+                "changes-close",
+                "×",
+                "Close changes",
+                false,
+                t,
+                |ui: &mut UiState| ui.toggle_changes_drawer(),
+            ));
+    }
 
     let file_count = changes.diff.as_ref().map_or(0, |d| d.files.len());
     let truncated = changes
@@ -211,7 +378,6 @@ pub fn build_changes_drawer(state: &UiState) -> Option<El> {
         .key("changes-drawer")
         .role("complementary")
         .label("Changes panel")
-        .w(width)
         .h_full()
         .min_h(0.0)
         .fill(t.sidebar_bg)
@@ -273,16 +439,7 @@ pub fn build_changes_drawer(state: &UiState) -> Option<El> {
         panel = panel.child(menu);
     }
 
-    let panel = panel.child(totals_bar).child(file_list).child(diff_body);
-
-    Some(
-        row()
-            .key("changes-container")
-            .h_full()
-            .min_h(0.0)
-            .child(resize_handle)
-            .child(panel),
-    )
+    panel.child(totals_bar).child(file_list).child(diff_body)
 }
 
 fn build_file_list(state: &UiState) -> El {
@@ -334,7 +491,10 @@ fn build_file_list(state: &UiState) -> El {
     let rows = state.app.changes.rows();
     let folders_mode = state.app.changes.folders;
 
-    for (idx, item) in rows.into_iter().enumerate() {
+    let has_keyboard = state.changes_focused || state.changes_window_open();
+    for item in rows {
+        let key = row_key(&item);
+        let is_cursor = has_keyboard && state.app.changes.is_at(&item);
         let indent = (item.depth.min(8) as f32) * 12.0;
         let dot_el = el().w(10.0).center().child(
             text(if item.uncommitted { "●" } else { " " })
@@ -345,13 +505,9 @@ fn build_file_list(state: &UiState) -> El {
         if let Some(file) = item.file {
             let is_sel = state.app.changes.selected_path.as_deref() == Some(file.path.as_str());
             let badge = diff_status_badge(&file);
-            let badge_color = match badge {
-                "A" | "?" => t.status_running,
-                "D" | "!" => t.status_error,
-                "R" => t.accent,
-                _ => t.status_waiting,
-            };
+            let badge_color = badge_color(badge, t);
             let path_click = file.path.clone();
+            let path_menu = file.path.clone();
             let tip = format!(
                 "{}: {}{}",
                 file.path,
@@ -368,7 +524,7 @@ fn build_file_list(state: &UiState) -> El {
             );
 
             let mut file_row = row()
-                .key(format!("chg-file-{idx}"))
+                .key(key)
                 .role("button")
                 .label(format!("{badge} {}", file.path))
                 .help(tip)
@@ -385,8 +541,18 @@ fn build_file_list(state: &UiState) -> El {
                 })
                 .hover(if is_sel { t.selected } else { t.hover })
                 .cursor(Cursor::Pointer)
-                .on_press(move |ui: &mut UiState| ui.select_changes_file(&path_click))
+                .on_press(move |ui: &mut UiState| {
+                    ui.select_changes_file(&path_click);
+                    ui.keyboard_to_changes();
+                })
+                .on_secondary_press(move |ui: &mut UiState, p, _| {
+                    let target = ContextMenuTarget::ChangedFile(path_menu.clone());
+                    ui.open_context_menu(target, p.x, p.y);
+                })
                 .child(dot_el);
+            if is_cursor {
+                file_row = file_row.border(1.0, t.accent.alpha(0.55));
+            }
 
             if indent > 0.0 {
                 file_row = file_row.child(el().w(indent));
@@ -446,9 +612,10 @@ fn build_file_list(state: &UiState) -> El {
             list = list.child(file_row);
         } else {
             let folder_key = item.folder.clone();
+            let folder_menu = item.folder.clone();
             let chevron = if item.closed { "▸" } else { "▾" };
             let mut folder_row = row()
-                .key(format!("chg-folder-{idx}"))
+                .key(key)
                 .role("button")
                 .label(format!(
                     "Folder {}, {}",
@@ -464,8 +631,18 @@ fn build_file_list(state: &UiState) -> El {
                 .gap(6.0)
                 .hover(t.hover)
                 .cursor(Cursor::Pointer)
-                .on_press(move |ui: &mut UiState| ui.toggle_changes_folder(&folder_key))
+                .on_press(move |ui: &mut UiState| {
+                    ui.toggle_changes_folder(&folder_key);
+                    ui.keyboard_to_changes();
+                })
+                .on_secondary_press(move |ui: &mut UiState, p, _| {
+                    let target = ContextMenuTarget::ChangedFolder(folder_menu.clone());
+                    ui.open_context_menu(target, p.x, p.y);
+                })
                 .child(dot_el);
+            if is_cursor {
+                folder_row = folder_row.border(1.0, t.accent.alpha(0.55));
+            }
 
             if indent > 0.0 {
                 folder_row = folder_row.child(el().w(indent));
@@ -517,16 +694,7 @@ fn build_diff_body(state: &UiState) -> El {
             );
     };
 
-    let can_explain = state
-        .focused_session_id()
-        .and_then(|sid| state.session(sid))
-        .is_some_and(|s| {
-            if let Some(caps) = &s.capabilities {
-                caps.iter().any(|c| c == "explain")
-            } else {
-                state.focused_session_is_agent()
-            }
-        });
+    let can_explain = state.can_explain_changes();
     let sel_count = state.app.changes.selected_lines.len();
     let copy_path = file.path.clone();
     let mut actions = row()
@@ -659,7 +827,13 @@ fn build_diff_body(state: &UiState) -> El {
 
             // Render each diff line as one row (non-selectable gutter + selectable code)
             // so wrapped code lines always stay vertically aligned with their line numbers.
-            let mut hunk_lines = col().w_full().min_w(0.0).selection_group(true);
+            let mut hunk_lines = col()
+                .w_full()
+                .min_w(0.0)
+                .selection_group(true)
+                .on_secondary_press(move |ui: &mut UiState, p, _| {
+                    ui.open_context_menu(ContextMenuTarget::ChangedBlock(h_idx), p.x, p.y);
+                });
 
             for (l_idx, line) in hunk.lines.iter().enumerate() {
                 let is_line_sel = state.app.changes.selected_lines.contains(&(h_idx, l_idx));
@@ -776,7 +950,7 @@ fn drawer_chip(
     label: &'static str,
     tip: &'static str,
     active: bool,
-    t: crate::theme::UiTheme,
+    t: UiTheme,
     on_press: fn(&mut UiState),
 ) -> El {
     el().key(key)

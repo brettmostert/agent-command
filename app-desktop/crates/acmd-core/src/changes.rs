@@ -127,6 +127,16 @@ fn split_file_path(path: &str) -> (&str, &str) {
     }
 }
 
+/// How many changed files there are of one kind.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangeCount {
+    pub badge: &'static str,
+    pub label: &'static str,
+    pub count: usize,
+    /// The first of them, to go to.
+    pub first: String,
+}
+
 /// Headless state for the right-hand Changes panel drawer.
 #[derive(Debug, Clone, Default)]
 pub struct ChangesState {
@@ -143,6 +153,8 @@ pub struct ChangesState {
     pub worktree_menu_open: bool,
     pub diff: Option<Diff>,
     pub selected_path: Option<String>,
+    /// The folder the cursor is on, or "" when it's on the selected file.
+    pub cursor_folder: String,
     /// Selected `(hunk_index, line_index)` pairs within `selected_path` for Explain Selection.
     pub selected_lines: BTreeSet<(usize, usize)>,
     pub loading: bool,
@@ -212,6 +224,7 @@ impl ChangesState {
             self.worktree = worktree;
             self.selected_path = None;
             self.selected_lines.clear();
+            self.cursor_folder.clear();
             self.closed_folders.clear();
         }
         self.worktree_menu_open = false;
@@ -239,28 +252,101 @@ impl ChangesState {
 
     /// Selects a changed file by path and resets line selection.
     pub fn select_file(&mut self, path: &str) {
+        self.cursor_folder.clear();
         if self.selected_path.as_deref() != Some(path) {
             self.selected_path = Some(path.to_string());
             self.selected_lines.clear();
         }
     }
 
-    /// Moves file selection up (`-1`) or down (`+1`) with wrap-around.
-    pub fn step_file(&mut self, delta: isize) {
-        let Some(diff) = &self.diff else {
-            return;
-        };
-        if diff.files.is_empty() {
+    /// Whether the cursor is on a row.
+    #[must_use]
+    pub fn is_at(&self, row: &ChangesRow) -> bool {
+        match &row.file {
+            Some(f) => {
+                self.cursor_folder.is_empty()
+                    && self.selected_path.as_deref() == Some(f.path.as_str())
+            }
+            None => row.folder == self.cursor_folder,
+        }
+    }
+
+    /// Moves the cursor through the rows, stopping at the ends. A file it
+    /// reaches is selected.
+    pub fn step(&mut self, by: isize) {
+        let rows = self.rows();
+        if rows.is_empty() {
             return;
         }
-        let cur = self
-            .selected_path
-            .as_deref()
-            .and_then(|p| diff.files.iter().position(|f| f.path == p))
-            .unwrap_or(0) as isize;
-        let next = (cur + delta).rem_euclid(diff.files.len() as isize) as usize;
-        self.selected_path = Some(diff.files[next].path.clone());
-        self.selected_lines.clear();
+        let at = rows.iter().position(|r| self.is_at(r)).unwrap_or(0);
+        let to = at.saturating_add_signed(by).min(rows.len() - 1);
+        self.go_to(&rows[to]);
+    }
+
+    fn go_to(&mut self, row: &ChangesRow) {
+        if let Some(f) = &row.file {
+            self.select_file(&f.path);
+        }
+        self.cursor_folder = row.folder.clone();
+    }
+
+    /// Closes the folder the cursor is on, or goes to the one it's in.
+    pub fn collapse(&mut self) {
+        let rows = self.rows();
+        let Some(at) = rows.iter().position(|r| self.is_at(r)) else {
+            return;
+        };
+        if rows[at].file.is_none() && !rows[at].closed {
+            self.closed_folders.insert(rows[at].folder.clone());
+        } else if let Some(parent) = rows[..at].iter().rfind(|r| r.depth < rows[at].depth) {
+            self.go_to(parent);
+        }
+    }
+
+    /// Opens the folder the cursor is on, or goes into it.
+    pub fn expand(&mut self) {
+        let rows = self.rows();
+        let Some(row) = rows
+            .iter()
+            .find(|r| self.is_at(r))
+            .filter(|r| r.file.is_none())
+        else {
+            return;
+        };
+        if row.closed {
+            self.closed_folders.remove(&row.folder);
+        } else {
+            self.step(1);
+        }
+    }
+
+    /// How many files there are of each kind, in the order they're worth
+    /// seeing, with the first one's path. Kinds with none are left out.
+    #[must_use]
+    pub fn counts(&self) -> Vec<ChangeCount> {
+        const KINDS: [(&str, &str); 7] = [
+            ("!", "conflicted"),
+            ("M", "modified"),
+            ("A", "added"),
+            ("?", "new, not in git yet"),
+            ("D", "deleted"),
+            ("R", "renamed"),
+            ("=", "as it was again"),
+        ];
+        let files = self.diff.as_ref().map_or(&[][..], |d| &d.files);
+        KINDS
+            .iter()
+            .filter_map(|&(badge, label)| {
+                let mut of = files.iter().filter(|f| diff_status_badge(f) == badge);
+                let first = of.next()?.path.clone();
+                Some(ChangeCount {
+                    badge,
+                    label,
+                    count: 1 + of.count(),
+                    first,
+                })
+            })
+            .collect()
     }
 
     /// Returns the currently selected [`ChangedFile`], if any.
@@ -544,7 +630,7 @@ mod tests {
         let sel_req = st.explain_selection_request().expect("explain selection");
         assert_eq!(sel_req.lines.as_ref().map(Vec::len), Some(1));
 
-        st.step_file(2);
+        st.step(9);
         assert_eq!(st.selected_path.as_deref(), Some("README.md"));
         assert_eq!(diff_status_badge(st.selected_file().expect("readme")), "?");
         assert!(st.selected_lines.is_empty());
@@ -698,5 +784,67 @@ mod tests {
             ..Default::default()
         };
         assert!(!diff_summary(&detached).is_empty());
+    }
+
+    fn changed(path: &str, status: &str) -> ChangedFile {
+        ChangedFile {
+            path: path.to_string(),
+            status: status.to_string(),
+            ..ChangedFile::default()
+        }
+    }
+
+    fn in_folders() -> ChangesState {
+        let mut st = ChangesState::default();
+        st.set_folders(true);
+        st.apply_diff(Diff {
+            files: vec![
+                changed("src/a.rs", "modified"),
+                changed("src/b.rs", "added"),
+                changed("top.md", "modified"),
+            ],
+            ..Diff::default()
+        });
+        st
+    }
+
+    #[test]
+    fn the_cursor_goes_through_files_and_folders() {
+        let mut st = in_folders();
+        assert_eq!(st.selected_path.as_deref(), Some("src/a.rs"));
+        st.collapse();
+        assert_eq!(st.cursor_folder, "src/", "to the folder it's in");
+        assert_eq!(
+            st.selected_path.as_deref(),
+            Some("src/a.rs"),
+            "its diff stays"
+        );
+        st.collapse();
+        assert_eq!(st.rows().len(), 2);
+        st.step(1);
+        assert_eq!(st.selected_path.as_deref(), Some("top.md"));
+        st.step(1);
+        assert_eq!(
+            st.selected_path.as_deref(),
+            Some("top.md"),
+            "it stops at the end"
+        );
+        st.step(-9);
+        assert_eq!(st.cursor_folder, "src/");
+        st.expand();
+        assert_eq!(st.rows().len(), 4);
+        st.expand();
+        assert_eq!(st.selected_path.as_deref(), Some("src/a.rs"));
+    }
+
+    #[test]
+    fn counts_are_by_kind() {
+        let counts = in_folders().counts();
+        let seen: Vec<_> = counts
+            .iter()
+            .map(|c| (c.badge, c.count, c.first.as_str()))
+            .collect();
+        assert_eq!(seen, [("M", 2, "src/a.rs"), ("A", 1, "src/b.rs")]);
+        assert!(ChangesState::default().counts().is_empty());
     }
 }

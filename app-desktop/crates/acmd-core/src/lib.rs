@@ -26,8 +26,8 @@ pub use archive::{
     clear_archive_prompt, clearable, delete_group_prompt, sessions_in_group,
 };
 pub use changes::{
-    ChangesRow, ChangesState, diff_since, diff_status_badge, diff_summary, diff_why_empty,
-    diff_worktree_label,
+    ChangeCount, ChangesRow, ChangesState, diff_since, diff_status_badge, diff_summary,
+    diff_why_empty, diff_worktree_label,
 };
 pub use inbox::{
     InboxEntry, InboxFilter, InboxLayout, InboxState, is_item_answerable, is_item_open,
@@ -186,6 +186,14 @@ pub struct DesktopPrefs {
     pub changes_open: bool,
     #[serde(default)]
     pub changes_folders: bool,
+    /// Whether the Changes panel is a strip of counts.
+    #[serde(default)]
+    pub changes_collapsed: bool,
+    /// Whether Changes is in its own window.
+    #[serde(default)]
+    pub changes_popped_out: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changes_window_place: Option<WindowPlace>,
     #[serde(default = "default_true")]
     pub tray_enabled: bool,
     #[serde(default)]
@@ -247,6 +255,9 @@ impl Default for DesktopPrefs {
             speech_speed: default_speech_speed(),
             changes_open: false,
             changes_folders: false,
+            changes_collapsed: false,
+            changes_popped_out: false,
+            changes_window_place: None,
             tray_enabled: true,
             open_at_login: false,
             show_release_notes_after_updates: true,

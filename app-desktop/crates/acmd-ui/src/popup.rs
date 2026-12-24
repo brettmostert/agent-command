@@ -11,14 +11,13 @@ use acmd_core::{
     ActiveOverlay, KeyAction, KeySection, PopupOpens, PopupStyle, WindowPlace, default_popup_size,
 };
 use acmd_wire::ClientProfile;
-use rune::{
-    AppHandle, Cx, El, Key, KeyEvent, SharedWindowSpec, Tx, WindowOptions, WindowPlacement, el,
-};
+use rune::{AppHandle, Cx, El, Key, KeyEvent, SharedWindowSpec, Tx, WindowOptions, el};
 use serde_json::json;
 
 use crate::overlays::OVERLAY_FOCUS;
 use crate::reply_popup_view::popup_window_view;
 use crate::state::UiState;
+use crate::windows::{place_of, placed};
 
 const WINDOW_KEY: &str = "reply-popup";
 const DIM_KEY: &str = "reply-popup-dim";
@@ -291,12 +290,8 @@ fn window_spec(place: Option<WindowPlace>, focus: bool) -> SharedWindowSpec<UiSt
     .options(options)
     .on_key_capture(window_key)
     .on_placement(|ui, p, _| {
-        if !p.maximized && !p.minimized && !p.full_screen {
-            ui.app.prefs.popup_window_place = Some(WindowPlace {
-                position: p.position,
-                size: p.content_size,
-                scale: p.scale,
-            });
+        if let Some(at) = place_of(&p) {
+            ui.app.prefs.popup_window_place = Some(at);
         }
         false
     })
@@ -304,16 +299,7 @@ fn window_spec(place: Option<WindowPlace>, focus: bool) -> SharedWindowSpec<UiSt
         ui.popup_window.focused = focused;
     })
     .on_close(|ui, _| ui.popup_window_closed());
-    let spec = match place {
-        Some(at) => spec.window_placement(WindowPlacement {
-            position: at.position,
-            content_position: at.position,
-            content_size: at.size,
-            scale: at.scale,
-            ..WindowPlacement::default()
-        }),
-        None => spec.centered(),
-    };
+    let spec = placed(spec, place);
     if focus { spec } else { spec.open_inactive() }
 }
 

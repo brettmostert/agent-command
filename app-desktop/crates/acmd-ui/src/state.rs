@@ -112,6 +112,10 @@ pub struct UiState {
     pub needs_you_hover: (bool, bool),
     pub status_popup_menu_open: bool,
     pub sidebar_focused: bool,
+    /// Whether the list of changed files has the keyboard.
+    pub changes_focused: bool,
+    /// Changes in its own window, while it's open.
+    pub changes_window: Option<rune::WindowHandle>,
     pub sidebar_marked: BTreeSet<String>,
     /// The row the sidebar's keyboard cursor is on: a session's id, or a
     /// group's cursor id.
@@ -237,6 +241,8 @@ impl UiState {
             needs_you_hover: (false, false),
             status_popup_menu_open: false,
             sidebar_focused: false,
+            changes_focused: false,
+            changes_window: None,
             sidebar_marked: BTreeSet::new(),
             sidebar_cursor: None,
             selected_group: None,
@@ -2124,16 +2130,6 @@ impl UiState {
         }
     }
 
-    /// Toggles the right-hand Changes drawer and triggers an immediate refresh when opened.
-    pub fn toggle_changes_drawer(&mut self) {
-        self.app.changes.open = !self.app.changes.open;
-        self.app.prefs.changes_open = self.app.changes.open;
-        self.save_prefs();
-        if self.app.changes.open {
-            self.refresh_changes();
-        }
-    }
-
     /// Switches Changes drawer between Flat (`false`) and Folders (`true`) view.
     pub fn set_changes_folders(&mut self, folders: bool) {
         if self.app.changes.folders != folders {
@@ -2165,8 +2161,13 @@ impl UiState {
 
     /// Selects a file in the Changes drawer and loads its hunks from the daemon if needed.
     pub fn select_changes_file(&mut self, path: &str) {
-        self.app.changes.selected_path = Some(path.to_string());
+        self.app.changes.select_file(path);
         self.app.changes.clear_selection();
+        self.load_selected_change();
+    }
+
+    /// Reads the selected file's diff, if it isn't here yet.
+    pub fn load_selected_change(&mut self) {
         let needs_hunks = self
             .app
             .changes
@@ -2285,7 +2286,8 @@ impl UiState {
 
     /// Polls Changes every 2 s while the drawer is open and the window is focused.
     pub fn poll_changes_if_visible(&mut self) {
-        if self.app.changes.open && self.window_focused && !self.demo_mode {
+        let seen = self.window_focused || self.changes_window_open();
+        if self.app.changes.open && seen && !self.demo_mode {
             self.refresh_changes();
         }
     }
@@ -3652,6 +3654,9 @@ impl UiState {
                 self.send_daemon_op("editor.open", json!({ "id": id, "host": host }));
             }
             PaletteCommand::OpenChanges => {
+                if self.app.prefs.changes_collapsed {
+                    self.set_changes_collapsed(false);
+                }
                 if !self.app.changes.open {
                     self.toggle_changes_drawer();
                 } else {
@@ -3793,6 +3798,7 @@ impl UiState {
                 }
             }
             KeyAction::ToggleChanges => self.toggle_changes_drawer(),
+            KeyAction::FocusChanges => self.focus_changes(),
             KeyAction::OpenTranscript => {
                 if let Some(sid) = self.focused_session_id().map(str::to_string) {
                     let (name, host) = self

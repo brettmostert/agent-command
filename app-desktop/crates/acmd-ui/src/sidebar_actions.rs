@@ -62,6 +62,7 @@ impl UiState {
             return;
         }
         self.sidebar_focused = true;
+        self.changes_focused = false;
         let stops = self.sidebar_cursor_ids();
         self.sidebar_cursor = self
             .selected_group
@@ -73,10 +74,11 @@ impl UiState {
             .or_else(|| stops.first().cloned());
     }
 
-    /// Gives the keyboard back to the terminal. Marks last only while the
-    /// sidebar has it.
+    /// Gives the keyboard back to the terminal, from the sidebar or Changes.
+    /// Marks last only while the sidebar has it.
     pub fn leave_sidebar(&mut self) {
         self.sidebar_focused = false;
+        self.changes_focused = false;
         self.sidebar_cursor = None;
         self.sidebar_marked.clear();
     }

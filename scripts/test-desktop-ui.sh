@@ -36,6 +36,7 @@ scenes = [
     ("inbox", ["Inbox"]),
     ("popup", ["Reply"]),
     ("changes", ["Changes"]),
+    ("changes-strip", ["Changes, collapsed"]),
     ("transcript", ["Transcript"]),
     ("scheduled", ["Scheduled"]),
     ("fanout", ["Fan-out"]),

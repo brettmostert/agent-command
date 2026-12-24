@@ -2,7 +2,9 @@
 #![allow(clippy::expect_used)]
 
 use acmd_core::{ActiveOverlay, KeyAction};
-use acmd_wire::{Group, InboxItem, Session, Snapshot, Workspace};
+use acmd_wire::{
+    ChangedFile, Diff, DiffLine, Group, Hunk, InboxItem, Session, Snapshot, Workspace,
+};
 use rune::{Env, Key, KeyEvent, KeyPlatform, Mods, Runtime};
 use serde_json::{Value, json};
 
@@ -820,4 +822,120 @@ fn what_opens_the_popup_keeps_the_rest_of_the_profile() {
             json!({ "notify": ["waiting"], "popup_opens": "never" })
         )]
     );
+}
+
+/// The window with Changes open on session a: two files in src, one at the top.
+fn changes_window() -> Window {
+    let mut w = Window::new(snapshot());
+    w.shortcut(KeyAction::ToggleChanges);
+    let file = |path: &str, status: &str| ChangedFile {
+        path: path.to_string(),
+        status: status.to_string(),
+        added: 3,
+        removed: 1,
+        hunks: Some(vec![Hunk {
+            header: "@@ -1 +1 @@".to_string(),
+            lines: vec![DiffLine {
+                kind: "add".to_string(),
+                text: "one".to_string(),
+                ..DiffLine::default()
+            }],
+        }]),
+        ..ChangedFile::default()
+    };
+    let changes = &mut w.rt.state.app.changes;
+    changes.set_folders(true);
+    changes.apply_diff(Diff {
+        files: vec![
+            file("src/a.rs", "modified"),
+            file("src/b.rs", "added"),
+            file("top.md", "modified"),
+        ],
+        ..Diff::default()
+    });
+    w.frame();
+    w.sent();
+    w
+}
+
+fn chosen(w: &Window) -> Option<&str> {
+    w.rt.state.app.changes.selected_path.as_deref()
+}
+
+#[test]
+fn a_pane_has_a_button_for_its_changes() {
+    let mut w = Window::new(snapshot());
+    let pane = w.rt.state.app.panes.shown().focused.clone();
+    let button = format!("pane-changes-{pane}");
+    w.click(&button);
+    assert!(w.rt.state.app.changes.open);
+    assert_eq!(w.rt.state.app.changes.session_id.as_deref(), Some("a"));
+    w.click(&button);
+    assert!(!w.rt.state.app.changes.open);
+}
+
+#[test]
+fn changes_collapse_to_a_strip_of_counts() {
+    let mut w = changes_window();
+    w.click("changes-collapse");
+    assert!(w.rt.find("changes-drawer").is_none());
+    assert!(w.rt.find("changes-strip-M").is_some());
+    assert!(w.rt.find("changes-strip-D").is_none(), "nothing's deleted");
+    assert!(w.rect("changes-strip")[2] < 60.0);
+    w.click("changes-strip-A");
+    assert!(w.rt.find("changes-drawer").is_some());
+    assert_eq!(chosen(&w), Some("src/b.rs"));
+
+    w.click("changes-collapse");
+    w.click("changes-expand");
+    assert!(w.rt.find("changes-drawer").is_some());
+}
+
+#[test]
+fn changes_are_worked_from_the_keyboard() {
+    let mut w = changes_window();
+    let a = w.terminal("a");
+    w.shortcut(KeyAction::FocusChanges);
+    w.press(Key::Down, Mods::NONE);
+    assert_eq!(chosen(&w), Some("src/b.rs"));
+    w.keys("k");
+    assert_eq!(chosen(&w), Some("src/a.rs"));
+    w.press(Key::Left, Mods::NONE);
+    w.press(Key::Left, Mods::NONE);
+    assert!(
+        w.rt.find("chg-file-src/a.rs").is_none(),
+        "its folder closed"
+    );
+    w.press(Key::Right, Mods::NONE);
+    assert!(w.rt.find("chg-file-src/a.rs").is_some());
+    w.keys("ls");
+    assert_eq!(a.take(), "", "typing goes nowhere");
+    w.press(Key::Escape, Mods::NONE);
+    w.keys("ls");
+    assert_eq!(a.take(), "ls");
+}
+
+#[test]
+fn a_changed_file_has_a_menu() {
+    let mut w = changes_window();
+    w.right_click("chg-file-top.md");
+    w.click("ctx-explain-file");
+    let sent = w.sent();
+    assert_eq!(sent[0].0, "session.explain");
+    assert_eq!(sent[0].1["path"], json!("top.md"));
+    w.right_click("chg-folder-src/");
+    assert!(w.rt.find("ctx-explain-file").is_none());
+    assert!(w.rt.find("ctx-copy-path").is_some());
+}
+
+#[test]
+fn popped_out_changes_leave_the_panes_alone() {
+    let mut w = changes_window();
+    w.click("changes-pop-out");
+    assert!(w.rt.state.app.prefs.changes_popped_out);
+    assert!(w.rt.state.app.changes.open);
+    assert!(w.rt.find("changes-container").is_none());
+    w.rt.state.set_changes_popped_out(false);
+    w.frame();
+    assert!(w.rt.find("changes-drawer").is_some());
 }

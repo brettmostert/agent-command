@@ -20,6 +20,23 @@ pub enum ContextMenuTarget {
     Group(String),
     /// A workspace, by key.
     Workspace(String),
+    /// A changed file, by path.
+    ChangedFile(String),
+    /// A folder of changed files, by path.
+    ChangedFolder(String),
+    /// A block of the selected file's diff.
+    ChangedBlock(usize),
+}
+
+impl ContextMenuTarget {
+    /// Whether it's in Changes, which can be a window of its own.
+    #[must_use]
+    pub const fn in_changes(&self) -> bool {
+        matches!(
+            self,
+            Self::ChangedFile(_) | Self::ChangedFolder(_) | Self::ChangedBlock(_)
+        )
+    }
 }
 
 /// Open right-click context menu positioned in window coordinates.
@@ -171,6 +188,53 @@ fn marked_menu(state: &UiState, picked: Picked) -> Menu {
         ui.ask_archive(picked.clone())
     });
     menu
+}
+
+fn copy_path_item(menu: &mut Menu, path: &str) {
+    let path = path.to_string();
+    menu.item("copy-path", "Copy Path", move |ui| {
+        ui.copy_text_with_tag("changes-path", "path", &path);
+    });
+}
+
+fn changed_file_menu(state: &UiState, path: &str) -> Menu {
+    let mut menu = Menu::default();
+    if state.can_explain_changes() {
+        let path = path.to_string();
+        menu.item("explain-file", "Explain File", move |ui| {
+            ui.select_changes_file(&path);
+            ui.explain_changes_file();
+        });
+        menu.line();
+    }
+    copy_path_item(&mut menu, path);
+    menu
+}
+
+fn changed_block_menu(state: &UiState, block: usize) -> Option<Menu> {
+    let changes = &state.app.changes;
+    let path = changes.selected_path.as_deref()?;
+    let mut menu = Menu::default();
+    if state.can_explain_changes() {
+        if !changes.selected_lines.is_empty() {
+            menu.item(
+                "explain-lines",
+                "Explain Selected Lines",
+                UiState::explain_changes_selection,
+            );
+        }
+        menu.item("explain-block", "Explain This Block", move |ui| {
+            ui.explain_changes_hunk(block);
+        });
+        menu.item(
+            "explain-file",
+            "Explain File",
+            UiState::explain_changes_file,
+        );
+        menu.line();
+    }
+    copy_path_item(&mut menu, path);
+    Some(menu)
 }
 
 fn archived_session_menu(s: &Session) -> Menu {
@@ -469,6 +533,13 @@ pub fn build_context_menu(state: &UiState, window: (f32, f32)) -> Option<El> {
                 .flatten()
                 .find(|w| entity_key(w.host.as_deref(), &w.id) == *key)?,
         ),
+        ContextMenuTarget::ChangedFile(path) => changed_file_menu(state, path),
+        ContextMenuTarget::ChangedFolder(path) => {
+            let mut menu = Menu::default();
+            copy_path_item(&mut menu, path);
+            menu
+        }
+        ContextMenuTarget::ChangedBlock(block) => changed_block_menu(state, *block)?,
     };
     let tallest = window.1 - 2.0 * MENU_MARGIN;
     let left = menu_edge(open.x, MENU_WIDTH, window.0);
