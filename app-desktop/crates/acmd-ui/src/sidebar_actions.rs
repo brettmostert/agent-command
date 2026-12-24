@@ -308,7 +308,7 @@ impl UiState {
         if picked.is_empty() {
             return;
         }
-        self.move_edit = TextEdit::default();
+        self.pick_edit = TextEdit::default();
         self.app.overlay = ActiveOverlay::Move(MoveDialog {
             picked,
             ..MoveDialog::default()

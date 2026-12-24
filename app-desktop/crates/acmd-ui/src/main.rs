@@ -14,6 +14,7 @@ mod new_session;
 mod op_check;
 mod overlays;
 mod pane_view;
+mod picker;
 mod platform_bridge;
 mod popup;
 mod remote_browser_view;
@@ -27,7 +28,11 @@ mod sidebar_tests;
 mod sidebar_view;
 mod state;
 mod status_bar;
+mod takeover;
 mod terminal_host;
+mod terminal_input;
+#[cfg(test)]
+mod terminal_tests;
 mod terminal_view;
 mod theme;
 mod transcript_view;
@@ -282,8 +287,13 @@ fn handle_key_preview(ui: &mut UiState, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 return true;
             }
         }
+        ActiveOverlay::TakeOver(_) => {
+            if takeover::key(ui, ev, tx) {
+                return true;
+            }
+        }
         ActiveOverlay::Move(_) => {
-            if move_dialog::key(ui, ev) {
+            if move_dialog::key(ui, ev, tx) {
                 return true;
             }
         }
@@ -459,6 +469,11 @@ fn seed_move_scene(ui: &mut UiState) {
     ui.ask_move(ui.action_targets());
 }
 
+fn seed_take_over_scene(ui: &mut UiState) {
+    ui.seed_demo_state();
+    ui.ask_take_over(None);
+}
+
 /// The sidebar with the keyboard, rows marked, and a session's menu open.
 fn seed_sidebar_scene(ui: &mut UiState) {
     if let Some(s) = ui
@@ -506,6 +521,7 @@ static SCENES: &[SceneEntry] = &[
     ("release-notes", seed_release_notes_scene),
     ("report", seed_report_scene),
     ("move", seed_move_scene),
+    ("take-over", seed_take_over_scene),
     ("sidebar", seed_sidebar_scene),
 ];
 

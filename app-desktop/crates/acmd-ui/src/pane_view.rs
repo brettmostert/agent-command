@@ -176,7 +176,7 @@ fn render_node(
             let divider = match split_dir {
                 SplitDirection::Horizontal => el()
                     .key(format!("div-{path_key}"))
-                    .w(4.0)
+                    .w(DIVIDER)
                     .h_full()
                     .fill(t.border)
                     .hover(t.accent.alpha(0.5))
@@ -187,7 +187,7 @@ fn render_node(
                 SplitDirection::Vertical => el()
                     .key(format!("div-{path_key}"))
                     .w_full()
-                    .h(4.0)
+                    .h(DIVIDER)
                     .fill(t.border)
                     .hover(t.accent.alpha(0.5))
                     .cursor(Cursor::ResizeRow)
@@ -196,7 +196,8 @@ fn render_node(
                     }),
             };
 
-            match split_dir {
+            let size_key = path_key.clone();
+            let split = match split_dir {
                 SplitDirection::Horizontal => row()
                     .key(format!("split-{path_key}"))
                     .grow(1.0)
@@ -217,10 +218,17 @@ fn render_node(
                     .child(first_el)
                     .child(divider)
                     .child(second_el),
-            }
+            };
+            split.on_layout_tx(move |ui: &mut UiState, [_, _, w, h], tx| {
+                ui.split_sizes.insert(size_key.clone(), (w, h));
+                tx.live_only();
+            })
         }
     }
 }
+
+/// How thick the divider between two panes is.
+const DIVIDER: f32 = 4.0;
 
 fn path_label(path: &[bool]) -> String {
     if path.is_empty() {
@@ -233,18 +241,22 @@ fn handle_split_drag(
     ui: &mut UiState,
     path: &[bool],
     dir: SplitDirection,
-    initial_ratio: f32,
+    ratio: f32,
     drag: &mut Drag,
 ) {
     if drag.phase == Phase::Down {
-        drag.data = initial_ratio;
+        drag.data = ratio;
         return;
     }
-    let delta = match dir {
-        SplitDirection::Horizontal => drag.dx / 720.0,
-        SplitDirection::Vertical => drag.dy / 480.0,
+    let Some((w, h)) = ui.split_sizes.get(&path_label(path)) else {
+        return;
     };
-    let next = (drag.data + delta).clamp(acmd_core::MIN_SPLIT_RATIO, acmd_core::MAX_SPLIT_RATIO);
+    let (by, of) = match dir {
+        SplitDirection::Horizontal => (drag.dx, w),
+        SplitDirection::Vertical => (drag.dy, h),
+    };
+    let next = (drag.data + by / (of - DIVIDER).max(1.0))
+        .clamp(acmd_core::MIN_SPLIT_RATIO, acmd_core::MAX_SPLIT_RATIO);
     ui.app.panes.edit_shown(|tree| {
         tree.set_ratio(path, next);
     });
@@ -762,7 +774,8 @@ fn render_terminal_surface(
         ),
     };
 
-    el().key(format!("term-box-{pane_id}"))
+    let mut pane = el()
+        .key(format!("term-box-{pane_id}"))
         .label(format!("Terminal pane {pane_id}"))
         .grow(1.0)
         .w_full()
@@ -780,57 +793,14 @@ fn render_terminal_surface(
             ui.term_selection = None;
             ui.ensure_visible_terminals_attached();
         })
-        .on_drag(move |ui: &mut UiState, drag: &mut Drag, _tx| {
-            if drag.cancelled() {
-                ui.term_selection = None;
-                return;
+        .on_drag(move |ui: &mut UiState, drag: &mut Drag, tx| {
+            if drag.phase == Phase::Down {
+                ui.focus_pane_by_id(&pid_drag);
             }
-            let m = CellMetrics::for_font_size(ui.app.prefs.font_size);
-            let col = ((drag.x - 8.0).max(0.0) / m.width).floor() as u16;
-            let row = ((drag.y - 6.0).max(0.0) / m.height).floor() as u16;
-            match drag.phase {
-                Phase::Down => {
-                    ui.focus_pane_by_id(&pid_drag);
-                    ui.term_selection = Some((
-                        sid_drag.clone(),
-                        crate::terminal_view::TerminalSelection {
-                            anchor: (col, row),
-                            head: (col, row),
-                        },
-                    ));
-                }
-                Phase::Move => {
-                    if let Some((ref sid, ref mut sel)) = ui.term_selection
-                        && sid == &sid_drag
-                    {
-                        sel.head = (col, row);
-                    }
-                }
-                Phase::Up => {
-                    if let Some((ref sid, ref mut sel)) = ui.term_selection
-                        && sid == &sid_drag
-                    {
-                        sel.head = (col, row);
-                        if !sel.is_non_empty() {
-                            ui.term_selection = None;
-                        }
-                    }
-                }
-            }
+            ui.drag_in_terminal(&sid_drag, drag, tx);
         })
         .on_wheel(move |ui: &mut UiState, ev, _tx| {
-            let m = CellMetrics::for_font_size(ui.app.prefs.font_size);
-            // Positive dy in Rune wheel events = scroll down; negative dy = scroll up.
-            // Invert so natural/wheel scrolling moves viewport intuitively.
-            let raw = (-ev.dy / m.height).round() as isize;
-            let delta = if raw == 0 && ev.dy.abs() > 0.5 {
-                if ev.dy > 0.0 { -1 } else { 1 }
-            } else {
-                raw.clamp(-12, 12)
-            };
-            if delta != 0 {
-                ui.scroll_terminal_delta(&sid_wheel, delta);
-            }
+            ui.wheel_in_terminal(&sid_wheel, &ev);
             true
         })
         .on_layout(move |ui: &mut UiState, rect: [f32; 4]| {
@@ -842,8 +812,11 @@ fn render_terminal_surface(
                 ui.terminals.resize(&sid_layout, cols, rows);
             }
         })
-        .on_key(move |ui: &mut UiState, ev, tx| terminal_key(ui, &sid_key, ev, tx))
-        .child(content)
+        .on_key(move |ui: &mut UiState, ev, tx| terminal_key(ui, &sid_key, ev, tx));
+    if state.dropping_on.as_deref() == Some(session_id) {
+        pane = pane.border(1.0, t.accent);
+    }
+    crate::terminal_input::takes_mouse_and_files(state, session_id, pane).child(content)
 }
 
 /// Types into a session's terminal, or copies, pastes or scrolls it.
@@ -874,7 +847,7 @@ fn terminal_key(ui: &mut UiState, session_id: &str, ev: &KeyEvent, tx: &mut Tx) 
     if is_paste {
         let sid = session_id.to_string();
         tx.read_clipboard(move |ui: &mut UiState, clip, _| {
-            ui.terminals.paste(&sid, clip.text().to_string());
+            ui.paste_clipboard(&sid, clip);
         });
         return true;
     }
@@ -896,7 +869,7 @@ fn terminal_key(ui: &mut UiState, session_id: &str, ev: &KeyEvent, tx: &mut Tx) 
     }
     let is_clear = ev.mods.cmd && matches!(&ev.key, Key::Command('k' | 'K'));
     if is_clear {
-        ui.terminals.send_input(session_id, vec![0x0c]);
+        ui.clear_terminal(session_id);
         return true;
     }
     if let Some(bytes) = encode_rune_key_for_terminal(ev) {

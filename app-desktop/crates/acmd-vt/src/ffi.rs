@@ -23,6 +23,7 @@ pub const fn available() -> bool {
 #[allow(unsafe_code)]
 mod imp {
     use super::VtError;
+    use crate::mouse::{MouseFormat, MouseTracking, ProgramModes};
     use std::ffi::{c_int, c_void};
     use std::ptr;
 
@@ -32,7 +33,12 @@ mod imp {
     const GHOSTTY_SCROLL_VIEWPORT_BOTTOM: c_int = 1;
     const GHOSTTY_SCROLL_VIEWPORT_DELTA: c_int = 2;
 
+    const GHOSTTY_TERMINAL_DATA_CURSOR_X: c_int = 3;
+    const GHOSTTY_TERMINAL_DATA_CURSOR_Y: c_int = 4;
+    const GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN: c_int = 6;
     const GHOSTTY_TERMINAL_DATA_MODE: c_int = 37;
+    const GHOSTTY_POINT_TAG_VIEWPORT: c_int = 1;
+    const GHOSTTY_ROW_DATA_WRAP: c_int = 1;
     const GHOSTTY_MODE_BRACKETED_PASTE: u16 = 2004;
 
     /// `GhosttyTerminalModeConfig`: the mode asked about, and its value.
@@ -40,6 +46,36 @@ mod imp {
     struct GhosttyTerminalModeConfig {
         mode: u16,
         value: bool,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct GhosttyPointCoordinate {
+        x: u16,
+        y: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    union GhosttyPointValue {
+        coordinate: GhosttyPointCoordinate,
+        _padding: [u64; 2],
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct GhosttyPoint {
+        tag: c_int,
+        value: GhosttyPointValue,
+    }
+
+    /// `GhosttyGridRef`: a cell, until the terminal next changes.
+    #[repr(C)]
+    struct GhosttyGridRef {
+        size: usize,
+        node: *mut c_void,
+        x: u16,
+        y: u16,
     }
 
     type GhosttyTerminal = *mut c_void;
@@ -104,6 +140,25 @@ mod imp {
         fn ghostty_terminal_free(terminal: GhosttyTerminal);
         fn ghostty_terminal_reset(terminal: GhosttyTerminal);
         fn ghostty_terminal_get(terminal: GhosttyTerminal, data: c_int, out: *mut c_void) -> c_int;
+        fn ghostty_terminal_grid_ref(
+            terminal: GhosttyTerminal,
+            point: GhosttyPoint,
+            out_ref: *mut GhosttyGridRef,
+        ) -> c_int;
+        fn ghostty_grid_ref_row(cell: *const GhosttyGridRef, out_row: *mut u64) -> c_int;
+        fn ghostty_grid_ref_graphemes(
+            cell: *const GhosttyGridRef,
+            buf: *mut u32,
+            buf_len: usize,
+            out_len: *mut usize,
+        ) -> c_int;
+        fn ghostty_grid_ref_hyperlink_uri(
+            cell: *const GhosttyGridRef,
+            buf: *mut u8,
+            buf_len: usize,
+            out_len: *mut usize,
+        ) -> c_int;
+        fn ghostty_row_get(row: u64, data: c_int, out: *mut c_void) -> c_int;
         fn ghostty_terminal_resize(
             terminal: GhosttyTerminal,
             cols: u16,
@@ -251,6 +306,152 @@ mod imp {
             self.mode(GHOSTTY_MODE_BRACKETED_PASTE)
         }
 
+        /// What the program asked for of the mouse and the arrow keys.
+        #[must_use]
+        pub fn program_modes(&self) -> ProgramModes {
+            let mouse = if self.mode(1003) {
+                MouseTracking::Any
+            } else if self.mode(1002) {
+                MouseTracking::Drag
+            } else if self.mode(1000) {
+                MouseTracking::Buttons
+            } else if self.mode(9) {
+                MouseTracking::Presses
+            } else {
+                MouseTracking::Off
+            };
+            let format = if self.mode(1016) {
+                MouseFormat::SgrPixels
+            } else if self.mode(1006) {
+                MouseFormat::Sgr
+            } else if self.mode(1015) {
+                MouseFormat::Urxvt
+            } else if self.mode(1005) {
+                MouseFormat::Utf8
+            } else {
+                MouseFormat::X10
+            };
+            ProgramModes {
+                mouse,
+                format,
+                wheel_types_arrows: self.on_alternate_screen() && self.mode(1007),
+                application_cursor: self.mode(1),
+            }
+        }
+
+        /// Whether a full-screen program has the alternate screen.
+        #[must_use]
+        pub fn on_alternate_screen(&self) -> bool {
+            let mut screen: c_int = 0;
+            // SAFETY: `self.raw` is valid, and the screen is a C enum.
+            let res = unsafe {
+                ghostty_terminal_get(
+                    self.raw,
+                    GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN,
+                    (&raw mut screen).cast(),
+                )
+            };
+            res == GHOSTTY_SUCCESS && screen != 0
+        }
+
+        fn cursor(&self) -> Option<(u16, u16)> {
+            let (mut x, mut y) = (0u16, 0u16);
+            // SAFETY: `self.raw` is valid, and both are `uint16_t`.
+            let ok = unsafe {
+                ghostty_terminal_get(
+                    self.raw,
+                    GHOSTTY_TERMINAL_DATA_CURSOR_X,
+                    (&raw mut x).cast(),
+                ) == GHOSTTY_SUCCESS
+                    && ghostty_terminal_get(
+                        self.raw,
+                        GHOSTTY_TERMINAL_DATA_CURSOR_Y,
+                        (&raw mut y).cast(),
+                    ) == GHOSTTY_SUCCESS
+            };
+            ok.then_some((x, y))
+        }
+
+        /// Clears the scrollback and what's above the cursor's line, as
+        /// Ghostty's `clear_screen` does. The program hears nothing of it. A
+        /// full-screen program's screen is left alone.
+        pub fn clear(&mut self) {
+            if self.on_alternate_screen() {
+                return;
+            }
+            let Some((x, y)) = self.cursor() else {
+                return;
+            };
+            self.scroll_viewport_bottom();
+            let mut seq = String::from("\x1b[3J");
+            if y > 0 {
+                let col = x + 1;
+                // Deletes the lines above, which brings the cursor's to the top.
+                seq.push_str(&format!("\x1b[H\x1b[{y}M\x1b[1;{col}H"));
+            }
+            self.write(seq.as_bytes());
+        }
+
+        /// The link at a cell of the viewport: one the program marked, or a
+        /// web address or a path in the text.
+        #[must_use]
+        pub fn link_at(&self, col: u16, row: u16) -> Option<String> {
+            if col >= self.cols || row >= self.rows {
+                return None;
+            }
+            if let Some(uri) = self.cell(col, row).and_then(|c| hyperlink(&c)) {
+                return Some(uri);
+            }
+            // A long link goes on over the lines the terminal wrapped it to.
+            let (mut first, mut last) = (row, row);
+            while first > 0 && self.wraps(first - 1) {
+                first -= 1;
+            }
+            while last + 1 < self.rows && self.wraps(last) {
+                last += 1;
+            }
+            let cells: Vec<String> = (first..=last)
+                .flat_map(|y| (0..self.cols).map(move |x| (x, y)))
+                .map(|(x, y)| self.cell(x, y).map(|c| graphemes(&c)).unwrap_or_default())
+                .collect();
+            let at = usize::from(row - first) * usize::from(self.cols) + usize::from(col);
+            crate::links::link_in(&cells, at)
+        }
+
+        /// A cell of the viewport, until the terminal next changes.
+        fn cell(&self, x: u16, y: u16) -> Option<GhosttyGridRef> {
+            let mut found = GhosttyGridRef {
+                size: std::mem::size_of::<GhosttyGridRef>(),
+                node: ptr::null_mut(),
+                x: 0,
+                y: 0,
+            };
+            let point = GhosttyPoint {
+                tag: GHOSTTY_POINT_TAG_VIEWPORT,
+                value: GhosttyPointValue {
+                    coordinate: GhosttyPointCoordinate { x, y: y.into() },
+                },
+            };
+            // SAFETY: `self.raw` is valid, and `found.size` is its C struct's.
+            let res = unsafe { ghostty_terminal_grid_ref(self.raw, point, &raw mut found) };
+            (res == GHOSTTY_SUCCESS && !found.node.is_null()).then_some(found)
+        }
+
+        /// Whether a line of the viewport goes on in the next.
+        fn wraps(&self, y: u16) -> bool {
+            let Some(cell) = self.cell(0, y) else {
+                return false;
+            };
+            let (mut row, mut wraps) = (0u64, false);
+            // SAFETY: `cell` is fresh: the terminal hasn't changed since.
+            unsafe {
+                ghostty_grid_ref_row(&raw const cell, &raw mut row) == GHOSTTY_SUCCESS
+                    && ghostty_row_get(row, GHOSTTY_ROW_DATA_WRAP, (&raw mut wraps).cast())
+                        == GHOSTTY_SUCCESS
+                    && wraps
+            }
+        }
+
         /// Whether a DEC private mode is set.
         fn mode(&self, mode: u16) -> bool {
             let mut config = GhosttyTerminalModeConfig { mode, value: false };
@@ -324,6 +525,41 @@ mod imp {
         }
     }
 
+    fn hyperlink(cell: &GhosttyGridRef) -> Option<String> {
+        let mut len = 0usize;
+        // SAFETY: A NULL buffer asks for the size, and `cell` is fresh.
+        unsafe { ghostty_grid_ref_hyperlink_uri(cell, ptr::null_mut(), 0, &raw mut len) };
+        if len == 0 {
+            return None;
+        }
+        let mut uri = vec![0u8; len];
+        // SAFETY: `uri` has the size it asked for.
+        let res = unsafe {
+            ghostty_grid_ref_hyperlink_uri(cell, uri.as_mut_ptr(), uri.len(), &raw mut len)
+        };
+        uri.truncate(len);
+        (res == GHOSTTY_SUCCESS)
+            .then(|| String::from_utf8(uri).ok())
+            .flatten()
+    }
+
+    fn graphemes(cell: &GhosttyGridRef) -> String {
+        let mut points = [0u32; 16];
+        let mut len = 0usize;
+        // SAFETY: `points` has the size given, and `cell` is fresh.
+        let res = unsafe {
+            ghostty_grid_ref_graphemes(cell, points.as_mut_ptr(), points.len(), &raw mut len)
+        };
+        if res != GHOSTTY_SUCCESS {
+            return String::new();
+        }
+        points
+            .iter()
+            .take(len)
+            .filter_map(|p| char::from_u32(*p))
+            .collect()
+    }
+
     impl Drop for Terminal {
         fn drop(&mut self) {
             // SAFETY: Formatter borrows terminal, so free formatter first, then terminal.
@@ -370,6 +606,18 @@ mod imp {
             false
         }
 
+        #[must_use]
+        pub fn program_modes(&self) -> crate::mouse::ProgramModes {
+            crate::mouse::ProgramModes::default()
+        }
+
+        pub fn clear(&mut self) {}
+
+        #[must_use]
+        pub fn link_at(&self, _col: u16, _row: u16) -> Option<String> {
+            None
+        }
+
         pub fn scroll_viewport_delta(&mut self, _delta: isize) {}
 
         pub fn scroll_viewport_top(&mut self) {}
@@ -414,6 +662,63 @@ mod tests {
         term.reset();
         let after_reset = term.plain_text().expect("plain text after reset");
         assert!(after_reset.trim().is_empty(), "got: {after_reset:?}");
+    }
+
+    #[test]
+    fn clearing_keeps_the_line_you_are_on() {
+        if !available() {
+            return;
+        }
+        let mut term = Terminal::new(20, 4).expect("create libghostty-vt terminal");
+        term.write(b"one\r\ntwo\r\nthree\r\nfour\r\nfive\r\n$ ls");
+        term.clear();
+        assert_eq!(term.plain_text().expect("text").trim(), "$ ls");
+        term.write(b" -l");
+        assert_eq!(term.plain_text().expect("text").trim(), "$ ls -l");
+
+        term.write(b"\x1b[?1049h\x1b[Hfull screen\r\nprogram");
+        term.clear();
+        let text = term.plain_text().expect("text");
+        assert!(text.contains("full screen"), "got: {text:?}");
+    }
+
+    #[test]
+    fn finds_marked_links_and_ones_wrapped_over_lines() {
+        if !available() {
+            return;
+        }
+        let mut term = Terminal::new(20, 6).expect("create libghostty-vt terminal");
+        term.write(b"\x1b]8;;https://example.com/pr/1\x1b\\PR 1\x1b]8;;\x1b\\ done\r\n");
+        assert_eq!(
+            term.link_at(1, 0).as_deref(),
+            Some("https://example.com/pr/1")
+        );
+        assert_eq!(term.link_at(6, 0), None);
+        term.write(b"see https://example.com/a/long/address, ok");
+        for (col, row) in [(6, 1), (3, 2)] {
+            assert_eq!(
+                term.link_at(col, row).as_deref(),
+                Some("https://example.com/a/long/address")
+            );
+        }
+        assert_eq!(term.link_at(90, 90), None);
+    }
+
+    #[test]
+    fn says_what_the_program_asked_of_the_mouse() {
+        use crate::mouse::{MouseFormat, MouseTracking};
+        if !available() {
+            return;
+        }
+        let mut term = Terminal::new(20, 6).expect("create libghostty-vt terminal");
+        assert_eq!(term.program_modes().mouse, MouseTracking::Off);
+        assert!(!term.program_modes().wheel_types_arrows);
+        term.write(b"\x1b[?1049h\x1b[?1h");
+        assert!(term.program_modes().wheel_types_arrows);
+        assert!(term.program_modes().application_cursor);
+        term.write(b"\x1b[?1002h\x1b[?1006h");
+        assert_eq!(term.program_modes().mouse, MouseTracking::Drag);
+        assert_eq!(term.program_modes().format, MouseFormat::Sgr);
     }
 
     #[test]

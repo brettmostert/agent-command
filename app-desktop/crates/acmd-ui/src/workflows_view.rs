@@ -260,7 +260,6 @@ pub fn build_resume_browser(state: &UiState) -> El {
         let sid = entry.id.clone();
         let sid_to = entry.id.clone();
         let host = entry.host.clone();
-        let host_to = entry.host.clone();
         let live = entry.agent_live;
 
         let mut line = row()
@@ -320,7 +319,7 @@ pub fn build_resume_browser(state: &UiState) -> El {
                     .hover(t.hover)
                     .cursor(Cursor::Pointer)
                     .on_press(move |ui: &mut UiState| {
-                        ui.take_over_session(&sid_to, host_to.clone());
+                        ui.ask_take_over_from(&sid_to);
                     })
                     .child(
                         text("Take Over")
@@ -524,17 +523,6 @@ pub fn build_confirm_dialog(state: &UiState, dlg: &ConfirmDialog) -> El {
         ConfirmDialog::ArchiveWorkspace { prompt, .. } => {
             ("Archive Workspace", prompt_body(prompt, t), "Archive", true)
         }
-        ConfirmDialog::TakeOver { name, .. } => (
-            "Take Over Session",
-            text(format!(
-                "Start a fresh session taking over \"{name}\"'s conversation context?"
-            ))
-            .font(TextStyle::new(12.5, 400.0))
-            .color(t.text_secondary)
-            .wrap(),
-            "Take Over",
-            false,
-        ),
         ConfirmDialog::ResumeLiveSession { name, .. } => (
             "Agent Is Currently Running",
             text(format!(

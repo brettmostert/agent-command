@@ -5,6 +5,7 @@ pub mod ffi;
 pub mod host_socket;
 pub mod input;
 pub mod links;
+pub mod mouse;
 pub mod render;
 pub mod theme;
 
@@ -16,6 +17,7 @@ pub use host_socket::{
 };
 pub use input::{KeyMods, TermKey, encode_key, encode_paste};
 pub use links::{FileLink, TerminalLink, classify_link};
+pub use mouse::{MouseAction, MouseButton, MouseEvent, MouseFormat, MouseTracking, ProgramModes};
 pub use render::{CursorState, CursorStyle, RenderCell, RenderRow, RenderSnapshot, RenderState};
 pub use theme::{
     Rgb, ThemePalette, discover_theme_files, load_theme, read_configured_theme,

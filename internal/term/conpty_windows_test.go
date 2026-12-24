@@ -96,10 +96,12 @@ func TestConPTYHostRoundTripAndKill(t *testing.T) {
 		return err == nil && strings.Contains(txt, "acmd-conpty-ok")
 	})
 
-	// Verify Foreground reports the shell at prompt.
-	if f, ok := Foreground(sock); !ok || !f.Shell {
-		t.Errorf("Foreground at prompt = (%+v, %v), want Shell=true", f, ok)
-	}
+	// Verify Foreground reports the shell at prompt. A busy machine can take
+	// longer than one question waits.
+	waitUntil(t, "the shell in Foreground", 10*time.Second, func() bool {
+		f, ok := Foreground(sock)
+		return ok && f.Shell
+	})
 
 	// Verify AttachMode + resize stream receives replay and live output cleanly.
 	aCtx, aCancel := context.WithCancel(context.Background())

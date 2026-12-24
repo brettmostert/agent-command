@@ -27,6 +27,7 @@ pub fn build_overlay(state: &UiState, window: (f32, f32)) -> Option<El> {
         ActiveOverlay::CommandPalette { .. }
             | ActiveOverlay::ThemePicker { .. }
             | ActiveOverlay::Move(_)
+            | ActiveOverlay::TakeOver(_)
             | ActiveOverlay::FanOut
             | ActiveOverlay::ResumeBrowser
             | ActiveOverlay::Report
@@ -73,6 +74,9 @@ fn overlay_content(state: &UiState, window: (f32, f32)) -> Option<El> {
         ActiveOverlay::Transcript => Some(build_transcript_view(state)),
         ActiveOverlay::Scheduled => Some(build_scheduled_view(state)),
         ActiveOverlay::HarnessPicker => Some(crate::new_session::build_new_session(state)),
+        ActiveOverlay::TakeOver(dialog) => {
+            Some(crate::takeover::build_take_over_dialog(state, dialog))
+        }
         ActiveOverlay::Move(dialog) => Some(crate::move_dialog::build_move_dialog(state, dialog)),
         ActiveOverlay::FanOut => Some(build_fanout_modal(state)),
         ActiveOverlay::ResumeBrowser => Some(build_resume_browser(state)),

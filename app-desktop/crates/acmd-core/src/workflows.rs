@@ -202,11 +202,6 @@ pub enum ConfirmDialog {
         host: Option<String>,
         prompt: Prompt,
     },
-    TakeOver {
-        id: String,
-        name: String,
-        host: Option<String>,
-    },
     ResumeLiveSession {
         id: String,
         name: String,

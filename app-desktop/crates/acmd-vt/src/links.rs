@@ -47,8 +47,11 @@ impl FileLink {
         if text.is_empty() {
             return None;
         }
+        let decoded;
         if let Some(rest) = text.strip_prefix("file://") {
-            text = rest;
+            // What's before the path is the machine's name, as `ls --hyperlink` has it.
+            decoded = percent_decoded(&rest[rest.find('/')?..]);
+            text = &decoded;
         } else if text.contains("://") {
             return None;
         }
@@ -67,7 +70,7 @@ impl FileLink {
             || path_part.starts_with("~/")
             || path_part.contains('/')
             || path_part.contains('\\');
-        if !looks_like_path {
+        if !looks_like_path || path_part.chars().all(|c| matches!(c, '/' | '.' | '\\')) {
             return None;
         }
 
@@ -97,8 +100,109 @@ fn split_line_col(text: &str) -> (&str, Option<u32>, Option<u32>) {
     (text, None, None)
 }
 
+fn percent_decoded(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = (bytes[i] == b'%')
+            .then(|| text.get(i + 1..i + 3))
+            .flatten()
+            .and_then(|h| u8::from_str_radix(h, 16).ok());
+        out.push(hex.unwrap_or(bytes[i]));
+        i += if hex.is_some() { 3 } else { 1 };
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// The web address or path around one of a line's cells, in its text.
+#[must_use]
+pub fn link_in(cells: &[String], at: usize) -> Option<String> {
+    let ends = |i: usize| {
+        let text = cells.get(i).map_or("", String::as_str);
+        // The second half of a wide character has no text of its own.
+        let half = text.is_empty() && i > 0 && !cells[i - 1].is_ascii();
+        !half
+            && (text.trim().is_empty() || text.contains(['"', '\'', '`', '<', '>', '│', '┃', '|']))
+    };
+    if at >= cells.len() || ends(at) {
+        return None;
+    }
+    let from = (0..at).rev().find(|i| ends(*i)).map_or(0, |i| i + 1);
+    let to = (at..cells.len()).find(|i| ends(*i)).unwrap_or(cells.len());
+    let word: String = cells[from..to].concat();
+    let web = ["https://", "http://", "mailto:"]
+        .iter()
+        .filter_map(|scheme| word.find(scheme))
+        .min();
+    if let Some(start) = web {
+        return Some(without_the_sentence(&word[start..]).to_string());
+    }
+    // A path ends at a bracket, as in `Read(src/main.rs)`.
+    let bracket = |i: &usize| cells[*i].contains(['(', ')', '[', ']', '{', '}', ',', '=']);
+    if bracket(&at) {
+        return None;
+    }
+    let from = (from..at).rev().find(bracket).map_or(from, |i| i + 1);
+    let to = (at..to).find(bracket).unwrap_or(to);
+    let path: String = cells[from..to].concat();
+    let path = path.trim_end_matches(['.', ':', ';', '!', '?']);
+    FileLink::parse(path).map(|_| path.to_string())
+}
+
+/// An address without what ends the sentence it's in. A closing bracket is the
+/// address's own when it has the opening one too.
+fn without_the_sentence(mut url: &str) -> &str {
+    loop {
+        let Some(last) = url.chars().last() else {
+            return url;
+        };
+        let open = match last {
+            ')' => '(',
+            ']' => '[',
+            '}' => '{',
+            '.' | ',' | ';' | ':' | '!' | '?' | '*' | '_' => ' ',
+            _ => return url,
+        };
+        if open != ' ' && url.matches(open).count() >= url.matches(last).count() {
+            return url;
+        }
+        url = &url[..url.len() - last.len_utf8()];
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn finds_the_link_around_a_cell() {
+        let link = |line: &str, on: &str| {
+            let cells: Vec<String> = line.chars().map(String::from).collect();
+            let at = line[..line.find(on)?].chars().count();
+            link_in(&cells, at)
+        };
+        let some = |s: &str| Some(s.to_string());
+        assert_eq!(link("at src/a.rs:4:2: bad", "a.rs"), some("src/a.rs:4:2"));
+        assert_eq!(link("⏺ Read(./src/a.rs)", "src"), some("./src/a.rs"));
+        assert_eq!(link("Read(./src/a.rs)", "Read"), None);
+        assert_eq!(
+            link("[it](https://e.com/a_(b)).", "e.com"),
+            some("https://e.com/a_(b)")
+        );
+        assert_eq!(link("│ https://e.com. │", "e.com"), some("https://e.com"));
+        assert_eq!(link("a word", "word"), None);
+        assert_eq!(link("1 / 2", "/"), None);
+        assert_eq!(link("a b", " "), None);
+        assert_eq!(link_in(&[], 0), None);
+    }
+
+    #[test]
+    fn reads_file_addresses() {
+        assert_eq!(
+            FileLink::parse("file://my-mac/tmp/a%20b.txt").map(|f| f.path),
+            Some("/tmp/a b.txt".to_string())
+        );
+    }
+
     use super::*;
 
     #[test]

@@ -1,6 +1,7 @@
 //! Incremental `libghostty-vt` render state extractor producing typed cell grids
 //! ready for `rune::grid` / `rune::GridRow` GPU rendering.
 
+use crate::mouse::ProgramModes;
 use crate::theme::Rgb;
 
 /// Visual cursor style reported by `libghostty-vt`.
@@ -53,6 +54,7 @@ pub struct RenderSnapshot {
     pub cols: u16,
     pub rows: u16,
     pub cursor: CursorState,
+    pub modes: ProgramModes,
     pub lines: Vec<RenderRow>,
 }
 
@@ -451,6 +453,7 @@ mod imp {
             Ok(RenderSnapshot {
                 cols,
                 rows: rows_count,
+                modes: terminal.program_modes(),
                 cursor: CursorState {
                     visible: cursor.visible,
                     in_viewport: cursor.viewport_has_value,
