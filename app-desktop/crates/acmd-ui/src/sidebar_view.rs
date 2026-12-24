@@ -1513,8 +1513,6 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
             let indent = 10.0 + f32::from(depth) * LEVEL_INDENT;
             let sid_tr = session_id.clone();
             let aid_tr = agent_id.clone();
-            let title_tr = prompt.clone();
-            let host_tr = state.session(&session_id).and_then(|s| s.host.clone());
             row()
                 .key(format!("sub-{idx}-{session_id}-{agent_id}"))
                 .role("button")
@@ -1532,7 +1530,7 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
                     "Sub-agent ({status}): {prompt} — click to open transcript"
                 ))
                 .on_press(move |ui: &mut UiState| {
-                    ui.open_transcript(&sid_tr, &title_tr, Some(aid_tr.clone()), host_tr.clone());
+                    ui.open_transcript(&sid_tr, Some(&aid_tr));
                 })
                 .child(
                     el().size(5.0, 5.0)

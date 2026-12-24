@@ -13,7 +13,6 @@ use crate::reply_popup_view::build_reply_popup;
 use crate::scheduled_view::build_scheduled_view;
 use crate::settings_view::build_settings_view;
 use crate::state::UiState;
-use crate::transcript_view::build_transcript_view;
 use crate::upkeep_views::{build_onboarding_modal, build_release_notes_modal, build_report_modal};
 use crate::workflows_view::{build_confirm_dialog, build_resume_browser};
 
@@ -82,7 +81,6 @@ fn overlay_content(state: &UiState, window: (f32, f32)) -> Option<El> {
         ActiveOverlay::ThemePicker { selected, .. } => Some(build_theme_picker(state, *selected)),
         ActiveOverlay::Inbox => Some(build_inbox_view(state)),
         ActiveOverlay::ReplyPopup => Some(build_reply_popup(state, window)),
-        ActiveOverlay::Transcript => Some(build_transcript_view(state)),
         ActiveOverlay::Scheduled => Some(build_scheduled_view(state)),
         ActiveOverlay::HarnessPicker => Some(crate::new_session::build_new_session(state)),
         ActiveOverlay::TakeOver(dialog) => {
