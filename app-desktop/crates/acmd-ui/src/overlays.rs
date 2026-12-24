@@ -17,8 +17,8 @@ use crate::workflows_view::{build_confirm_dialog, build_fanout_modal, build_resu
 
 /// Builds the currently active modal overlay (if any), pinned full-bleed over the window.
 #[must_use]
-pub fn build_overlay(state: &UiState) -> Option<El> {
-    let overlay = overlay_content(state)?;
+pub fn build_overlay(state: &UiState, window: (f32, f32)) -> Option<El> {
+    let overlay = overlay_content(state, window)?;
     // A modal gives the keyboard to its autofocus control, and gives it back
     // when it closes. One that's a list to go through has no field to type in
     // first.
@@ -26,7 +26,6 @@ pub fn build_overlay(state: &UiState) -> Option<El> {
         &state.app.overlay,
         ActiveOverlay::CommandPalette { .. }
             | ActiveOverlay::ThemePicker { .. }
-            | ActiveOverlay::ReplyPopup
             | ActiveOverlay::Move(_)
             | ActiveOverlay::FanOut
             | ActiveOverlay::ResumeBrowser
@@ -62,7 +61,7 @@ pub fn as_modal(overlay: El) -> El {
 /// What has the keyboard in an overlay until a field of it is clicked.
 pub const OVERLAY_FOCUS: &str = "overlay-focus";
 
-fn overlay_content(state: &UiState) -> Option<El> {
+fn overlay_content(state: &UiState, window: (f32, f32)) -> Option<El> {
     match &state.app.overlay {
         ActiveOverlay::None => None,
         ActiveOverlay::CommandPalette { query, selected } => {
@@ -70,7 +69,7 @@ fn overlay_content(state: &UiState) -> Option<El> {
         }
         ActiveOverlay::ThemePicker { selected, .. } => Some(build_theme_picker(state, *selected)),
         ActiveOverlay::Inbox => Some(build_inbox_view(state)),
-        ActiveOverlay::ReplyPopup => Some(build_reply_popup(state)),
+        ActiveOverlay::ReplyPopup => Some(build_reply_popup(state, window)),
         ActiveOverlay::Transcript => Some(build_transcript_view(state)),
         ActiveOverlay::Scheduled => Some(build_scheduled_view(state)),
         ActiveOverlay::HarnessPicker => Some(crate::new_session::build_new_session(state)),

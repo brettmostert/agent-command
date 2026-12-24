@@ -2,7 +2,7 @@
 #![allow(clippy::expect_used)]
 
 use acmd_core::{ActiveOverlay, KeyAction};
-use acmd_wire::{Group, Session, Snapshot, Workspace};
+use acmd_wire::{Group, InboxItem, Session, Snapshot, Workspace};
 use rune::{Env, Key, KeyEvent, KeyPlatform, Mods, Runtime};
 use serde_json::{Value, json};
 
@@ -125,7 +125,10 @@ impl Window {
     }
 
     fn drag(&mut self, from: &str, to: &str) {
-        let (from, to) = (self.at(from), self.at(to));
+        self.drag_to(self.at(from), self.at(to));
+    }
+
+    fn drag_to(&mut self, from: (f32, f32), to: (f32, f32)) {
         self.rt.pointer_move(from.0, from.1);
         self.rt.pointer_down(from.0, from.1);
         for step in 1..=8 {
@@ -661,6 +664,160 @@ fn a_new_group_is_made_before_its_session() {
         [(
             "group.create",
             json!({ "text": "site", "workspace_id": "w1" })
+        )]
+    );
+}
+
+fn needy_snapshot() -> Snapshot {
+    let mut snap = snapshot();
+    snap.sessions[1].status = "waiting".to_string();
+    snap.sessions[2].status = "error".to_string();
+    snap
+}
+
+#[test]
+fn the_status_bar_lists_the_sessions_that_need_you() {
+    let mut w = Window::new(needy_snapshot());
+    assert!(w.rt.find("needs-you-list").is_none());
+    let at = w.at("status-needs-you");
+    w.rt.pointer_move(at.0, at.1);
+    w.frame();
+    let list = w.rect("needs-you-list");
+    let bar = w.rect("status-needs-you");
+    assert!((list[1] + list[3] - bar[1]).abs() < 1.0, "they touch");
+    let row = w.at("needs-you-ccc");
+    w.rt.pointer_move(row.0, row.1);
+    w.frame();
+    w.click("needs-you-ccc");
+    assert_eq!(w.rt.state.focused_session_id(), Some("ccc"));
+    assert!(w.rt.find("needs-you-list").is_none());
+}
+
+#[test]
+fn clicking_needs_you_goes_through_them() {
+    let mut w = Window::new(needy_snapshot());
+    w.click("status-needs-you");
+    assert_eq!(w.rt.state.focused_session_id(), Some("bb"));
+    w.click("status-needs-you");
+    assert_eq!(w.rt.state.focused_session_id(), Some("ccc"));
+    w.click("status-needs-you");
+    assert_eq!(w.rt.state.focused_session_id(), Some("bb"));
+}
+
+fn asking(id: i64, session: &str) -> InboxItem {
+    InboxItem {
+        id,
+        session_id: session.to_string(),
+        kind: "question".to_string(),
+        state: "open".to_string(),
+        text: format!("Question {id}?"),
+        ..InboxItem::default()
+    }
+}
+
+fn inbox_snapshot() -> Snapshot {
+    Snapshot {
+        inbox: Some(vec![asking(1, "a"), asking(2, "bb")]),
+        ..snapshot()
+    }
+}
+
+#[test]
+fn the_popup_is_worked_from_the_keyboard() {
+    let mut w = Window::new(inbox_snapshot());
+    w.rt.state.open_reply_popup();
+    w.frame();
+    assert_eq!(w.rt.state.app.overlay, ActiveOverlay::ReplyPopup);
+    // Newest first, so down goes to the older one.
+    w.press(Key::Down, Mods::NONE);
+    w.keys("r");
+    w.keys("ok");
+    w.press(Key::Enter, Mods::CMD);
+    let sent = w.sent();
+    assert_eq!(sent[0].0, "inbox.answer");
+    assert_eq!(sent[0].1["id"], json!(1));
+    assert_eq!(sent[0].1["text"], json!("ok"));
+    w.press(Key::Escape, Mods::NONE);
+    assert_eq!(w.rt.state.app.overlay, ActiveOverlay::None);
+}
+
+#[test]
+fn a_new_message_leaves_the_reply_youre_typing() {
+    let mut w = Window::new(inbox_snapshot());
+    w.rt.state.open_reply_popup();
+    w.frame();
+    w.keys("r");
+    w.keys("half");
+    let mut next = inbox_snapshot();
+    next.inbox.get_or_insert_default().push(asking(3, "ccc"));
+    w.rt.state.apply_snapshot(next);
+    w.frame();
+    assert_eq!(w.rt.state.popup_reply_edit.text, "half");
+    let item =
+        w.rt.state
+            .app
+            .popup
+            .current_item(w.rt.state.app.snapshot.as_ref());
+    assert_eq!(item.map(|i| i.id), Some(2));
+}
+
+#[test]
+fn a_message_never_replaces_what_you_have_open() {
+    let mut w = Window::new(snapshot());
+    w.rt.state.app.overlay = ActiveOverlay::Settings;
+    w.rt.state.window_focused = false;
+    w.rt.state.apply_snapshot(inbox_snapshot());
+    assert_eq!(w.rt.state.app.overlay, ActiveOverlay::Settings);
+}
+
+#[test]
+fn dragging_a_corner_resizes_the_popup() {
+    let mut w = Window::new(inbox_snapshot());
+    w.rt.state.open_reply_popup();
+    w.frame();
+    let before = w.rect("popup-card");
+    let from = w.at("popup-resize-xy");
+    w.drag_to(from, (from.0 + 40.0, from.1 + 30.0));
+    let after = w.rect("popup-card");
+    assert!((after[2] - before[2] - 80.0).abs() < 1.5);
+    assert!((after[3] - before[3] - 30.0).abs() < 1.5);
+    let right = after[0] + after[2];
+    assert!(
+        (right - before[0] - before[2] - 40.0).abs() < 1.5,
+        "the edge follows"
+    );
+}
+
+#[test]
+fn the_popup_shortcut_turns_it_on_or_off() {
+    let mut w = Window::new(inbox_snapshot());
+    w.rt.state.execute_action(KeyAction::ToggleReplyPopup);
+    assert!(!w.rt.state.app.popup.enabled);
+    assert_eq!(w.rt.state.app.overlay, ActiveOverlay::None);
+}
+
+#[test]
+fn an_older_snapshot_doesnt_lose_a_session_just_started() {
+    let mut w = Window::new(snapshot());
+    let made = json!({ "id": "new1", "name": "new1", "status": "idle", "harness_kind": "claude" });
+    w.rt.state.show_new_session(made, None, false);
+    w.rt.state.apply_snapshot(snapshot());
+    let mut next = snapshot();
+    next.sessions.push(session("new1", None));
+    w.rt.state.apply_snapshot(next);
+    assert_eq!(w.rt.state.focused_session_id(), Some("new1"));
+}
+
+#[test]
+fn what_opens_the_popup_keeps_the_rest_of_the_profile() {
+    let mut w = Window::new(snapshot());
+    w.rt.state.client_profile.notify = Some(vec!["waiting".to_string()]);
+    w.rt.state.set_popup_opens(acmd_core::PopupOpens::Never);
+    assert_eq!(
+        w.sent(),
+        [(
+            "client.profile.set",
+            json!({ "notify": ["waiting"], "popup_opens": "never" })
         )]
     );
 }

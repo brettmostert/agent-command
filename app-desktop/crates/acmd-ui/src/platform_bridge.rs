@@ -7,7 +7,7 @@ use acmd_platform::{
     TRAY_ACT_SETTINGS, TRAY_ACT_SHORTCUTS, TRAY_ACT_THEME_PICKER, TrayEntry, build_tray_entries,
     render_tray_icon_rgba,
 };
-use acmd_wire::Snapshot;
+use acmd_wire::{Notice, Snapshot};
 use rune::AppHandle;
 use rune::taskbar::set_app_badge;
 use rune::tray::{Tray, TrayEvent, TrayIcon, TrayItem, TraySpec};
@@ -151,19 +151,15 @@ impl DesktopBridge {
     }
 
     /// Synchronizes Dock/taskbar badge, system tray icon/menu, and OS notifications.
-    #[allow(clippy::too_many_arguments)]
-    pub fn sync<F>(
+    pub fn sync(
         &mut self,
         snap: &Snapshot,
         waiting_count: usize,
         badge_count: u32,
         popup_open: bool,
-        muted_sessions: &[String],
-        muted_groups: &[String],
-        suppress_session: F,
-    ) where
-        F: Fn(&str) -> bool,
-    {
+        client_id: &str,
+        hides_notice: impl Fn(&Notice) -> bool,
+    ) {
         if rune::is_headless() {
             return;
         }
@@ -195,10 +191,8 @@ impl DesktopBridge {
             tray.set_tooltip(tip);
         }
 
-        // 3. Reconcile OS notifications (post new/updated, withdraw resolved).
-        let ops =
-            self.notifications
-                .reconcile(snap, muted_sessions, muted_groups, suppress_session);
+        // 3. OS notifications, from the daemon's notices.
+        let ops = self.notifications.take(snap, client_id, hides_notice);
         let mut withdraw_ids: Vec<String> = Vec::new();
         for op in ops {
             match op {

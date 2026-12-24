@@ -329,7 +329,7 @@ impl KeyAction {
             Self::OpenShortcuts => "Keyboard Shortcuts",
             Self::OpenInEditor => "Open in Editor",
             Self::ReadAloud => "Read Aloud",
-            Self::ToggleReplyPopup => "Toggle Reply Popup",
+            Self::ToggleReplyPopup => "Turn the Reply Popup On or Off",
             Self::ToggleMute => "Mute or Unmute Session",
             Self::Rename => "Rename",
             Self::Archive => "Archive",

@@ -73,134 +73,146 @@ impl PopupOpens {
             _ => Self::NeedsYou,
         }
     }
+
+    /// Whether an Inbox item of this kind opens the popup.
+    #[must_use]
+    pub fn opens_for_item(self, kind: &str) -> bool {
+        match self {
+            Self::NeedsYou => matches!(kind, "question" | "permission" | "error" | ""),
+            Self::Everything => true,
+            Self::Never => false,
+        }
+    }
+
+    /// The same, for a notice's kind: its names differ from an item's.
+    #[must_use]
+    pub fn opens_for_notice(self, kind: &str) -> bool {
+        match self {
+            Self::NeedsYou => matches!(kind, "waiting" | "error"),
+            Self::Everything => matches!(kind, "waiting" | "error" | "done"),
+            Self::Never => false,
+        }
+    }
 }
 
-/// Headless Reply Popup state.
+/// Reply Popup state. Where it shows is the app's to know.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReplyPopupState {
-    pub open: bool,
-    /// Master on/off toggle (`PopupSettings.shared.enabled`), independent of current visibility.
+    /// Whether it opens by itself.
     pub enabled: bool,
     pub style: PopupStyle,
     pub opens: PopupOpens,
     pub auto_read_aloud: bool,
-    pub queue_index: usize,
+    /// The item shown. The queue changes under it, so it's kept by id: a reply
+    /// being typed must stay with its item.
+    shown: Option<i64>,
+    /// Where that item was, for when it leaves the queue.
+    at: usize,
     seen_item_ids: BTreeSet<i64>,
 }
 
 impl Default for ReplyPopupState {
     fn default() -> Self {
         Self {
-            open: false,
             enabled: true,
             style: PopupStyle::default(),
             opens: PopupOpens::default(),
             auto_read_aloud: false,
-            queue_index: 0,
+            shown: None,
+            at: 0,
             seen_item_ids: BTreeSet::new(),
         }
     }
 }
 
 impl ReplyPopupState {
-    /// Seeds `seen_item_ids` from the initial snapshot so startup doesn't pop old items.
+    /// Notes the items there already, so starting the app doesn't open it.
     pub fn seed_seen(&mut self, snap: &Snapshot) {
-        if let Some(items) = &snap.inbox {
-            for item in items {
-                self.seen_item_ids.insert(item.id);
-            }
-        }
+        self.seen_item_ids
+            .extend(snap.inbox.iter().flatten().map(|i| i.id));
     }
 
-    /// Evaluates newly arrived items in `snap` and auto-opens the popup when policy matches.
-    ///
-    /// Returns the newly triggered item if the popup should open (and optionally trigger Read Aloud).
-    pub fn observe_snapshot(
+    /// Takes a snapshot's items, and returns the first new one that opens the
+    /// popup. Call it for every snapshot, so none is new twice.
+    pub fn arrived(
         &mut self,
         snap: &Snapshot,
         muted_sessions: &[String],
         muted_groups: &[String],
     ) -> Option<InboxItem> {
-        let items = snap.inbox.as_deref()?;
-        let mut newly_arrived = Vec::new();
-        for item in items {
-            if self.seen_item_ids.insert(item.id) {
-                newly_arrived.push(item);
+        let mut first = None;
+        for item in snap.inbox.iter().flatten() {
+            let new = self.seen_item_ids.insert(item.id);
+            if new
+                && first.is_none()
+                && self.enabled
+                && !item.read
+                && self.opens.opens_for_item(&item.kind)
+                && (is_item_open(item) || self.opens == PopupOpens::Everything)
+                && !is_session_muted(&item.session_id, Some(snap), muted_sessions, muted_groups)
+            {
+                first = Some(item.clone());
             }
         }
-        if !self.enabled || self.opens == PopupOpens::Never || newly_arrived.is_empty() {
-            return None;
-        }
-
-        let trigger = newly_arrived.into_iter().find(|item| {
-            if is_session_muted(&item.session_id, Some(snap), muted_sessions, muted_groups) {
-                return false;
-            }
-            match self.opens {
-                PopupOpens::NeedsYou => {
-                    is_item_open(item)
-                        && !item.read
-                        && matches!(item.kind.as_str(), "question" | "permission" | "error" | "")
-                }
-                PopupOpens::Everything => !item.read,
-                PopupOpens::Never => false,
-            }
-        })?;
-
-        self.open = true;
-        self.queue_index = 0;
-        Some(trigger.clone())
+        first
     }
 
-    /// Returns the actionable queue items shown in the Reply Popup.
+    /// The items it goes through: those waiting for an answer, then the unread
+    /// ones, newest first.
     #[must_use]
     pub fn queue_items(&self, snap: Option<&Snapshot>) -> Vec<InboxItem> {
-        let Some(items) = snap.and_then(|s| s.inbox.as_deref()) else {
-            return Vec::new();
-        };
-        let mut out: Vec<InboxItem> = items
+        let mut out: Vec<InboxItem> = snap
             .iter()
+            .flat_map(|s| s.inbox.iter().flatten())
             .filter(|i| is_item_open(i) || !i.read)
             .cloned()
             .collect();
-        out.sort_by(|a, b| {
-            is_item_open(b)
-                .cmp(&is_item_open(a))
-                .then_with(|| b.id.cmp(&a.id))
-        });
+        out.sort_by_key(|i| (!is_item_open(i), std::cmp::Reverse(i.id)));
         out
     }
 
-    /// Returns the currently focused item in the Reply Popup queue.
+    /// Where the item shown is in the queue.
+    #[must_use]
+    pub fn position(&self, queue: &[InboxItem]) -> usize {
+        queue
+            .iter()
+            .position(|i| Some(i.id) == self.shown)
+            .unwrap_or_else(|| self.at.min(queue.len().saturating_sub(1)))
+    }
+
+    /// The item shown.
     #[must_use]
     pub fn current_item(&self, snap: Option<&Snapshot>) -> Option<InboxItem> {
-        let q = self.queue_items(snap);
-        if q.is_empty() {
-            return None;
-        }
-        let idx = self.queue_index.min(q.len() - 1);
-        q.into_iter().nth(idx)
+        let mut queue = self.queue_items(snap);
+        let at = self.position(&queue);
+        (at < queue.len()).then(|| queue.swap_remove(at))
     }
 
-    /// Steps forward or backward through the popup queue.
-    pub fn step(&mut self, delta: isize, total: usize) {
-        if total == 0 {
-            self.queue_index = 0;
+    /// Shows an item.
+    pub fn show(&mut self, id: i64) {
+        self.shown = Some(id);
+    }
+
+    /// Settles on the item shown, after the queue has changed. Returns whether
+    /// it's another one now.
+    pub fn settle(&mut self, snap: Option<&Snapshot>) -> bool {
+        let queue = self.queue_items(snap);
+        self.at = self.position(&queue);
+        let now = queue.get(self.at).map(|i| i.id);
+        let changed = now != self.shown;
+        self.shown = now;
+        changed
+    }
+
+    /// Goes `delta` items through the queue, round its ends.
+    pub fn step(&mut self, delta: isize, snap: Option<&Snapshot>) {
+        let queue = self.queue_items(snap);
+        if queue.is_empty() {
             return;
         }
-        let cur = self.queue_index.min(total - 1) as isize;
-        let next = (cur + delta).rem_euclid(total as isize) as usize;
-        self.queue_index = next;
-    }
-
-    /// Returns `true` when an active Reply Popup should suppress a duplicate OS notification banner.
-    #[must_use]
-    pub fn suppresses_banner(&self, session_id: &str, snap: Option<&Snapshot>) -> bool {
-        if !self.open {
-            return false;
-        }
-        self.current_item(snap)
-            .is_some_and(|item| item.session_id == session_id)
+        let len = queue.len() as isize;
+        self.at = (self.position(&queue) as isize + delta).rem_euclid(len) as usize;
+        self.shown = Some(queue[self.at].id);
     }
 }
 
@@ -208,7 +220,18 @@ impl ReplyPopupState {
 mod tests {
     use super::*;
 
-    fn mk_snap(items: Vec<InboxItem>) -> Snapshot {
+    fn item(id: i64, session: &str, kind: &str, read: bool) -> InboxItem {
+        InboxItem {
+            id,
+            session_id: session.to_string(),
+            kind: kind.to_string(),
+            state: if kind == "done" { "" } else { "open" }.to_string(),
+            read,
+            ..InboxItem::default()
+        }
+    }
+
+    fn snap(items: Vec<InboxItem>) -> Snapshot {
         Snapshot {
             inbox: Some(items),
             ..Snapshot::default()
@@ -216,57 +239,64 @@ mod tests {
     }
 
     #[test]
-    fn auto_opens_only_for_unseen_unmuted_items_and_suppresses_banners() {
+    fn it_opens_once_for_a_new_item_you_want_it_for() {
         let mut popup = ReplyPopupState::default();
-        let initial = mk_snap(vec![InboxItem {
-            id: 1,
-            session_id: "s1".to_string(),
-            state: "open".to_string(),
-            read: false,
-            text: "Old item".to_string(),
-            ..InboxItem::default()
-        }]);
-        popup.seed_seen(&initial);
-        assert!(!popup.open);
-
-        // New item for a muted session does NOT open the popup.
-        let muted_snap = mk_snap(vec![
-            InboxItem {
-                id: 1,
-                session_id: "s1".to_string(),
-                state: "open".to_string(),
-                read: false,
-                ..InboxItem::default()
-            },
-            InboxItem {
-                id: 2,
-                session_id: "s-muted".to_string(),
-                state: "open".to_string(),
-                read: false,
-                text: "Muted alert".to_string(),
-                ..InboxItem::default()
-            },
-        ]);
-        assert!(
+        let old = item(1, "a", "question", false);
+        popup.seed_seen(&snap(vec![old.clone()]));
+        let muted = ["quiet".to_string()];
+        let arrive = |popup: &mut ReplyPopupState, new: InboxItem| {
             popup
-                .observe_snapshot(&muted_snap, &["s-muted".to_string()], &[])
-                .is_none()
+                .arrived(&snap(vec![old.clone(), new]), &muted, &[])
+                .map(|i| i.id)
+        };
+        assert_eq!(
+            arrive(&mut popup, item(2, "quiet", "question", false)),
+            None
         );
-        assert!(!popup.open);
+        assert_eq!(arrive(&mut popup, item(3, "a", "done", false)), None);
+        assert_eq!(arrive(&mut popup, item(4, "a", "question", true)), None);
+        assert_eq!(arrive(&mut popup, item(5, "a", "question", false)), Some(5));
+        assert_eq!(arrive(&mut popup, item(5, "a", "question", false)), None);
 
-        // New item for an unmuted session DOES auto-open and suppress duplicate OS banners.
-        let active_snap = mk_snap(vec![InboxItem {
-            id: 3,
-            session_id: "s-live".to_string(),
-            state: "open".to_string(),
-            read: false,
-            text: "Approve tool call?".to_string(),
-            ..InboxItem::default()
-        }]);
-        let trig = popup.observe_snapshot(&active_snap, &[], &[]);
-        assert_eq!(trig.map(|i| i.id), Some(3));
-        assert!(popup.open);
-        assert!(popup.suppresses_banner("s-live", Some(&active_snap)));
-        assert!(!popup.suppresses_banner("other", Some(&active_snap)));
+        popup.opens = PopupOpens::Everything;
+        assert_eq!(arrive(&mut popup, item(6, "a", "done", false)), Some(6));
+        popup.opens = PopupOpens::Never;
+        assert_eq!(arrive(&mut popup, item(7, "a", "error", false)), None);
+        popup.opens = PopupOpens::Everything;
+        popup.enabled = false;
+        assert_eq!(arrive(&mut popup, item(8, "a", "error", false)), None);
+    }
+
+    #[test]
+    fn a_new_item_doesnt_change_the_one_shown() {
+        let mut popup = ReplyPopupState::default();
+        let one = snap(vec![item(1, "a", "question", false)]);
+        popup.settle(Some(&one));
+        let two = snap(vec![
+            item(1, "a", "question", false),
+            item(2, "b", "question", false),
+        ]);
+        assert!(!popup.settle(Some(&two)));
+        assert_eq!(popup.current_item(Some(&two)).map(|i| i.id), Some(1));
+
+        popup.step(1, Some(&two));
+        assert_eq!(popup.current_item(Some(&two)).map(|i| i.id), Some(2));
+        popup.step(1, Some(&two));
+        assert_eq!(popup.current_item(Some(&two)).map(|i| i.id), Some(1));
+
+        let answered = snap(vec![item(2, "b", "question", false)]);
+        assert!(popup.settle(Some(&answered)));
+        assert_eq!(popup.current_item(Some(&answered)).map(|i| i.id), Some(2));
+        assert!(popup.settle(Some(&snap(Vec::new()))));
+        assert_eq!(popup.current_item(Some(&snap(Vec::new()))), None);
+    }
+
+    #[test]
+    fn what_opens_it_covers_notices_too() {
+        assert!(PopupOpens::NeedsYou.opens_for_notice("waiting"));
+        assert!(!PopupOpens::NeedsYou.opens_for_notice("done"));
+        assert!(PopupOpens::Everything.opens_for_notice("done"));
+        assert!(!PopupOpens::Everything.opens_for_notice("paused"));
+        assert!(!PopupOpens::Never.opens_for_notice("waiting"));
     }
 }
