@@ -87,3 +87,33 @@ func TestTerminalFallsBackToWhatsInFront(t *testing.T) {
 		t.Errorf("inbox: %+v, want the permission no longer relevant, after the prompt", items)
 	}
 }
+
+func TestATerminalsLastActivityIsWhenItWasLastUsed(t *testing.T) {
+	sessionsHere(t)
+	p := testPaths(t)
+	fh, ff := &fakeHosts{paths: p}, &fakeFront{}
+	start(t, p, func(c *Config) {
+		c.Hosts = fh
+		c.FrontEvery = 10 * time.Millisecond
+		c.HostFront = ff.get
+		c.UnknownAfter = time.Hour
+	})
+	c := dial(t, p)
+	s := newSess(t, c, ipc.NewRequest{Cwd: "/w/api", HarnessKind: core.HarnessTerminal})
+	last := func() time.Time { return sessionByID(t, c, s.ID).LastEventAt }
+	made := last()
+
+	used := made.Add(2 * time.Hour).Truncate(time.Millisecond)
+	ff.set(term.Front{Shell: true, Active: used})
+	waitFor(t, "the time it was typed in", func() bool { return last().Equal(used) })
+
+	// Moments later isn't worth telling every client about, and an agent in it
+	// reports its own activity.
+	ff.set(term.Front{Name: "make", Active: used.Add(30 * time.Second)})
+	time.Sleep(60 * time.Millisecond)
+	ff.set(term.Front{Name: "claude", Active: used.Add(time.Hour)})
+	time.Sleep(60 * time.Millisecond)
+	if got := last(); !got.Equal(used) {
+		t.Errorf("last activity %v, want %v", got, used)
+	}
+}

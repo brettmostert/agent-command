@@ -161,30 +161,27 @@ fn handle_key_preview(ui: &mut UiState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
 
     match &ui.app.overlay {
-        ActiveOverlay::CommandPalette { query, selected: _ } => {
-            let is_ctrl_j =
-                ev.mods.ctrl && matches!(&ev.key, Key::Text(s) if s.eq_ignore_ascii_case("j"));
-            let is_ctrl_k =
-                ev.mods.ctrl && matches!(&ev.key, Key::Text(s) if s.eq_ignore_ascii_case("k"));
+        ActiveOverlay::CommandPalette { .. } => {
+            let ctrl = |c: &str| {
+                ev.mods.ctrl && matches!(&ev.key, Key::Text(s) if s.eq_ignore_ascii_case(c))
+            };
             if matches!(ev.key, Key::Escape) {
                 ui.close_overlay();
                 return true;
             }
-            if matches!(ev.key, Key::Down) || is_ctrl_j {
-                let len = ui.palette_items(query).len();
-                if len > 0
-                    && let ActiveOverlay::CommandPalette { selected, .. } = &mut ui.app.overlay
-                {
-                    *selected = (*selected + 1) % len;
-                }
+            if matches!(ev.key, Key::Tab) {
+                ui.step_palette_section(!ev.mods.shift);
+                tx.scroll_into_view_in("palette-results", "pal-item-0".to_string());
                 return true;
             }
-            if matches!(ev.key, Key::Up) || is_ctrl_k {
-                let len = ui.palette_items(query).len();
+            let down = matches!(ev.key, Key::Down) || ctrl("j");
+            if down || matches!(ev.key, Key::Up) || ctrl("k") {
+                let len = ui.palette_items().len();
                 if len > 0
                     && let ActiveOverlay::CommandPalette { selected, .. } = &mut ui.app.overlay
                 {
-                    *selected = (*selected + len - 1) % len;
+                    *selected = (*selected + if down { 1 } else { len - 1 }) % len;
+                    tx.scroll_into_view_in("palette-results", format!("pal-item-{selected}"));
                 }
                 return true;
             }
@@ -360,6 +357,11 @@ fn seed_palette_scene(ui: &mut UiState) {
     ui.open_command_palette();
 }
 
+fn seed_palette_move_scene(ui: &mut UiState) {
+    seed_palette_scene(ui);
+    ui.show_palette_section(Some(acmd_core::PaletteSection::Move));
+}
+
 fn seed_theme_scene(ui: &mut UiState) {
     ui.seed_demo_state();
     ui.open_theme_picker();
@@ -459,6 +461,15 @@ fn seed_move_scene(ui: &mut UiState) {
 
 /// The sidebar with the keyboard, rows marked, and a session's menu open.
 fn seed_sidebar_scene(ui: &mut UiState) {
+    if let Some(s) = ui
+        .app
+        .snapshot
+        .iter_mut()
+        .flat_map(|s| s.sessions.iter_mut())
+        .find(|s| s.harness_kind == "terminal")
+    {
+        s.last_event_at = Some("2020-01-01T00:00:00Z".to_string());
+    }
     ui.seed_demo_state();
     ui.enter_sidebar();
     let ids = ui.listed_sessions();
@@ -477,6 +488,7 @@ type SceneEntry = (&'static str, fn(&mut UiState));
 static SCENES: &[SceneEntry] = &[
     ("demo", seed_demo_scene),
     ("palette", seed_palette_scene),
+    ("palette-move", seed_palette_move_scene),
     ("theme", seed_theme_scene),
     ("inbox", seed_inbox_scene),
     ("popup", seed_popup_scene),

@@ -40,6 +40,7 @@ The [README](../README.md#features) lists what Agent Command does. This page say
 
 ## Groups and folders
 
+- **Inactive sessions go grey:** a session with no activity for 24 hours is greyed out in the sidebar, and its tooltip says for how long. Settings → General → Grey out inactive sessions after changes the time, or turns it off. One that's working or needs you never goes grey. This is each app's own setting.
 - **Groups** have a name and a colour. Create, rename, recolour and reorder them, by dragging, from a menu or from the palette. Drag sessions into them, or use a menu, the palette or `acmd move`. Marked sessions move together, with their sets.
 - **Collapse** a group to its header, which shows how many sessions it has and the most urgent status in it. **Focus** a group to collapse the others.
 - **Mute** a group to keep every session in it quiet, including ones added later. See **Mute** under the popup and notifications below.
@@ -101,7 +102,8 @@ Open them with ⇧⌘J, or **Scheduled** in the status bar.
 - **Going to a session:** click it in the sidebar to switch to it and type in its terminal. A click on one that has stopped shows it without resuming it; Return or a double click resumes it. ⌘1 to ⌘9 show a session, counting down the sidebar, from anywhere in the app. ⇧⌘A goes to the next one that needs you: waiting, then errors, then finished turns you haven't seen. ⌃⌘A brings the app forward from any app, and hides it again when you're in it.
 - **Keyboard shortcuts** (⌘/, or **Keyboard Shortcuts** in the Help menu): every shortcut in one list, grouped by where it works. `acmd keys` prints the same list in a terminal (`--markdown` or `--json` too). Click **+** beside one and press a key to add or change it, **×** on a key to remove it, or the arrow to put back the default. It says when two actions share a key, and won't take a key that would stop a terminal or a text field getting it.
 - **Your editor:** ⇧⌘E (or **Open in Editor** in a session's menu, the File menu or the command popup) opens the session's folder in the editor chosen in Settings → Editor: VS Code, Cursor, Zed, IntelliJ IDEA or your own command. ⌘-click a file path in a terminal, such as `src/app/main.swift:42` in Claude's output, and it opens at that line, in the session's folder's window. A path is only ever opened in your editor, never run. From a terminal: `acmd open <session>` and `acmd edit <file[:line[:col]]>`.
-- **Command popup** and a live **theme picker**, using Ghostty's themes.
+- **Command popup** (⇧⌘P): commands first, then places to go to (sessions, workspaces and groups), then places to move to. **Tab** goes through All, Commands, Go to and Move, to search one of them; typing `go to api` or `move to backend` does the same. It acts on the sessions you marked, else the sidebar's row, else the session you're in.
+- A live **theme picker**, using Ghostty's themes.
 
 ## Settings and upkeep
 

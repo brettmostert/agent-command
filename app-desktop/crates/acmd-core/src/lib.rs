@@ -1,5 +1,6 @@
 //! Headless desktop UI state, models, and local preferences.
 
+pub mod activity;
 pub mod archive;
 pub mod changes;
 pub mod inbox;
@@ -35,12 +36,12 @@ pub use inbox::{
 };
 pub use keymap::{KeyAction, KeyCombo, KeySection, Keymap, ShortcutClash, ShortcutsEditorState};
 pub use moves::{
-    Destination, MoveDialog, MoveRow, MoveTo, Op, Picked, SidebarDrop, destinations, drop_on,
-    home_of, leaving_fan_out, move_ops, session_title, step_group, step_workspace,
+    Destination, MoveDialog, MoveRow, MoveTo, Op, Picked, SidebarDrop, can_move, destinations,
+    drop_on, home_of, leaving_fan_out, move_ops, session_title, step_group, step_workspace,
 };
 pub use mute::{is_group_muted, is_session_muted, toggle_mute_id};
 pub use new_session::{GroupChoice, NewSessionDraft, Place, Runs};
-pub use palette::{PaletteCommand, PaletteContext, PaletteItem, filter_palette};
+pub use palette::{PaletteCommand, PaletteContext, PaletteItem, PaletteSection, filter_palette};
 pub use pane_sets::PaneSets;
 pub use pane_tree::{
     DividerPlacement, FocusDirection, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO, PaneNode, PanePlacement,
@@ -104,6 +105,8 @@ pub enum ActiveOverlay {
     None,
     CommandPalette {
         query: String,
+        /// The one section it's showing, if not all.
+        only: Option<PaletteSection>,
         selected: usize,
     },
     ThemePicker {
@@ -204,6 +207,9 @@ pub struct DesktopPrefs {
     pub last_release_notes_version: Option<String>,
     #[serde(default)]
     pub sidebar_options: SidebarOptions,
+    /// Hours without activity before the sidebar greys a session out. 0 is never.
+    #[serde(default = "activity::default_inactive_hours")]
+    pub inactive_after_hours: u32,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub keybindings: BTreeMap<String, Vec<String>>,
 }
@@ -263,6 +269,7 @@ impl Default for DesktopPrefs {
             show_release_notes_after_updates: true,
             last_release_notes_version: None,
             sidebar_options: SidebarOptions::default(),
+            inactive_after_hours: activity::default_inactive_hours(),
             keybindings: BTreeMap::new(),
         }
     }

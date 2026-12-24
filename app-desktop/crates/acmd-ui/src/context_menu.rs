@@ -1,7 +1,7 @@
 //! Right-click sidebar context menus and Group / Folder / Workspace CRUD dialogs.
 
 use acmd_core::{
-    ConfirmDialog, KeyAction, PaletteCommand, Picked, destinations, entity_key, is_agent_session,
+    ConfirmDialog, KeyAction, PaletteCommand, Picked, can_move, entity_key, is_agent_session,
     session_title, step_group, step_workspace,
 };
 use acmd_wire::{Group, Session, Workspace};
@@ -286,14 +286,14 @@ fn session_menu(state: &UiState, s: &Session) -> Menu {
             ui.execute_action(KeyAction::SideBySide);
         });
     }
-    menu.command("rename", "Rename…", PaletteCommand::RenameSession(id()));
+    menu.command("rename", "Rename…", PaletteCommand::Rename(picked.clone()));
     if state
         .app
         .snapshot
         .as_ref()
-        .is_some_and(|snap| !destinations(snap, &picked).is_empty())
+        .is_some_and(|snap| can_move(snap, &picked))
     {
-        menu.command("move", "Move…", PaletteCommand::OpenMove(id()));
+        menu.command("move", "Move…", PaletteCommand::OpenMove(picked.clone()));
     }
     if state.app.panes.set_id_of(&s.id).is_some() {
         menu.command(
@@ -306,7 +306,7 @@ fn session_menu(state: &UiState, s: &Session) -> Menu {
     menu.command(
         "mute",
         if muted { "Unmute" } else { "Mute" },
-        PaletteCommand::ToggleSessionMute(id()),
+        PaletteCommand::ToggleMute(picked.clone()),
     );
     menu.line();
     menu.command("inbox", "Inbox", PaletteCommand::InboxForSession(id()));
@@ -343,7 +343,10 @@ fn session_menu(state: &UiState, s: &Session) -> Menu {
             } else {
                 "Turn Remote Off"
             },
-            PaletteCommand::SetSessionRemote { id: id(), on },
+            PaletteCommand::SetRemote {
+                ids: vec![id()],
+                on,
+            },
         );
     }
     menu.line();
@@ -404,7 +407,7 @@ fn group_menu(state: &UiState, key: &str, g: &Group) -> Menu {
         let key = k();
         menu.item("edit", label, move |ui| ui.edit_group(&key));
     }
-    if snap.is_some_and(|s| !destinations(s, &picked).is_empty()) {
+    if snap.is_some_and(|s| can_move(s, &picked)) {
         let picked = picked.clone();
         menu.item("move", "Move…", move |ui| ui.ask_move(picked.clone()));
     }
@@ -481,16 +484,11 @@ fn workspace_menu(state: &UiState, key: &str, w: &Workspace) -> Menu {
             menu.item(name, label, move |ui| ui.step_workspace(&key, up));
         }
     }
-    let edit = w.clone();
-    menu.item("edit", "Edit Workspace…", move |ui| {
-        ui.open_workspace_crud_modal(
-            Some(edit.id.clone()),
-            edit.host.clone().filter(|h| !h.is_empty()),
-            &edit.name,
-            edit.path.as_deref().unwrap_or(""),
-            edit.description.as_deref().unwrap_or(""),
-        );
-    });
+    menu.command(
+        "edit",
+        "Edit Workspace…",
+        PaletteCommand::EditWorkspace(key.to_string()),
+    );
     menu.line();
     for (i, link) in w.links.iter().flatten().enumerate() {
         let name = link

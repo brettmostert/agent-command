@@ -153,6 +153,9 @@ func (s *Server) Serve(ctx context.Context) error {
 					_, _ = c.Write(b)
 					_ = c.Close()
 				case err == nil && typ == frameWrite:
+					st.mu.Lock()
+					st.typed = time.Now()
+					st.mu.Unlock()
 					_, _ = pt.Write(p)
 					_ = c.Close()
 				case err == nil && typ == frameText:
@@ -229,6 +232,8 @@ type serverState struct {
 
 	osc   oscAgentScanner
 	agent AgentState // the agent's last OSC 7501 report
+
+	typed, printed time.Time // the last input from someone, and the last output
 }
 
 // client is an attached pane. Its output goes through a queue and a goroutine of
@@ -314,6 +319,7 @@ func (st *serverState) output(p []byte) {
 		st.mu.Unlock()
 		return
 	}
+	st.printed = time.Now()
 	st.screen.Write(p)
 	for _, rep := range st.osc.scan(p) {
 		rep.Seq, rep.At = st.agent.Seq+1, time.Now()
@@ -432,6 +438,9 @@ func (st *serverState) input(c net.Conn, p []byte) []byte {
 		return p
 	}
 	control, all, acts := sortInput(p, st.focus.program)
+	if control {
+		st.typed = time.Now()
+	}
 	if control && st.active != cl && cl.size.Rows != 0 && cl.size.Cols != 0 {
 		st.activate(cl)
 	}
@@ -458,7 +467,8 @@ func (st *serverState) resize(ws winsize) {
 	st.size = ws
 }
 
-// front names the program in front of the PTY. It reads the PTY's descriptor,
+// front names the program in front of the PTY, and says when the terminal was
+// last used. It reads the PTY's descriptor,
 // so like resize it runs with mu held and not once the server is closed: Serve
 // closes the PTY after that.
 func (st *serverState) front() (Front, bool) {
@@ -467,7 +477,12 @@ func (st *serverState) front() (Front, bool) {
 	if st.closed {
 		return Front{}, false
 	}
-	return st.pty.Front()
+	f, ok := st.pty.Front()
+	f.Active = st.typed
+	if !f.Shell && st.printed.After(f.Active) {
+		f.Active = st.printed
+	}
+	return f, ok
 }
 
 func (st *serverState) text() string {

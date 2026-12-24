@@ -1,21 +1,23 @@
-//! Context-aware Command Palette and Session Quick Switcher, matching
-//! `app/Sources/AgentCommand/Palette.swift`.
+//! The command palette: commands first, then places to go, then places to move
+//! things to. What it offers depends on what's selected and shown.
 
-use crate::moves::{MoveTo, Picked, destinations};
-use crate::sidebar::entity_key;
-use acmd_wire::{Group, Session, Snapshot};
+use crate::moves::{MoveTo, Picked, can_move, destinations, ordered_workspaces, session_title};
+use crate::sidebar::{entity_key, needs_you_ids};
+use acmd_wire::{Group, Session, Snapshot, Workspace};
 
 use crate::keymap::{KeyAction, Keymap};
-use crate::mute::{is_group_muted, is_session_muted};
+use crate::mute::is_group_muted;
 use crate::reply_popup::{PopupOpens, PopupStyle};
 use crate::status::is_agent_session;
 
-/// Runtime UI context passed into [`filter_palette`] so context-based commands
-/// (current session, group, workspace, panes, speech, popup, hosting) appear accurately.
+/// What the palette's entries depend on.
 #[derive(Debug, Clone, Default)]
 pub struct PaletteContext<'a> {
     pub snapshot: Option<&'a Snapshot>,
     pub focused_session_id: Option<&'a str>,
+    /// What an action applies to: what's marked, else the sidebar's row, else
+    /// the focused session.
+    pub targets: Picked,
     pub shown_workspace: Option<&'a str>,
     pub focused_group: Option<&'a str>,
     pub muted_sessions: &'a [String],
@@ -23,10 +25,14 @@ pub struct PaletteContext<'a> {
     pub pane_count: usize,
     pub in_set: bool,
     pub is_side_by_side: bool,
+    /// How many sessions Side by Side would show.
+    pub side_by_side_count: usize,
+    pub changes_popped_out: bool,
     pub speech_supported: bool,
     pub speech_enabled: bool,
     pub speech_speaking: bool,
     pub popup_enabled: bool,
+    pub popup_popped_out: bool,
     pub popup_style: PopupStyle,
     pub popup_opens: PopupOpens,
     pub popup_auto_read: bool,
@@ -34,10 +40,10 @@ pub struct PaletteContext<'a> {
     pub hosting_enabled: bool,
 }
 
-/// Executable command emitted when the user confirms a palette row.
+/// What a palette entry does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PaletteCommand {
-    // Session navigation & lifecycle
+    // Sessions
     SelectSession(String),
     NextNeedsYou,
     NewSession {
@@ -45,26 +51,33 @@ pub enum PaletteCommand {
         harness_id: Option<String>,
     },
     NewSessionOnHost(String),
+    NewSessionInGroup(String),
     OpenNewSession,
     OpenResume,
     OpenTakeOver,
     OpenFanOut,
-    // Current session context actions
-    RenameSession(String),
-    ArchiveSession(String),
-    ToggleSessionMute(String),
-    SetSessionRemote {
-        id: String,
-        on: bool,
-    },
-    /// Asks where to move the current session.
-    OpenMove(String),
-    MoveSession {
-        id: String,
+    // What's picked
+    Rename(Picked),
+    Archive(Picked),
+    ToggleMute(Picked),
+    /// Asks where to move it.
+    OpenMove(Picked),
+    Move {
+        picked: Picked,
         to: MoveTo,
+    },
+    /// Moves it into a new group (or folder), once its form is filled in.
+    MoveToNewGroup {
+        picked: Picked,
+        folder: bool,
+    },
+    SetRemote {
+        ids: Vec<String>,
+        on: bool,
     },
     OpenInEditor(String),
     OpenChanges,
+    PopOutChanges(bool),
     OpenTranscript(String),
     InboxForSession(String),
     CopyText {
@@ -72,10 +85,17 @@ pub enum PaletteCommand {
         text: String,
     },
     TakeOverInto(String),
-    // Group & workspace context actions
+    // Groups and workspaces
+    NewGroup {
+        folder: bool,
+    },
+    DeleteGroup(String),
     FocusGroup(Option<String>),
-    ToggleGroupMute(String),
     ShowWorkspace(Option<String>),
+    NewWorkspace,
+    EditWorkspace(String),
+    ArchiveWorkspace(String),
+    OpenUrl(String),
     // Panes
     SplitRight,
     SplitDown,
@@ -91,22 +111,23 @@ pub enum PaletteCommand {
     FocusRight,
     EqualizePanes,
     ToggleSideBySide,
-    // Screen / terminal font
+    // Screen
     ClearScreen,
     IncreaseFontSize,
     DecreaseFontSize,
     ResetFontSize,
-    // Speech / Read Aloud
+    // Speech
     ToggleSpeechEnabled,
     ToggleReadAloud,
     TogglePopupAutoRead,
-    // Reply Popup & Inbox
+    // Reply popup and Inbox
     OpenInbox,
     TogglePopupEnabled,
     ToggleReplyPopup,
+    PopOutPopup(bool),
     SetPopupStyle(PopupStyle),
     SetPopupOpens(PopupOpens),
-    // Remote & Settings & Upkeep
+    // Remote, settings and help
     ToggleAgentRemoteControl,
     ToggleHosting,
     OpenScheduled,
@@ -123,694 +144,831 @@ pub enum PaletteCommand {
     Quit,
 }
 
-/// One searchable entry in the Command Palette.
+/// The palette's sections, in the order they're listed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum PaletteSection {
+    Commands,
+    GoTo,
+    Move,
+}
+
+impl PaletteSection {
+    pub const ALL: [Self; 3] = [Self::Commands, Self::GoTo, Self::Move];
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Commands => "Commands",
+            Self::GoTo => "Go to",
+            Self::Move => "Move",
+        }
+    }
+
+    /// The section after (or before) `shown`, going round through all of them.
+    #[must_use]
+    pub fn step(shown: Option<Self>, forward: bool) -> Option<Self> {
+        let stops = [
+            None,
+            Some(Self::Commands),
+            Some(Self::GoTo),
+            Some(Self::Move),
+        ];
+        let at = stops.iter().position(|s| *s == shown).unwrap_or(0);
+        let by = if forward { 1 } else { stops.len() - 1 };
+        stops[(at + by) % stops.len()]
+    }
+}
+
+/// One entry in the command palette.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PaletteItem {
     pub id: String,
+    pub section: PaletteSection,
+    /// The heading it's listed under.
     pub group: String,
     pub title: String,
     pub subtitle: Option<String>,
     pub shortcut: Option<String>,
-    /// Extra search keywords (e.g. `"diff"` for `"View changes"`).
+    /// More words a search finds it by, such as `"diff"` for View changes.
     pub keywords: String,
     pub command: PaletteCommand,
 }
 
-/// Builds the full list of context-aware palette entries and filters/ranks them by `query`.
-#[must_use]
-pub fn filter_palette(ctx: &PaletteContext<'_>, keymap: &Keymap, query: &str) -> Vec<PaletteItem> {
-    let mut items = Vec::new();
-    let snap = ctx.snapshot;
+struct Entries<'a> {
+    keymap: &'a Keymap,
+    items: Vec<PaletteItem>,
+}
 
-    let current: Option<&Session> = snap.and_then(|s| {
-        ctx.focused_session_id
-            .and_then(|id| s.sessions.iter().find(|sess| sess.id == id))
-    });
-
-    // 1. Current session context commands (matching Palette.swift lines 215-247)
-    if let Some(sess) = current {
-        let harness_title = if !sess.harness_name.is_empty() {
-            sess.harness_name.as_str()
-        } else if !sess.harness_kind.is_empty() {
-            sess.harness_kind.as_str()
-        } else {
-            "Session"
-        };
-        let section = format!("{harness_title} session");
-        let disp = session_display_name(sess);
-
-        items.push(PaletteItem {
-            id: "sess:rename".to_string(),
-            group: section.clone(),
-            title: "Rename…".to_string(),
-            subtitle: Some(disp.clone()),
-            shortcut: keymap.shortcut_label(KeyAction::Rename),
-            keywords: "session title".to_string(),
-            command: PaletteCommand::RenameSession(sess.id.clone()),
-        });
-        items.push(PaletteItem {
-            id: "sess:archive".to_string(),
-            group: section.clone(),
-            title: "Archive…".to_string(),
-            subtitle: Some(disp.clone()),
-            shortcut: keymap.shortcut_label(KeyAction::Archive),
-            keywords: "stop hide".to_string(),
-            command: PaletteCommand::ArchiveSession(sess.id.clone()),
-        });
-
-        // View Changes / Diff viewer
-        items.push(PaletteItem {
-            id: "sess:changes".to_string(),
-            group: section.clone(),
-            title: "View changes".to_string(),
-            subtitle: Some("Git diff viewer".to_string()),
-            shortcut: keymap.shortcut_label(KeyAction::ToggleChanges),
-            keywords: "diff viewer git changes drawer".to_string(),
-            command: PaletteCommand::OpenChanges,
-        });
-
-        // Open Transcript for agent sessions
-        if is_agent_session(sess) {
-            items.push(PaletteItem {
-                id: "sess:transcript".to_string(),
-                group: section.clone(),
-                title: "Open transcript".to_string(),
-                subtitle: Some(disp.clone()),
-                shortcut: keymap.shortcut_label(KeyAction::OpenTranscript),
-                keywords: "conversation log history".to_string(),
-                command: PaletteCommand::OpenTranscript(sess.id.clone()),
-            });
-            items.push(PaletteItem {
-                id: "sess:takeover".to_string(),
-                group: section.clone(),
-                title: "Take over from…".to_string(),
-                subtitle: None,
-                shortcut: keymap.shortcut_label(KeyAction::TakeOver),
-                keywords: "handoff continue".to_string(),
-                command: PaletteCommand::TakeOverInto(sess.id.clone()),
-            });
-        }
-
-        // Open in external editor (local sessions only)
-        let is_remote_host = sess.host.as_deref().is_some_and(|h| !h.is_empty());
-        if !is_remote_host && !sess.cwd.is_empty() {
-            items.push(PaletteItem {
-                id: "sess:editor".to_string(),
-                group: section.clone(),
-                title: "Open in editor".to_string(),
-                subtitle: Some(sess.cwd.clone()),
-                shortcut: keymap.shortcut_label(KeyAction::OpenInEditor),
-                keywords: "vscode cursor zed ide code".to_string(),
-                command: PaletteCommand::OpenInEditor(sess.id.clone()),
-            });
-            let currently_remote = sess.remote.unwrap_or(false);
-            items.push(PaletteItem {
-                id: "sess:remote".to_string(),
-                group: section.clone(),
-                title: if currently_remote {
-                    "Turn Remote off".to_string()
-                } else {
-                    "Turn Remote on".to_string()
-                },
-                subtitle: None,
-                shortcut: None,
-                keywords: "share remote session".to_string(),
-                command: PaletteCommand::SetSessionRemote {
-                    id: sess.id.clone(),
-                    on: !currently_remote,
-                },
-            });
-        }
-
-        // Mute / Unmute session
-        let muted = is_session_muted(&sess.id, snap, ctx.muted_sessions, ctx.muted_groups);
-        items.push(PaletteItem {
-            id: "sess:mute".to_string(),
-            group: section.clone(),
-            title: if muted { "Unmute" } else { "Mute" }.to_string(),
-            subtitle: Some(disp.clone()),
-            shortcut: keymap.shortcut_label(KeyAction::ToggleMute),
-            keywords: "notifications silence quiet".to_string(),
-            command: PaletteCommand::ToggleSessionMute(sess.id.clone()),
-        });
-
-        // Inbox for this session
-        items.push(PaletteItem {
-            id: "sess:inbox".to_string(),
-            group: section.clone(),
-            title: format!("Inbox for {disp}"),
-            subtitle: None,
-            shortcut: None,
-            keywords: "questions replies messages".to_string(),
-            command: PaletteCommand::InboxForSession(sess.id.clone()),
-        });
-
-        // Copy actions (folder path, session ID, agent conversation ID, transcript path)
-        if !sess.cwd.is_empty() {
-            items.push(PaletteItem {
-                id: "sess:copy_cwd".to_string(),
-                group: section.clone(),
-                title: "Copy folder path".to_string(),
-                subtitle: Some(sess.cwd.clone()),
-                shortcut: None,
-                keywords: "clipboard cwd directory".to_string(),
-                command: PaletteCommand::CopyText {
-                    label: "Folder path".to_string(),
-                    text: sess.cwd.clone(),
-                },
-            });
-        }
-        items.push(PaletteItem {
-            id: "sess:copy_id".to_string(),
-            group: section.clone(),
-            title: "Copy session ID".to_string(),
-            subtitle: Some(sess.id.clone()),
-            shortcut: None,
-            keywords: "clipboard acmd id".to_string(),
-            command: PaletteCommand::CopyText {
-                label: "Session ID".to_string(),
-                text: sess.id.clone(),
-            },
-        });
-        if let Some(conv_id) = sess.claude_session_id.as_deref().filter(|s| !s.is_empty()) {
-            let label = if sess.harness_kind == "claude" {
-                "Claude session ID".to_string()
-            } else {
-                format!("{harness_title} conversation ID")
-            };
-            items.push(PaletteItem {
-                id: "sess:copy_conv".to_string(),
-                group: section.clone(),
-                title: format!("Copy {label}"),
-                subtitle: Some(conv_id.to_string()),
-                shortcut: None,
-                keywords: "clipboard conversation uuid".to_string(),
-                command: PaletteCommand::CopyText {
-                    label,
-                    text: conv_id.to_string(),
-                },
-            });
-        }
-        if let Some(tr_path) = sess.transcript_path.as_deref().filter(|s| !s.is_empty()) {
-            items.push(PaletteItem {
-                id: "sess:copy_tr".to_string(),
-                group: section.clone(),
-                title: "Copy transcript path".to_string(),
-                subtitle: Some(tr_path.to_string()),
-                shortcut: None,
-                keywords: "clipboard jsonl file".to_string(),
-                command: PaletteCommand::CopyText {
-                    label: "Transcript path".to_string(),
-                    text: tr_path.to_string(),
-                },
-            });
-        }
-
-        // Move it to another place on its host
-        if let Some(s) = snap {
-            let places = destinations(s, &Picked::session(&sess.id));
-            if !places.is_empty() {
-                items.push(PaletteItem {
-                    id: "sess:move".to_string(),
-                    group: section.clone(),
-                    title: "Move…".to_string(),
-                    subtitle: Some(disp.clone()),
-                    shortcut: None,
-                    keywords: "group folder workspace organize".to_string(),
-                    command: PaletteCommand::OpenMove(sess.id.clone()),
-                });
-            }
-            for place in places {
-                items.push(PaletteItem {
-                    id: format!("sess:move:{:?}", place.to),
-                    group: section.clone(),
-                    title: format!("Move to {}", place.title),
-                    subtitle: (!place.place.is_empty()).then_some(place.place),
-                    shortcut: None,
-                    keywords: "group organize".to_string(),
-                    command: PaletteCommand::MoveSession {
-                        id: sess.id.clone(),
-                        to: place.to,
-                    },
-                });
-            }
-        }
-    }
-
-    // 2. Group context commands
-    if let Some(s) = snap {
-        if let Some(fg) = ctx.focused_group {
-            let name = s
-                .groups
-                .iter()
-                .find(|g| entity_key(g.host.as_deref(), &g.id) == fg)
-                .map_or(fg, |g| g.name.as_str());
-            items.push(PaletteItem {
-                id: "grp:leave_focus".to_string(),
-                group: "Groups".to_string(),
-                title: format!("Leave focus on {name}"),
-                subtitle: None,
-                shortcut: None,
-                keywords: "focus sidebar".to_string(),
-                command: PaletteCommand::FocusGroup(None),
-            });
-        }
-        if let Some(sess) = current
-            && let Some(gid) = sess.group_id.as_deref().filter(|g| !g.is_empty())
-            && let Some(grp) = s
-                .groups
-                .iter()
-                .find(|g| g.id == gid && g.archived_at.is_none())
-        {
-            push_group_context_items(grp, s, ctx, &mut items);
-        }
-    }
-
-    // 3. Workspaces commands
-    if let Some(s) = snap
-        && let Some(workspaces) = &s.workspaces
-    {
-        if ctx.shown_workspace.is_some() {
-            items.push(PaletteItem {
-                id: "ws:show_all".to_string(),
-                group: "Workspaces".to_string(),
-                title: "Show all workspaces".to_string(),
-                subtitle: None,
-                shortcut: None,
-                keywords: "workspace filter".to_string(),
-                command: PaletteCommand::ShowWorkspace(None),
-            });
-        }
-        for ws in workspaces.iter().filter(|w| w.archived_at.is_none()) {
-            let key = match ws.host.as_deref().filter(|h| !h.is_empty()) {
-                Some(h) => format!("{h}/{}", ws.id),
-                None => ws.id.clone(),
-            };
-            if ctx.shown_workspace == Some(key.as_str())
-                || ctx.shown_workspace == Some(ws.id.as_str())
-            {
-                continue;
-            }
-            items.push(PaletteItem {
-                id: format!("ws:show:{key}"),
-                group: "Workspaces".to_string(),
-                title: format!("Show workspace {}", ws.name),
-                subtitle: ws.host.clone(),
-                shortcut: None,
-                keywords: "workspace filter".to_string(),
-                command: PaletteCommand::ShowWorkspace(Some(key)),
-            });
-        }
-    }
-
-    // 4. Go to sessions
-    items.push(PaletteItem {
-        id: "act:needs_you".to_string(),
-        group: "Go to".to_string(),
-        title: "Next session needing attention".to_string(),
-        subtitle: None,
-        shortcut: keymap.shortcut_label(KeyAction::NextNeedsYou),
-        keywords: "waiting error attention".to_string(),
-        command: PaletteCommand::NextNeedsYou,
-    });
-    if let Some(s) = snap {
-        for sess in &s.sessions {
-            if sess.archived_at.is_some() || ctx.focused_session_id == Some(sess.id.as_str()) {
-                continue;
-            }
-            let title = session_display_name(sess);
-            items.push(PaletteItem {
-                id: format!("go:{}", sess.id),
-                group: "Go to".to_string(),
-                title,
-                subtitle: Some(format!("{} · {}", sess.status, sess.harness_name)),
-                shortcut: None,
-                keywords: format!("{} {} {}", sess.cwd, sess.harness_kind, sess.id),
-                command: PaletteCommand::SelectSession(sess.id.clone()),
-            });
-        }
-    }
-
-    // 5. New sessions & workflows
-    if let Some(s) = snap
-        && let Some(harnesses) = &s.harnesses
-    {
-        for h in harnesses
-            .iter()
-            .filter(|h| h.installed && h.kind != "terminal")
-        {
-            let title = if h.title.is_empty() {
-                &h.name
-            } else {
-                &h.title
-            };
-            items.push(PaletteItem {
-                id: format!("new:harness:{}", h.id),
-                group: "New".to_string(),
-                title: format!("{title} session"),
-                subtitle: None,
-                shortcut: None,
-                keywords: format!("new start agent {}", h.kind),
-                command: PaletteCommand::NewSession {
-                    harness_kind: Some(h.kind.clone()),
-                    harness_id: Some(h.id.clone()),
-                },
-            });
-        }
-    }
-    items.push(PaletteItem {
-        id: "new:terminal".to_string(),
-        group: "New".to_string(),
-        title: "Terminal".to_string(),
-        subtitle: None,
-        shortcut: keymap.shortcut_label(KeyAction::NewTerminal),
-        keywords: "shell bash zsh".to_string(),
-        command: PaletteCommand::NewSession {
-            harness_kind: Some("terminal".to_string()),
-            harness_id: None,
-        },
-    });
-    items.push(PaletteItem {
-        id: "new:pick".to_string(),
-        group: "New".to_string(),
-        title: "New session…".to_string(),
-        subtitle: Some("Choose harness and folder".to_string()),
-        shortcut: keymap.shortcut_label(KeyAction::NewSessionPick),
-        keywords: "start harness folder".to_string(),
-        command: PaletteCommand::OpenNewSession,
-    });
-    items.push(PaletteItem {
-        id: "new:resume".to_string(),
-        group: "New".to_string(),
-        title: "Resume a session…".to_string(),
-        subtitle: None,
-        shortcut: keymap.shortcut_label(KeyAction::ResumeSession),
-        keywords: "continue conversation".to_string(),
-        command: PaletteCommand::OpenResume,
-    });
-    items.push(PaletteItem {
-        id: "new:takeover".to_string(),
-        group: "New".to_string(),
-        title: "Take over from a session…".to_string(),
-        subtitle: None,
-        shortcut: keymap.shortcut_label(KeyAction::TakeOver),
-        keywords: "handoff switch harness".to_string(),
-        command: PaletteCommand::OpenTakeOver,
-    });
-    items.push(PaletteItem {
-        id: "new:fanout".to_string(),
-        group: "New".to_string(),
-        title: "Fan-out…".to_string(),
-        subtitle: Some("Run one prompt in multiple harnesses".to_string()),
-        shortcut: keymap.shortcut_label(KeyAction::NewFanOut),
-        keywords: "parallel compare harnesses".to_string(),
-        command: PaletteCommand::OpenFanOut,
-    });
-    if let Some(s) = snap
-        && let Some(hosts) = &s.remote_hosts
-    {
-        for h in hosts {
-            items.push(PaletteItem {
-                id: format!("new:host:{}", h.name),
-                group: "New".to_string(),
-                title: format!("Session on {}…", h.name),
-                subtitle: Some(h.address.clone()),
-                shortcut: None,
-                keywords: "remote host new".to_string(),
-                command: PaletteCommand::NewSessionOnHost(h.name.clone()),
-            });
-        }
-    }
-
-    // 6. Panes
-    let mut push = |id: &str,
-                    group: &str,
-                    title: &str,
-                    action: Option<KeyAction>,
-                    keywords: &str,
-                    command: PaletteCommand| {
-        items.push(PaletteItem {
-            id: id.to_string(),
+impl Entries<'_> {
+    fn add(
+        &mut self,
+        section: PaletteSection,
+        group: &str,
+        title: impl Into<String>,
+        keywords: &str,
+        command: PaletteCommand,
+    ) -> &mut PaletteItem {
+        let at = self.items.len();
+        self.items.push(PaletteItem {
+            id: format!("palette-{at}"),
+            section,
             group: group.to_string(),
-            title: title.to_string(),
+            title: title.into(),
             subtitle: None,
-            shortcut: action.and_then(|a| keymap.shortcut_label(a)),
+            shortcut: None,
             keywords: keywords.to_string(),
             command,
         });
-    };
+        &mut self.items[at]
+    }
 
-    push(
-        "pane:split_r",
-        "Panes",
-        "Split right",
-        Some(KeyAction::SplitRight),
-        "horizontal pane terminal",
-        PaletteCommand::SplitRight,
+    fn command(
+        &mut self,
+        group: &str,
+        title: impl Into<String>,
+        action: Option<KeyAction>,
+        keywords: &str,
+        command: PaletteCommand,
+    ) -> &mut PaletteItem {
+        let shortcut = action.and_then(|a| self.keymap.shortcut_label(a));
+        let item = self.add(PaletteSection::Commands, group, title, keywords, command);
+        item.shortcut = shortcut;
+        item
+    }
+}
+
+/// The entries a search finds, best first in each section, or all of them when
+/// `query` is empty. `only` keeps one section.
+///
+/// Commands come first, unless the search fits another section better: a
+/// session's name beats a command that only has the word among its keywords.
+#[must_use]
+pub fn filter_palette(
+    ctx: &PaletteContext<'_>,
+    keymap: &Keymap,
+    query: &str,
+    only: Option<PaletteSection>,
+) -> Vec<PaletteItem> {
+    let mut items = entries(ctx, keymap);
+    items.retain(|i| only.is_none_or(|s| s == i.section));
+    let q = query
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    if q.is_empty() {
+        return items;
+    }
+    let mut found: Vec<(u8, PaletteItem)> = items
+        .into_iter()
+        .filter_map(|mut item| {
+            let rank = rank(&item, &q)?;
+            item.group = item.section.label().to_string();
+            Some((rank, item))
+        })
+        .collect();
+    let best = PaletteSection::ALL.map(|s| {
+        found
+            .iter()
+            .filter(|(_, i)| i.section == s)
+            .map(|(r, _)| *r)
+            .min()
+    });
+    found.sort_by_key(|(rank, i)| (best[i.section as usize], i.section, *rank));
+    found.into_iter().map(|(_, item)| item).collect()
+}
+
+/// How well an entry fits a search: 0 is best, `None` is not at all.
+fn rank(item: &PaletteItem, q: &str) -> Option<u8> {
+    let title = item.title.to_lowercase();
+    // "go to api" finds the session named api, as "move to api" finds the group.
+    let said = match item.section {
+        PaletteSection::GoTo => format!("go to {title}"),
+        _ => title.clone(),
+    };
+    if title.starts_with(q) || said.starts_with(q) {
+        return Some(0);
+    }
+    if title.contains(q) || said.contains(q) {
+        return Some(1);
+    }
+    let rest = format!(
+        "{said} {} {} {}",
+        item.subtitle.as_deref().unwrap_or_default(),
+        item.group,
+        item.keywords
+    )
+    .to_lowercase();
+    if q.split(' ').all(|word| said.contains(word)) {
+        Some(2)
+    } else if q.split(' ').all(|word| rest.contains(word)) {
+        Some(3)
+    } else if is_subsequence(q, &title) {
+        Some(4)
+    } else {
+        None
+    }
+}
+
+fn entries(ctx: &PaletteContext<'_>, keymap: &Keymap) -> Vec<PaletteItem> {
+    let mut e = Entries {
+        keymap,
+        items: Vec::new(),
+    };
+    let live = |id: &str| {
+        ctx.snapshot?
+            .sessions
+            .iter()
+            .find(|s| s.id == id && s.archived_at.is_none())
+    };
+    let focused = ctx.focused_session_id.and_then(live);
+    let target = match (ctx.targets.sessions.as_slice(), ctx.targets.is_empty()) {
+        ([id], _) if ctx.targets.groups.is_empty() => live(id),
+        (_, true) => focused,
+        _ => None,
+    };
+    // The group the group commands are for: the one picked, else the session's.
+    let group = ctx.snapshot.and_then(|snap| {
+        let key = match (ctx.targets.groups.as_slice(), target) {
+            ([key], _) => key.clone(),
+            (_, Some(s)) => crate::moves::session_group_key(s)?,
+            _ => return None,
+        };
+        crate::moves::group(snap, &key).filter(|g| g.archived_at.is_none())
+    });
+
+    if ctx.targets.len() > 1 {
+        marked_commands(&mut e, ctx);
+    } else if let Some(s) = target {
+        session_commands(&mut e, ctx, s);
+    }
+    group_commands(&mut e, ctx, group);
+    workspace_commands(&mut e, ctx, target);
+    new_commands(&mut e, ctx);
+    pane_commands(&mut e, ctx, focused);
+    if focused.is_some() {
+        screen_commands(&mut e);
+    }
+    app_commands(&mut e, ctx, focused);
+    go_to(&mut e, ctx);
+    move_to(&mut e, ctx, target, group);
+    e.items
+}
+
+fn session_commands(e: &mut Entries<'_>, ctx: &PaletteContext<'_>, s: &Session) {
+    use PaletteCommand as C;
+    let harness = [s.harness_name.as_str(), s.harness_kind.as_str()]
+        .into_iter()
+        .find(|n| !n.is_empty())
+        .unwrap_or("This");
+    let section = format!("{harness} session");
+    let section = section.as_str();
+    let name = session_title(s);
+    let picked = || Picked::session(&s.id);
+    let local = s.host.as_deref().is_none_or(str::is_empty);
+
+    e.command(
+        section,
+        "Rename…",
+        Some(KeyAction::Rename),
+        "session title",
+        C::Rename(picked()),
+    )
+    .subtitle = Some(name.clone());
+    e.command(
+        section,
+        "Archive…",
+        Some(KeyAction::Archive),
+        "stop hide",
+        C::Archive(picked()),
+    )
+    .subtitle = Some(name.clone());
+    if ctx.snapshot.is_some_and(|snap| can_move(snap, &picked())) {
+        e.command(
+            section,
+            "Move…",
+            None,
+            "group folder workspace organize",
+            C::OpenMove(picked()),
+        )
+        .subtitle = Some(name.clone());
+    }
+    e.command(
+        section,
+        "View changes",
+        Some(KeyAction::ToggleChanges),
+        "diff viewer git changes drawer",
+        C::OpenChanges,
     );
-    push(
-        "pane:split_d",
-        "Panes",
-        "Split down",
-        Some(KeyAction::SplitDown),
-        "vertical pane terminal",
-        PaletteCommand::SplitDown,
+    if is_agent_session(s) {
+        e.command(
+            section,
+            "Open transcript",
+            Some(KeyAction::OpenTranscript),
+            "conversation log history",
+            C::OpenTranscript(s.id.clone()),
+        );
+        e.command(
+            section,
+            "Take over from…",
+            None,
+            "handoff continue",
+            C::TakeOverInto(s.id.clone()),
+        );
+    }
+    if local && !s.cwd.is_empty() {
+        e.command(
+            section,
+            "Open in editor",
+            Some(KeyAction::OpenInEditor),
+            "vscode cursor zed ide code",
+            C::OpenInEditor(s.id.clone()),
+        )
+        .subtitle = Some(s.cwd.clone());
+    }
+    remote_command(e, section, &[s]);
+    mute_command(e, ctx, section, "", &picked());
+    e.command(
+        section,
+        format!("Inbox for {name}"),
+        None,
+        "questions replies messages",
+        C::InboxForSession(s.id.clone()),
     );
-    push(
-        "pane:split_r_agent",
-        "Panes",
-        "Split right with agent",
-        Some(KeyAction::SplitRightAgent),
-        "horizontal pane agent claude",
-        PaletteCommand::SplitRightAgent,
+
+    let agent_id = if s.harness_kind == "claude" {
+        "Claude session ID".to_string()
+    } else {
+        format!("{harness} conversation ID")
+    };
+    for (label, text) in [
+        ("folder path", Some(s.cwd.as_str())),
+        ("session ID", Some(s.id.as_str())),
+        (agent_id.as_str(), s.claude_session_id.as_deref()),
+        ("transcript path", s.transcript_path.as_deref()),
+    ] {
+        if let Some(text) = text.filter(|t| !t.is_empty()) {
+            e.command(
+                section,
+                format!("Copy {label}"),
+                None,
+                "clipboard",
+                C::CopyText {
+                    label: label.to_string(),
+                    text: text.to_string(),
+                },
+            )
+            .subtitle = Some(text.to_string());
+        }
+    }
+}
+
+/// Commands for several marked sessions and groups at once.
+fn marked_commands(e: &mut Entries<'_>, ctx: &PaletteContext<'_>) {
+    use PaletteCommand as C;
+    let Some(snap) = ctx.snapshot else { return };
+    let picked = &ctx.targets;
+    let what = picked.describe(snap);
+    let sessions: Vec<&Session> = snap
+        .sessions
+        .iter()
+        .filter(|s| picked.sessions.contains(&s.id))
+        .collect();
+    if picked.groups.is_empty() {
+        e.command(
+            &what,
+            "Rename…",
+            Some(KeyAction::Rename),
+            "sessions titles",
+            C::Rename(picked.clone()),
+        );
+    }
+    e.command(
+        &what,
+        "Archive…",
+        Some(KeyAction::Archive),
+        "stop hide",
+        C::Archive(picked.clone()),
     );
-    push(
-        "pane:split_d_agent",
-        "Panes",
-        "Split down with agent",
-        Some(KeyAction::SplitDownAgent),
-        "vertical pane agent claude",
-        PaletteCommand::SplitDownAgent,
+    if can_move(snap, picked) {
+        e.command(
+            &what,
+            "Move…",
+            None,
+            "group folder workspace organize",
+            C::OpenMove(picked.clone()),
+        );
+    }
+    remote_command(e, &what, &sessions);
+    mute_command(e, ctx, &what, "", picked);
+}
+
+/// Remote on or off for sessions on this machine: on, unless they all are.
+fn remote_command(e: &mut Entries<'_>, section: &str, sessions: &[&Session]) {
+    let local: Vec<_> = sessions
+        .iter()
+        .filter(|s| s.host.as_deref().is_none_or(str::is_empty))
+        .collect();
+    if local.is_empty() {
+        return;
+    }
+    let on = local.iter().any(|s| !s.remote.unwrap_or(false));
+    e.command(
+        section,
+        if on {
+            "Turn Remote on"
+        } else {
+            "Turn Remote off"
+        },
+        None,
+        "share remote session",
+        PaletteCommand::SetRemote {
+            ids: local.iter().map(|s| s.id.clone()).collect(),
+            on,
+        },
     );
-    push(
-        "pane:split_r_pick",
-        "Panes",
-        "Split right…",
-        Some(KeyAction::SplitRightPick),
-        "horizontal pane choose harness",
-        PaletteCommand::SplitRightPick,
+}
+
+/// Mute or Unmute. Left out for one thing that a group above it mutes: it can
+/// only be unmuted there.
+fn mute_command(
+    e: &mut Entries<'_>,
+    ctx: &PaletteContext<'_>,
+    section: &str,
+    name: &str,
+    picked: &Picked,
+) {
+    let Some(snap) = ctx.snapshot else { return };
+    let group_of = |key: &String| crate::moves::group(snap, key);
+    let own = picked
+        .sessions
+        .iter()
+        .all(|id| ctx.muted_sessions.contains(id))
+        && picked
+            .groups
+            .iter()
+            .filter_map(group_of)
+            .all(|g| ctx.muted_groups.contains(&g.id));
+    let above = match (picked.sessions.as_slice(), picked.groups.as_slice()) {
+        ([id], []) => snap
+            .sessions
+            .iter()
+            .find(|s| s.id == *id)
+            .and_then(|s| s.group_id.clone()),
+        ([], [key]) => group_of(key).and_then(|g| g.parent.clone()),
+        _ => None,
+    };
+    if !own && above.is_some_and(|g| is_group_muted(&g, snap, ctx.muted_groups)) {
+        return;
+    }
+    let verb = if own { "Unmute" } else { "Mute" };
+    let title = format!("{verb} {name}");
+    e.command(
+        section,
+        title.trim(),
+        picked.groups.is_empty().then_some(KeyAction::ToggleMute),
+        "notifications silence quiet",
+        PaletteCommand::ToggleMute(picked.clone()),
     );
-    push(
-        "pane:split_d_pick",
-        "Panes",
-        "Split down…",
-        Some(KeyAction::SplitDownPick),
-        "vertical pane choose harness",
-        PaletteCommand::SplitDownPick,
+}
+
+fn group_commands(e: &mut Entries<'_>, ctx: &PaletteContext<'_>, group: Option<&Group>) {
+    use PaletteCommand as C;
+    const SECTION: &str = "Groups";
+    let Some(snap) = ctx.snapshot else { return };
+    if let Some(key) = ctx.focused_group {
+        let name = crate::moves::group(snap, key).map_or(key, |g| g.name.as_str());
+        e.command(
+            SECTION,
+            format!("Leave focus on {name}"),
+            Some(KeyAction::ListToggleFocus),
+            "focus sidebar",
+            C::FocusGroup(None),
+        );
+    }
+    let Some(g) = group else { return };
+    let key = entity_key(g.host.as_deref(), &g.id);
+    let picked = Picked::group(&key);
+    let name = &g.name;
+    if !matches!(g.kind.as_str(), "schedule" | "fanout") {
+        e.command(
+            SECTION,
+            format!("New session in {name}…"),
+            None,
+            "start group here",
+            C::NewSessionInGroup(key.clone()),
+        );
+    }
+    if g.kind != "schedule" {
+        e.command(
+            SECTION,
+            format!("Edit {name}…"),
+            None,
+            "rename color colour path folder group",
+            C::Rename(picked.clone()),
+        );
+    }
+    if can_move(snap, &picked) {
+        e.command(
+            SECTION,
+            format!("Move {name}…"),
+            None,
+            "nest workspace top level group",
+            C::OpenMove(picked.clone()),
+        );
+    }
+    mute_command(e, ctx, SECTION, name, &picked);
+    e.command(
+        SECTION,
+        format!("Archive group {name}…"),
+        None,
+        "stop hide",
+        C::Archive(picked),
     );
-    if ctx.in_set
-        && let Some(cur) = current
+    if g.kind != "schedule" {
+        e.command(
+            SECTION,
+            format!("Delete group {name}…"),
+            None,
+            "remove",
+            C::DeleteGroup(key),
+        );
+    }
+}
+
+fn workspace_commands(e: &mut Entries<'_>, ctx: &PaletteContext<'_>, target: Option<&Session>) {
+    use PaletteCommand as C;
+    const SECTION: &str = "Workspaces";
+    let key = |w: &Workspace| entity_key(w.host.as_deref(), &w.id);
+    e.command(
+        SECTION,
+        "New workspace…",
+        None,
+        "create add",
+        C::NewWorkspace,
+    );
+    let Some(snap) = ctx.snapshot else { return };
+    let all = ordered_workspaces(snap);
+    // The one shown, else the one the session is in.
+    let here = ctx.shown_workspace.map(str::to_string).or_else(|| {
+        let s = target?;
+        Some(entity_key(s.host.as_deref(), s.workspace_id.as_deref()?))
+    });
+    let Some(w) = here.and_then(|here| all.into_iter().find(|w| key(w) == here)) else {
+        return;
+    };
+    for link in w.links.iter().flatten() {
+        let name = link.name.as_deref().filter(|n| !n.is_empty());
+        e.command(
+            SECTION,
+            format!("Open {}", name.unwrap_or(&link.url)),
+            None,
+            "workspace link url browser",
+            C::OpenUrl(link.url.clone()),
+        )
+        .subtitle = name.is_some().then(|| link.url.clone());
+    }
+    e.command(
+        SECTION,
+        format!("Edit workspace {}…", w.name),
+        None,
+        "rename links description path",
+        C::EditWorkspace(key(w)),
+    );
+    if !w.default.unwrap_or(false) {
+        e.command(
+            SECTION,
+            format!("Archive workspace {}…", w.name),
+            None,
+            "stop hide",
+            C::ArchiveWorkspace(key(w)),
+        );
+    }
+}
+
+fn new_commands(e: &mut Entries<'_>, ctx: &PaletteContext<'_>) {
+    use PaletteCommand as C;
+    const SECTION: &str = "New";
+    e.command(
+        SECTION,
+        "New session…",
+        Some(KeyAction::NewSessionPick),
+        "start agent claude terminal choose",
+        C::OpenNewSession,
+    )
+    .subtitle = Some("Choose harness and folder".to_string());
+    for h in ctx
+        .snapshot
+        .iter()
+        .flat_map(|s| s.harnesses.iter().flatten())
+        .filter(|h| h.installed && h.kind != "terminal")
     {
-        push(
-            "pane:move_out_set",
-            "Panes",
+        let title = if h.title.is_empty() {
+            &h.name
+        } else {
+            &h.title
+        };
+        e.command(
+            SECTION,
+            format!("New {title} session"),
+            None,
+            "start agent",
+            C::NewSession {
+                harness_kind: Some(h.kind.clone()),
+                harness_id: Some(h.id.clone()),
+            },
+        );
+    }
+    e.command(
+        SECTION,
+        "New terminal",
+        Some(KeyAction::NewTerminal),
+        "shell zsh bash session",
+        C::NewSession {
+            harness_kind: Some("terminal".to_string()),
+            harness_id: None,
+        },
+    );
+    for h in ctx
+        .snapshot
+        .iter()
+        .flat_map(|s| s.remote_hosts.iter().flatten())
+    {
+        e.command(
+            SECTION,
+            format!("New session on {}…", h.name),
+            None,
+            "remote host start",
+            C::NewSessionOnHost(h.name.clone()),
+        )
+        .subtitle = Some(h.address.clone());
+    }
+    e.command(
+        SECTION,
+        "New group…",
+        None,
+        "create add",
+        C::NewGroup { folder: false },
+    );
+    e.command(
+        SECTION,
+        "New folder…",
+        None,
+        "create add group path",
+        C::NewGroup { folder: true },
+    );
+    e.command(
+        SECTION,
+        "Fan-out…",
+        Some(KeyAction::NewFanOut),
+        "new parallel compare multi",
+        C::OpenFanOut,
+    )
+    .subtitle = Some("Run one prompt in multiple harnesses".to_string());
+    e.command(
+        SECTION,
+        "Resume a session…",
+        Some(KeyAction::ResumeSession),
+        "history old conversation continue",
+        C::OpenResume,
+    );
+    e.command(
+        SECTION,
+        "Take over from a session…",
+        Some(KeyAction::TakeOver),
+        "handoff continue",
+        C::OpenTakeOver,
+    );
+}
+
+fn pane_commands(e: &mut Entries<'_>, ctx: &PaletteContext<'_>, focused: Option<&Session>) {
+    use KeyAction as K;
+    use PaletteCommand as C;
+    const SECTION: &str = "Panes";
+    for (title, key, words, command) in [
+        (
+            "Split right",
+            K::SplitRight,
+            "horizontal terminal",
+            C::SplitRight,
+        ),
+        (
+            "Split down",
+            K::SplitDown,
+            "vertical terminal",
+            C::SplitDown,
+        ),
+        (
+            "Split right with agent",
+            K::SplitRightAgent,
+            "horizontal claude",
+            C::SplitRightAgent,
+        ),
+        (
+            "Split down with agent",
+            K::SplitDownAgent,
+            "vertical claude",
+            C::SplitDownAgent,
+        ),
+        (
+            "Split right…",
+            K::SplitRightPick,
+            "horizontal choose harness",
+            C::SplitRightPick,
+        ),
+        (
+            "Split down…",
+            K::SplitDownPick,
+            "vertical choose harness",
+            C::SplitDownPick,
+        ),
+        ("Close pane", K::ClosePane, "", C::ClosePane),
+    ] {
+        e.command(SECTION, title, Some(key), words, command);
+    }
+    if let Some(s) = focused.filter(|_| ctx.in_set) {
+        e.command(
+            SECTION,
             "Move out of set",
             None,
             "unsplit detach set remove",
-            PaletteCommand::MoveOutOfSet(cur.id.clone()),
+            C::MoveOutOfSet(s.id.clone()),
         );
     }
-    push(
-        "pane:close",
-        "Panes",
-        "Close pane",
-        Some(KeyAction::ClosePane),
-        "pane",
-        PaletteCommand::ClosePane,
-    );
     if ctx.pane_count > 1 {
-        push(
-            "pane:focus_l",
-            "Panes",
-            "Focus left pane",
-            Some(KeyAction::FocusLeft),
-            "pane navigate",
-            PaletteCommand::FocusLeft,
-        );
-        push(
-            "pane:focus_d",
-            "Panes",
-            "Focus down pane",
-            Some(KeyAction::FocusDown),
-            "pane navigate",
-            PaletteCommand::FocusDown,
-        );
-        push(
-            "pane:focus_u",
-            "Panes",
-            "Focus up pane",
-            Some(KeyAction::FocusUp),
-            "pane navigate",
-            PaletteCommand::FocusUp,
-        );
-        push(
-            "pane:focus_r",
-            "Panes",
-            "Focus right pane",
-            Some(KeyAction::FocusRight),
-            "pane navigate",
-            PaletteCommand::FocusRight,
-        );
-        push(
-            "pane:equalize",
-            "Panes",
-            "Equalize panes",
-            Some(KeyAction::EqualizePanes),
-            "resize balance",
-            PaletteCommand::EqualizePanes,
-        );
+        for (title, key, command) in [
+            ("Focus left pane", K::FocusLeft, C::FocusLeft),
+            ("Focus down pane", K::FocusDown, C::FocusDown),
+            ("Focus up pane", K::FocusUp, C::FocusUp),
+            ("Focus right pane", K::FocusRight, C::FocusRight),
+            ("Equalize panes", K::EqualizePanes, C::EqualizePanes),
+        ] {
+            e.command(SECTION, title, Some(key), "navigate balance", command);
+        }
     }
-    push(
-        "pane:side_by_side",
-        "Panes",
-        if ctx.is_side_by_side {
-            "Leave Side by Side"
-        } else {
-            "Side by Side"
-        },
-        Some(KeyAction::SideBySide),
+    let side = if ctx.is_side_by_side {
+        "Leave side by side".to_string()
+    } else if ctx.side_by_side_count > 1 {
+        format!("Side by side ({} sessions)", ctx.side_by_side_count)
+    } else {
+        return;
+    };
+    e.command(
+        SECTION,
+        side,
+        Some(K::SideBySide),
         "columns compare",
-        PaletteCommand::ToggleSideBySide,
+        C::ToggleSideBySide,
     );
+}
 
-    // 7. Screen commands (when a session is visible)
-    if current.is_some() {
-        push(
-            "scr:clear",
-            "Screen",
-            "Clear screen",
-            None,
-            "terminal reset",
-            PaletteCommand::ClearScreen,
-        );
-        push(
-            "scr:font_inc",
-            "Screen",
+fn screen_commands(e: &mut Entries<'_>) {
+    use PaletteCommand as C;
+    for (title, words, command) in [
+        ("Clear screen", "terminal reset", C::ClearScreen),
+        (
             "Increase font size",
-            None,
             "zoom larger text",
-            PaletteCommand::IncreaseFontSize,
-        );
-        push(
-            "scr:font_dec",
-            "Screen",
+            C::IncreaseFontSize,
+        ),
+        (
             "Decrease font size",
-            None,
             "zoom smaller text",
-            PaletteCommand::DecreaseFontSize,
-        );
-        push(
-            "scr:font_rst",
-            "Screen",
-            "Reset font size",
-            None,
-            "zoom default text",
-            PaletteCommand::ResetFontSize,
-        );
+            C::DecreaseFontSize,
+        ),
+        ("Reset font size", "zoom default text", C::ResetFontSize),
+    ] {
+        e.command("Screen", title, None, words, command);
     }
+}
 
-    // 8. App, Speech, Popup, Remote & Help (matching Palette.swift lines 307-343)
-    push(
-        "app:inbox",
-        "App",
+#[allow(clippy::too_many_lines)]
+fn app_commands(e: &mut Entries<'_>, ctx: &PaletteContext<'_>, focused: Option<&Session>) {
+    use KeyAction as K;
+    use PaletteCommand as C;
+    const APP: &str = "App";
+    let pick = |on: bool, yes: &'static str, no: &'static str| if on { yes } else { no };
+
+    e.command(
+        APP,
         "Inbox",
-        Some(KeyAction::OpenInbox),
+        Some(K::OpenInbox),
         "questions messages attention",
-        PaletteCommand::OpenInbox,
+        C::OpenInbox,
     );
-    push(
-        "app:scheduled",
-        "App",
+    e.command(
+        APP,
         "Scheduled jobs",
-        Some(KeyAction::OpenScheduled),
+        Some(K::OpenScheduled),
         "cron timer automation",
-        PaletteCommand::OpenScheduled,
+        C::OpenScheduled,
     );
     if ctx.speech_supported {
-        push(
-            "app:speech_toggle",
-            "App",
-            if ctx.speech_enabled {
-                "Turn speech off"
-            } else {
-                "Turn speech on"
-            },
+        e.command(
+            APP,
+            pick(ctx.speech_enabled, "Turn speech off", "Turn speech on"),
             None,
-            "speech read aloud voice tts enable disable",
-            PaletteCommand::ToggleSpeechEnabled,
+            "read aloud voice tts enable disable",
+            C::ToggleSpeechEnabled,
         );
-        if (ctx.speech_enabled && current.is_some_and(is_agent_session)) || ctx.speech_speaking {
-            push(
-                "app:read_aloud",
-                "App",
-                if ctx.speech_speaking {
-                    "Stop reading"
-                } else {
-                    "Read the latest message aloud"
-                },
-                Some(KeyAction::ReadAloud),
+        if (ctx.speech_enabled && focused.is_some_and(is_agent_session)) || ctx.speech_speaking {
+            e.command(
+                APP,
+                pick(
+                    ctx.speech_speaking,
+                    "Stop reading",
+                    "Read the latest message aloud",
+                ),
+                Some(K::ReadAloud),
                 "read aloud speech speak voice tts last message",
-                PaletteCommand::ToggleReadAloud,
+                C::ToggleReadAloud,
             );
         }
-        push(
-            "app:popup_read",
-            "App",
-            if ctx.popup_auto_read {
-                "Stop reading aloud in the popup"
-            } else {
-                "Read aloud in the popup"
-            },
+        e.command(
+            APP,
+            pick(
+                ctx.popup_auto_read,
+                "Stop reading aloud in the popup",
+                "Read aloud in the popup",
+            ),
             None,
-            "speech tts auto read",
-            PaletteCommand::TogglePopupAutoRead,
+            "speech tts auto",
+            C::TogglePopupAutoRead,
         );
     }
-    push(
-        "app:popup_enabled",
-        "App",
-        if ctx.popup_enabled {
-            "Turn popup off"
-        } else {
-            "Turn popup on"
-        },
-        Some(KeyAction::ToggleReplyPopup),
-        "reply popup auto enable disable",
-        PaletteCommand::TogglePopupEnabled,
+    e.command(
+        APP,
+        pick(ctx.popup_enabled, "Turn popup off", "Turn popup on"),
+        Some(K::ToggleReplyPopup),
+        "reply auto enable disable",
+        C::TogglePopupEnabled,
     );
-    push(
-        "app:popup_open",
-        "App",
-        "Open Reply Popup",
-        Some(KeyAction::GlobalReplyPopup),
-        "quick reply overlay",
-        PaletteCommand::ToggleReplyPopup,
+    e.command(
+        APP,
+        "Open reply popup",
+        Some(K::GlobalReplyPopup),
+        "quick overlay",
+        C::ToggleReplyPopup,
+    );
+    e.command(
+        APP,
+        pick(
+            ctx.popup_popped_out,
+            "Show the popup in the app's window",
+            "Always show the popup in its own window",
+        ),
+        None,
+        "reply pop out put back",
+        C::PopOutPopup(!ctx.popup_popped_out),
     );
     for style in [PopupStyle::Window, PopupStyle::Overlay] {
         if style != ctx.popup_style {
-            let id = if style == PopupStyle::Window {
-                "app:popup_win"
-            } else {
-                "app:popup_ovr"
-            };
-            let title = format!("Popup style: {}", style.label());
-            push(
-                id,
-                "App",
-                &title,
+            e.command(
+                APP,
+                format!("Popup style: {}", style.label()),
                 None,
-                "reply popup",
-                PaletteCommand::SetPopupStyle(style),
+                "reply",
+                C::SetPopupStyle(style),
             );
         }
     }
@@ -820,216 +978,245 @@ pub fn filter_palette(ctx: &PaletteContext<'_>, keymap: &Keymap, query: &str) ->
         PopupOpens::Never,
     ] {
         if opens != ctx.popup_opens {
-            let id = match opens {
-                PopupOpens::NeedsYou => "app:po_needs",
-                PopupOpens::Everything => "app:po_all",
-                PopupOpens::Never => "app:po_never",
-            };
-            let title = format!("Popup opens for: {}", opens.label());
-            push(
-                id,
-                "App",
-                &title,
+            e.command(
+                APP,
+                format!("Popup opens for: {}", opens.label()),
                 None,
-                "reply popup policy",
-                PaletteCommand::SetPopupOpens(opens),
+                "reply policy",
+                C::SetPopupOpens(opens),
             );
         }
     }
-    push(
-        "sess:arc",
-        "Sessions",
-        if ctx.agent_remote_control {
-            "Turn Agent Remote Control off for new sessions"
-        } else {
-            "Turn Agent Remote Control on for new sessions"
-        },
+    e.command(
+        APP,
+        pick(
+            ctx.changes_popped_out,
+            "Put changes back in the main window",
+            "Show changes in their own window",
+        ),
         None,
-        "remote control claude antigravity",
-        PaletteCommand::ToggleAgentRemoteControl,
+        "diff pop out",
+        C::PopOutChanges(!ctx.changes_popped_out),
     );
-    push(
-        "rem:hosting",
-        "Remote",
-        if ctx.hosting_enabled {
-            "Turn Hosting off"
-        } else {
-            "Turn Hosting on"
-        },
+    e.command(
+        APP,
+        pick(
+            ctx.agent_remote_control,
+            "Turn Agent Remote Control off for new sessions",
+            "Turn Agent Remote Control on for new sessions",
+        ),
+        None,
+        "claude antigravity",
+        C::ToggleAgentRemoteControl,
+    );
+    e.command(
+        APP,
+        pick(ctx.hosting_enabled, "Turn Hosting off", "Turn Hosting on"),
         None,
         "mtls host server remote",
-        PaletteCommand::ToggleHosting,
+        C::ToggleHosting,
     );
-    push(
-        "rem:hosts",
-        "Remote",
-        "Remote hosts…",
-        Some(KeyAction::OpenRemoteHosts),
-        "browse remote machines tailscale",
-        PaletteCommand::OpenRemoteHosts,
-    );
-    push(
-        "rem:settings",
-        "Remote",
-        "Remote settings…",
-        None,
-        "tailscale certificates pairing",
-        PaletteCommand::OpenRemoteSettings,
-    );
-    push(
-        "app:theme",
-        "App",
-        "Change theme…",
-        Some(KeyAction::ThemePicker),
-        "colors ghostty dark light appearance",
-        PaletteCommand::OpenThemePicker,
-    );
-    push(
-        "app:settings",
-        "App",
-        "Settings…",
-        Some(KeyAction::OpenSettings),
-        "preferences config",
-        PaletteCommand::OpenSettings,
-    );
-    push(
-        "app:shortcuts",
-        "App",
-        "Keyboard shortcuts…",
-        Some(KeyAction::OpenShortcuts),
-        "keybindings hotkeys",
-        PaletteCommand::OpenShortcuts,
-    );
-    push(
-        "app:focus_sidebar",
-        "App",
-        "Focus sidebar",
-        Some(KeyAction::FocusSidebar),
-        "sessions list keyboard",
-        PaletteCommand::FocusSidebar,
-    );
-    push(
-        "app:sidebar",
-        "App",
-        "Collapse or expand sidebar",
-        Some(KeyAction::ToggleSidebar),
-        "panel strip view",
-        PaletteCommand::ToggleSidebar,
-    );
-    push(
-        "help:rn",
-        "App",
-        "Release notes",
-        None,
-        "changelog updates help",
-        PaletteCommand::OpenReleaseNotes,
-    );
-    push(
-        "help:bug",
-        "App",
-        "Report a bug…",
-        None,
-        "issue feedback help",
-        PaletteCommand::ReportBug,
-    );
-    push(
-        "help:feat",
-        "App",
-        "Request a feature…",
-        None,
-        "suggestion feedback help",
-        PaletteCommand::RequestFeature,
-    );
-    items.push(PaletteItem {
-        id: "app:quit".to_string(),
-        group: "App".to_string(),
-        title: "Quit".to_string(),
-        subtitle: None,
-        shortcut: Some(if keymap.is_macos() {
-            "⌘Q".to_string()
-        } else {
-            "Ctrl+Q".to_string()
-        }),
-        keywords: "exit close".to_string(),
-        command: PaletteCommand::Quit,
-    });
-
-    let q = query.trim().to_ascii_lowercase();
-    if q.is_empty() {
-        return items;
+    for (title, key, words, command) in [
+        (
+            "Remote hosts…",
+            Some(K::OpenRemoteHosts),
+            "browse machines tailscale",
+            C::OpenRemoteHosts,
+        ),
+        (
+            "Remote settings…",
+            None,
+            "tailscale certificates pairing",
+            C::OpenRemoteSettings,
+        ),
+        (
+            "Change theme…",
+            Some(K::ThemePicker),
+            "colors ghostty dark light appearance",
+            C::OpenThemePicker,
+        ),
+        (
+            "Settings…",
+            Some(K::OpenSettings),
+            "preferences config",
+            C::OpenSettings,
+        ),
+        (
+            "Keyboard shortcuts…",
+            Some(K::OpenShortcuts),
+            "keybindings hotkeys",
+            C::OpenShortcuts,
+        ),
+        (
+            "Focus sidebar",
+            Some(K::FocusSidebar),
+            "sessions list keyboard",
+            C::FocusSidebar,
+        ),
+        (
+            "Collapse or expand sidebar",
+            Some(K::ToggleSidebar),
+            "panel strip view",
+            C::ToggleSidebar,
+        ),
+        (
+            "Release notes",
+            None,
+            "changelog updates help",
+            C::OpenReleaseNotes,
+        ),
+        ("Report a bug…", None, "issue feedback help", C::ReportBug),
+        (
+            "Request a feature…",
+            None,
+            "suggestion feedback help",
+            C::RequestFeature,
+        ),
+        ("Quit", Some(K::Quit), "exit close", C::Quit),
+    ] {
+        e.command(APP, title, key, words, command);
     }
+}
 
-    let mut scored: Vec<(u8, PaletteItem)> = items
-        .into_iter()
-        .filter_map(|item| {
-            let title_l = item.title.to_ascii_lowercase();
-            let sub_l = item.subtitle.as_deref().unwrap_or("").to_ascii_lowercase();
-            let group_l = item.group.to_ascii_lowercase();
-            let kw_l = item.keywords.to_ascii_lowercase();
-            let rank = if title_l.starts_with(&q) {
-                0
-            } else if title_l.contains(&q) {
-                1
-            } else if kw_l.contains(&q) || sub_l.contains(&q) || group_l.contains(&q) {
-                2
-            } else if is_subsequence(&q, &title_l) {
-                3
-            } else {
-                return None;
-            };
-            Some((rank, item))
-        })
+/// Sessions, those that need you first, then groups and workspaces to show.
+fn go_to(e: &mut Entries<'_>, ctx: &PaletteContext<'_>) {
+    use PaletteCommand as C;
+    let to = PaletteSection::GoTo;
+    let section = to.label();
+    let Some(snap) = ctx.snapshot else { return };
+    let waiting = needs_you_ids(snap);
+    if !waiting.is_empty() {
+        let shortcut = e.keymap.shortcut_label(KeyAction::NextNeedsYou);
+        e.add(
+            to,
+            section,
+            "Next session that needs you",
+            "waiting error attention",
+            C::NextNeedsYou,
+        )
+        .shortcut = shortcut;
+    }
+    let mut sessions: Vec<&Session> = snap
+        .sessions
+        .iter()
+        .filter(|s| s.archived_at.is_none() && ctx.focused_session_id != Some(s.id.as_str()))
         .collect();
-
-    scored.sort_by_key(|(rank, _)| *rank);
-    scored.into_iter().map(|(_, item)| item).collect()
-}
-
-fn push_group_context_items(
-    grp: &Group,
-    snap: &Snapshot,
-    ctx: &PaletteContext<'_>,
-    items: &mut Vec<PaletteItem>,
-) {
-    let key = entity_key(grp.host.as_deref(), &grp.id);
-    if ctx.focused_group != Some(key.as_str()) {
-        items.push(PaletteItem {
-            id: format!("grp:focus:{}", grp.id),
-            group: "Groups".to_string(),
-            title: format!("Focus {}", grp.name),
-            subtitle: None,
-            shortcut: None,
-            keywords: "sidebar focus group".to_string(),
-            command: PaletteCommand::FocusGroup(Some(key)),
-        });
+    sessions.sort_by_key(|s| !waiting.contains(&s.id));
+    for s in sessions {
+        let group = crate::moves::session_group_key(s)
+            .and_then(|key| crate::moves::group(snap, &key))
+            .map(|g| g.name.as_str());
+        let place = [group, s.host.as_deref(), Some(s.status.as_str())]
+            .into_iter()
+            .flatten()
+            .filter(|p| !p.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ");
+        e.add(
+            to,
+            section,
+            session_title(s),
+            &format!("session {} {} {}", s.cwd, s.harness_name, s.id),
+            C::SelectSession(s.id.clone()),
+        )
+        .subtitle = Some(place);
     }
-    let muted = is_group_muted(&grp.id, snap, ctx.muted_groups);
-    items.push(PaletteItem {
-        id: format!("grp:mute:{}", grp.id),
-        group: "Groups".to_string(),
-        title: if muted {
-            format!("Unmute {}", grp.name)
-        } else {
-            format!("Mute {}", grp.name)
-        },
-        subtitle: None,
-        shortcut: None,
-        keywords: "silence notifications group".to_string(),
-        command: PaletteCommand::ToggleGroupMute(grp.id.clone()),
-    });
+    let spaces = ordered_workspaces(snap);
+    if ctx.shown_workspace.is_some() {
+        e.add(
+            to,
+            section,
+            "All workspaces",
+            "show filter",
+            C::ShowWorkspace(None),
+        );
+    }
+    for w in &spaces {
+        let key = entity_key(w.host.as_deref(), &w.id);
+        if spaces.len() > 1 && ctx.shown_workspace != Some(key.as_str()) {
+            e.add(
+                to,
+                section,
+                format!("Workspace {}", w.name),
+                "show filter",
+                C::ShowWorkspace(Some(key)),
+            )
+            .subtitle = w.host.clone().filter(|h| !h.is_empty());
+        }
+    }
+    for g in snap.groups.iter().filter(|g| g.archived_at.is_none()) {
+        let key = entity_key(g.host.as_deref(), &g.id);
+        if ctx.focused_group != Some(key.as_str()) {
+            e.add(
+                to,
+                section,
+                format!("Focus on {}", g.name),
+                "group folder show only sidebar",
+                C::FocusGroup(Some(key)),
+            )
+            .subtitle = g.host.clone().filter(|h| !h.is_empty());
+        }
+    }
 }
 
-fn session_display_name(s: &Session) -> String {
-    s.display_name
-        .as_deref()
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-        .or_else(|| {
-            let trimmed = s.name.trim();
-            (!trimmed.is_empty()).then_some(trimmed)
-        })
-        .unwrap_or(&s.id)
-        .to_string()
+/// Everywhere the picked things can move to, and a new group for sessions.
+fn move_to(
+    e: &mut Entries<'_>,
+    ctx: &PaletteContext<'_>,
+    target: Option<&Session>,
+    group: Option<&Group>,
+) {
+    use PaletteCommand as C;
+    let to = PaletteSection::Move;
+    let Some(snap) = ctx.snapshot else { return };
+    let picked = match target {
+        Some(s) => Picked::session(&s.id),
+        None => ctx.targets.clone(),
+    };
+    let mut add_all = |picked: Picked, what: &str| {
+        if !can_move(snap, &picked) {
+            return;
+        }
+        let section = format!("Move {}", picked.describe(snap));
+        for place in destinations(snap, &picked) {
+            e.add(
+                to,
+                &section,
+                format!("Move {what}to {}", place.title),
+                &format!("{} organize", place.kind),
+                C::Move {
+                    picked: picked.clone(),
+                    to: place.to,
+                },
+            )
+            .subtitle = Some(place.place).filter(|p| !p.is_empty());
+        }
+        if picked.groups.is_empty() {
+            for (title, folder) in [
+                ("Move to a new group…", false),
+                ("Move to a new folder…", true),
+            ] {
+                e.add(
+                    to,
+                    &section,
+                    title,
+                    "create organize",
+                    C::MoveToNewGroup {
+                        picked: picked.clone(),
+                        folder,
+                    },
+                );
+            }
+        }
+    };
+    let only_group = ctx.targets.sessions.is_empty() && ctx.targets.groups.len() == 1;
+    if !picked.is_empty() && !only_group {
+        add_all(picked, "");
+    }
+    if let Some(g) = group {
+        let picked = Picked::group(&entity_key(g.host.as_deref(), &g.id));
+        add_all(picked, &format!("{} ", g.name));
+    }
 }
 
 fn is_subsequence(needle: &str, haystack: &str) -> bool {
@@ -1050,6 +1237,7 @@ fn is_subsequence(needle: &str, haystack: &str) -> bool {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used)]
 mod tests {
     use super::*;
     use acmd_wire::Session;
@@ -1090,28 +1278,28 @@ mod tests {
             ..PaletteContext::default()
         };
 
-        let read_matches = filter_palette(&ctx, &keymap, "read aloud");
+        let read_matches = filter_palette(&ctx, &keymap, "read aloud", None);
         assert!(
             read_matches
                 .iter()
                 .any(|i| i.command == PaletteCommand::ToggleReadAloud)
         );
 
-        let diff_matches = filter_palette(&ctx, &keymap, "diff");
+        let diff_matches = filter_palette(&ctx, &keymap, "diff", None);
         assert!(
             diff_matches
                 .iter()
                 .any(|i| i.command == PaletteCommand::OpenChanges)
         );
 
-        let copy_matches = filter_palette(&ctx, &keymap, "copy folder");
+        let copy_matches = filter_palette(&ctx, &keymap, "copy folder", None);
         assert!(
             copy_matches
                 .iter()
                 .any(|i| matches!(i.command, PaletteCommand::CopyText { .. }))
         );
 
-        let session_matches = filter_palette(&ctx, &keymap, "remote tls");
+        let session_matches = filter_palette(&ctx, &keymap, "remote tls", None);
         assert_eq!(
             session_matches[0].command,
             PaletteCommand::SelectSession("s2".to_string())
@@ -1174,7 +1362,7 @@ mod tests {
             ..PaletteContext::default()
         };
 
-        let all = filter_palette(&ctx, &keymap, "");
+        let all = filter_palette(&ctx, &keymap, "", None);
         assert!(
             all.iter()
                 .any(|i| matches!(i.command, PaletteCommand::MoveOutOfSet(_)))
@@ -1185,13 +1373,191 @@ mod tests {
         );
         assert!(
             all.iter()
-                .any(|i| matches!(i.command, PaletteCommand::ToggleGroupMute(_)))
+                .any(|i| matches!(i.command, PaletteCommand::DeleteGroup(_)))
         );
         assert!(all.iter().any(|i| i.title == "Turn speech on"));
         assert!(all.iter().any(|i| i.title == "Turn popup on"));
 
         // Subsequence match test.
-        let subseq = filter_palette(&ctx, &keymap, "shc");
+        let subseq = filter_palette(&ctx, &keymap, "shc", None);
         assert!(!subseq.is_empty());
+    }
+
+    fn places() -> Snapshot {
+        let group = |id: &str, name: &str| Group {
+            id: id.to_string(),
+            name: name.to_string(),
+            kind: "group".to_string(),
+            workspace_id: Some("w1".to_string()),
+            ..Default::default()
+        };
+        let session = |id: &str, name: &str, group: Option<&str>| Session {
+            id: id.to_string(),
+            name: name.to_string(),
+            group_id: group.map(str::to_string),
+            workspace_id: Some("w1".to_string()),
+            harness_kind: "claude".to_string(),
+            status: "done".to_string(),
+            ..Default::default()
+        };
+        Snapshot {
+            workspaces: Some(vec![Workspace {
+                id: "w1".to_string(),
+                name: "Main".to_string(),
+                links: Some(vec![acmd_wire::Link {
+                    name: Some("Board".to_string()),
+                    url: "https://example.com/board".to_string(),
+                }]),
+                ..Default::default()
+            }]),
+            groups: vec![group("g1", "Backend"), group("g2", "Archive tools")],
+            sessions: vec![
+                session("s1", "api", Some("g1")),
+                session("s2", "web", None),
+                session("s3", "backend notes", None),
+            ],
+            ..Default::default()
+        }
+    }
+
+    fn titles(ctx: &PaletteContext<'_>, q: &str, only: Option<PaletteSection>) -> Vec<String> {
+        filter_palette(ctx, &Keymap::defaults(true), q, only)
+            .into_iter()
+            .map(|i| i.title)
+            .collect()
+    }
+
+    #[test]
+    fn commands_come_first_then_places_to_go_then_places_to_move_to() {
+        let snap = places();
+        let ctx = PaletteContext {
+            snapshot: Some(&snap),
+            focused_session_id: Some("s1"),
+            ..Default::default()
+        };
+        for query in ["", "ba"] {
+            let sections: Vec<_> = filter_palette(&ctx, &Keymap::defaults(true), query, None)
+                .iter()
+                .map(|i| i.section)
+                .collect();
+            assert!(sections.contains(&PaletteSection::Move), "{query}");
+            let first_of = |s| sections.iter().position(|x| *x == s);
+            assert!(
+                first_of(PaletteSection::GoTo) < first_of(PaletteSection::Move),
+                "{query}: {sections:?}"
+            );
+            let mut runs = sections.clone();
+            runs.dedup();
+            assert_eq!(runs.len(), 3, "{query}: each section is listed once");
+        }
+        let archive = titles(&ctx, "archive", None);
+        assert_eq!(archive[0], "Archive…", "a command wins a tie");
+    }
+
+    #[test]
+    fn a_search_can_say_go_to_or_move_to() {
+        let snap = places();
+        let ctx = PaletteContext {
+            snapshot: Some(&snap),
+            focused_session_id: Some("s1"),
+            ..Default::default()
+        };
+        assert_eq!(titles(&ctx, "go to web", None)[0], "web");
+        assert_eq!(titles(&ctx, "web", None)[0], "web");
+        assert_eq!(titles(&ctx, "move tools", None)[0], "Move to Archive tools");
+        let moves = titles(&ctx, "", Some(PaletteSection::Move));
+        assert_eq!(
+            moves[..4],
+            [
+                "Move to No group in Main",
+                "Move to Archive tools",
+                "Move to a new group…",
+                "Move to a new folder…"
+            ],
+            "nowhere it already is"
+        );
+        assert_eq!(
+            titles(&ctx, "backend", Some(PaletteSection::GoTo)),
+            ["backend notes", "Focus on Backend"]
+        );
+    }
+
+    #[test]
+    fn a_session_can_go_in_the_first_group_made() {
+        let mut snap = places();
+        snap.groups.clear();
+        let ctx = PaletteContext {
+            snapshot: Some(&snap),
+            focused_session_id: Some("s2"),
+            ..Default::default()
+        };
+        assert!(titles(&ctx, "", None).contains(&"Move…".to_string()));
+        assert_eq!(
+            titles(&ctx, "", Some(PaletteSection::Move)),
+            ["Move to a new group…", "Move to a new folder…"]
+        );
+    }
+
+    #[test]
+    fn it_acts_on_what_is_marked_or_on_the_sidebars_row() {
+        let snap = places();
+        let mut ctx = PaletteContext {
+            snapshot: Some(&snap),
+            focused_session_id: Some("s1"),
+            targets: Picked::from_cursor_ids(["s2", "s3"]),
+            ..Default::default()
+        };
+        let keymap = Keymap::defaults(true);
+        let items = filter_palette(&ctx, &keymap, "", None);
+        assert_eq!(items[0].group, "2 sessions");
+        let to_backend = items
+            .iter()
+            .find(|i| i.title == "Move to Backend")
+            .expect("both can go there");
+        assert_eq!(
+            to_backend.command,
+            PaletteCommand::Move {
+                picked: ctx.targets.clone(),
+                to: MoveTo::Group("g1".to_string())
+            }
+        );
+
+        ctx.targets = Picked::group("g2");
+        let all = titles(&ctx, "", None);
+        assert!(all.contains(&"Edit Archive tools…".to_string()));
+        assert!(all.contains(&"Move Archive tools to Backend".to_string()));
+        assert!(!all.contains(&"Edit Backend…".to_string()));
+    }
+
+    #[test]
+    fn the_shown_workspace_has_its_links() {
+        let snap = places();
+        let ctx = PaletteContext {
+            snapshot: Some(&snap),
+            shown_workspace: Some("w1"),
+            ..Default::default()
+        };
+        let found = filter_palette(&ctx, &Keymap::defaults(true), "board", None);
+        assert_eq!(
+            found[0].command,
+            PaletteCommand::OpenUrl("https://example.com/board".to_string())
+        );
+        assert!(titles(&ctx, "", None).contains(&"Edit workspace Main…".to_string()));
+    }
+
+    #[test]
+    fn something_its_group_mutes_has_no_unmute_of_its_own() {
+        let snap = places();
+        let groups = vec!["g1".to_string()];
+        let ctx = PaletteContext {
+            snapshot: Some(&snap),
+            focused_session_id: Some("s1"),
+            targets: Picked::session("s1"),
+            muted_groups: &groups,
+            ..Default::default()
+        };
+        let all = titles(&ctx, "", None);
+        assert!(!all.contains(&"Mute".to_string()) && !all.contains(&"Unmute".to_string()));
+        assert!(all.contains(&"Unmute Backend".to_string()));
     }
 }

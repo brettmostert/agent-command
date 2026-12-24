@@ -326,21 +326,21 @@ impl UiState {
         match dialog.rows(snap).into_iter().nth(index) {
             Some(MoveRow::To(d)) => self.move_picked(dialog.picked, d.to),
             Some(row) => {
-                let (host, workspace) = acmd_core::home_of(snap, &dialog.picked);
                 self.close_overlay();
-                self.open_group_crud_modal(
-                    None,
-                    host,
-                    workspace,
-                    row == MoveRow::NewFolder,
-                    "",
-                    "",
-                    "blue",
-                );
-                self.crud_moving = dialog.picked;
+                self.move_to_new_group(dialog.picked, row == MoveRow::NewFolder);
             }
             None => {}
         }
+    }
+
+    /// Asks for a new group's (or folder's) details, then moves things into it.
+    pub fn move_to_new_group(&mut self, picked: Picked, folder: bool) {
+        let Some(snap) = self.app.snapshot.as_ref() else {
+            return;
+        };
+        let (host, workspace) = acmd_core::home_of(snap, &picked);
+        self.open_group_crud_modal(None, host, workspace, folder, "", "", "blue");
+        self.crud_moving = picked;
     }
 
     /// Moves things, asking first if sessions would leave a fan-out for good.
