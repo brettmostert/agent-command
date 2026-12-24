@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.135.2](https://github.com/brettmostert/agent-command/compare/v0.135.1...v0.135.2) (2026-12-24)
+
+
+### Bug Fixes
+
+* keep workspace links when you edit a workspace, ask before archiving a group or workspace, and paste several lines as one ([#358](https://github.com/brettmostert/agent-command/issues/358)) ([72f77f4](https://github.com/brettmostert/agent-command/commit/72f77f47888343d3a02b091c6be61b3f458cacfd))
+
 ## [0.135.1](https://github.com/brettmostert/agent-command/compare/v0.135.0...v0.135.1) (2026-12-20)
 
 
