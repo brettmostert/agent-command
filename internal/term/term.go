@@ -47,6 +47,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"time"
 
 	"github.com/brettmostert/agent-command/internal/errcode"
 )
@@ -96,6 +97,10 @@ func (e *ModeError) Code() string { return errcode.NotSupported }
 type Front struct {
 	Shell bool   `json:"shell,omitempty"` // the terminal's own shell
 	Name  string `json:"name,omitempty"`  // otherwise, the program's name
+	// Active is when the terminal was last used: typed in, or printed to by a
+	// program. What the shell itself prints doesn't count, as it draws its
+	// prompt again whenever a pane changes size. Zero from an older host.
+	Active time.Time `json:"active,omitzero"`
 }
 
 // protocolVersion goes in the attach payload.

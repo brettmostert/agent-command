@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use acmd_wire::{Group, Session, Snapshot, Workspace};
 use serde::{Deserialize, Serialize};
 
+use crate::activity::{last_active, unix_seconds};
 use crate::inbox::is_item_open;
 use crate::status::{is_agent_session, status_urgency};
 
@@ -882,11 +883,13 @@ fn sort_sessions(list: &mut [&Session], sort: SidebarSort, asc: bool) {
             .unwrap_or(&s.cwd)
             .to_lowercase()
     };
+    // Compared as times: hosts in other time zones write them differently.
+    let time = |t: &Option<String>| t.as_deref().and_then(unix_seconds);
     list.sort_by(|a, b| {
         let ord = match sort {
-            SidebarSort::Created => a.created_at.cmp(&b.created_at),
+            SidebarSort::Created => time(&a.created_at).cmp(&time(&b.created_at)),
             SidebarSort::Name => display_key(a).cmp(&display_key(b)),
-            SidebarSort::Activity => a.last_event_at.cmp(&b.last_event_at),
+            SidebarSort::Activity => last_active(a).cmp(&last_active(b)),
             SidebarSort::Status => status_urgency(&a.status)
                 .cmp(&status_urgency(&b.status))
                 .then_with(|| display_key(a).cmp(&display_key(b))),

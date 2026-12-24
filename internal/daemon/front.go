@@ -39,6 +39,11 @@ func (d *Daemon) frontOnce(ctx context.Context) (bool, error) {
 	changed := false
 	for id, f := range fronts {
 		e := core.Event{Kind: core.EventForeground, Front: f.Name, Time: now}
+		if used, err := d.noteUsed(ctx, id, f); err != nil {
+			return changed, err
+		} else if used {
+			changed = true
+		}
 		switch {
 		case f.Shell:
 			e.Front = core.FrontShell
@@ -82,4 +87,29 @@ func (d *Daemon) frontOnce(ctx context.Context) (bool, error) {
 		d.transition(s, tr)
 	}
 	return changed, nil
+}
+
+// usedStep is how far a terminal's last activity moves at a time, so one in use
+// isn't saved, and sent to every client, on each tick.
+const usedStep = time.Minute
+
+// noteUsed makes a terminal's last activity when it was last used. An agent in
+// it reports its own, and its events must not look older than the terminal's.
+// Call with mu held.
+func (d *Daemon) noteUsed(ctx context.Context, id string, f term.Front) (bool, error) {
+	if f.Active.IsZero() || core.IsAgent(f.Name) {
+		return false, nil
+	}
+	s, err := d.store.Session(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if s.Status != core.StatusRunning || f.Active.Sub(s.LastEventAt) < usedStep {
+		return false, nil
+	}
+	s.LastEventAt = f.Active
+	return true, d.store.UpdateSession(ctx, s)
 }

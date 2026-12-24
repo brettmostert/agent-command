@@ -7,6 +7,7 @@
 //! - 2-line session rows: name + status on top, working folder + harness below
 //! - Draggable right-edge resize handle + `.help(...)` tooltips on every control
 
+use acmd_core::activity::{in_words, inactive_for, unix_now};
 use acmd_core::{
     ConfirmDialog, HostFilter, KeyAction, MoveTo, SetLink, SidebarRow, SidebarSort,
     SidebarViewMode, build_sidebar_rows, build_strip_buckets, entity_key, group_cursor_id,
@@ -24,6 +25,7 @@ const COLLAPSED_STRIP_WIDTH: f32 = 48.0;
 const MIN_SIDEBAR_WIDTH: f32 = 190.0;
 const MAX_SIDEBAR_WIDTH: f32 = 520.0;
 const LEVEL_INDENT: f32 = 16.0;
+const INACTIVE_OPACITY: f32 = 0.42;
 
 /// Builds either the collapsed 48 pt status strip or the full resizable sidebar.
 #[must_use]
@@ -1178,11 +1180,18 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
                 harness_kind.clone()
             };
 
-            let row_tip = if cwd.is_empty() {
+            let mut row_tip = if cwd.is_empty() {
                 format!("{name} · {status_text} · {harness_display}")
             } else {
                 format!("{name}\n{cwd}\n{harness_display} · {status_text}")
             };
+            let inactive = state
+                .session(&id)
+                .filter(|_| !archived)
+                .and_then(|s| inactive_for(s, unix_now(), state.app.prefs.inactive_after_hours));
+            if let Some(seconds) = inactive {
+                row_tip = format!("{row_tip}\nNo activity for {}", in_words(seconds));
+            }
 
             // Top line: [Child toggle?] [Mark?] [Pixel Mark] [Name] ... [badges] [status]
             let mut top = row().w_full().center_y().gap(6.0);
@@ -1407,7 +1416,13 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
             }
 
             // Subtle vertical nesting rail when indented under a group/workspace
-            let inner = col().grow(1.0).min_w(0.0).gap(2.0).child(top).child(bottom);
+            let inner = col()
+                .key(format!("session-body-{id}"))
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(2.0)
+                .child(top)
+                .child(bottom);
 
             let (sid_double, sid_mark, sid_menu) = (id.clone(), id.clone(), id.clone());
             let mut card = row()
@@ -1478,11 +1493,13 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
                     t.border_subtle
                 }));
             }
-            if is_hidden_in_set {
-                card = card.child(inner.opacity(0.62));
+            card = card.child(if inactive.is_some() {
+                inner.opacity(INACTIVE_OPACITY)
+            } else if is_hidden_in_set {
+                inner.opacity(0.62)
             } else {
-                card = card.child(inner);
-            }
+                inner
+            });
             // A session dropped on another goes where that one is.
             let place = state.session(&id).filter(|_| !archived).and_then(|s| {
                 session_group_key(s).map(MoveTo::Group).or_else(|| {

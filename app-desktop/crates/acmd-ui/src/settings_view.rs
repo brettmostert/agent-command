@@ -276,6 +276,48 @@ pub fn build_settings_view(state: &UiState) -> El {
         .child(card)
 }
 
+/// How long without activity before the sidebar greys a session out.
+fn inactive_after_row(state: &UiState) -> El {
+    let t = state.ui_theme;
+    let mut line = row().w_full().center_y().gap(8.0).child(
+        col()
+            .grow(1.0)
+            .min_w(0.0)
+            .child(
+                text("Grey out inactive sessions after")
+                    .font(TextStyle::new(12.5, 600.0))
+                    .color(t.text_primary),
+            )
+            .child(
+                text("Sessions that are working or need you never go grey.")
+                    .font(TextStyle::new(11.0, 400.0))
+                    .color(t.text_muted)
+                    .truncate()
+                    .shrink(),
+            ),
+    );
+    for (hours, label) in [
+        (0, "Never"),
+        (1, "1 hour"),
+        (8, "8 hours"),
+        (24, "24 hours"),
+        (72, "3 days"),
+        (168, "7 days"),
+    ] {
+        line = line.child(pill_btn(
+            &format!("inactive-{hours}"),
+            label,
+            state.app.prefs.inactive_after_hours == hours,
+            t,
+            move |ui| {
+                ui.app.prefs.inactive_after_hours = hours;
+                ui.save_prefs();
+            },
+        ));
+    }
+    line
+}
+
 fn build_general_section(state: &UiState) -> El {
     let t = state.ui_theme;
     let vals = &state.app.settings.values;
@@ -340,6 +382,7 @@ fn build_general_section(state: &UiState) -> El {
                         ui.set_daemon_setting("agent_remote_control", json!(next));
                     },
                 ))
+                .child(inactive_after_row(state))
                 .child(
                     row()
                         .w_full()

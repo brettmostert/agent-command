@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestForegroundFollowsWhatRunsInFront(t *testing.T) {
@@ -33,9 +34,17 @@ func TestForegroundFollowsWhatRunsInFront(t *testing.T) {
 	<-ready
 
 	is := func(want Front) func() bool {
-		return func() bool { f, ok := Foreground(sock); return ok && f == want }
+		return func() bool {
+			f, ok := Foreground(sock)
+			return ok && f.Shell == want.Shell && f.Name == want.Name
+		}
 	}
+	active := func() time.Time { f, _ := Foreground(sock); return f.Active }
 	waitFor(t, "the shell in front", is(Front{Shell: true}))
+	if at := active(); !at.IsZero() {
+		t.Errorf("active at %v, before anyone used it", at)
+	}
+	start := time.Now()
 	if err := Send(sock, []byte("sleep 30\r")); err != nil {
 		t.Fatal(err)
 	}
@@ -44,6 +53,16 @@ func TestForegroundFollowsWhatRunsInFront(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "the shell back in front", is(Front{Shell: true}))
+	if at := active(); at.Before(start) {
+		t.Errorf("active at %v, want after %v: it was typed in", at, start)
+	}
+
+	// What a program prints counts too.
+	typed := time.Now()
+	if err := Send(sock, []byte("sh -c 'while sleep 0.05; do echo hi; done'\r")); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "a program's output counts", func() bool { return active().After(typed.Add(300 * time.Millisecond)) })
 }
 
 // Asking what is in front reads the terminal's descriptor, and the server

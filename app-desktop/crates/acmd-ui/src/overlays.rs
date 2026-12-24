@@ -1,6 +1,6 @@
 //! Centered modal overlays: Command Palette, Theme Picker, Full-Window Inbox, and Reply Popup.
 
-use acmd_core::{ActiveOverlay, ConfirmDialog, PaletteCommand};
+use acmd_core::{ActiveOverlay, ConfirmDialog, PaletteCommand, PaletteSection};
 use rune::tok::{Family, TextStyle};
 use rune::{Cursor, El, ScrollSpec, col, el, row, spacer, text, text_input};
 
@@ -64,8 +64,8 @@ pub const OVERLAY_FOCUS: &str = "overlay-focus";
 fn overlay_content(state: &UiState, window: (f32, f32)) -> Option<El> {
     match &state.app.overlay {
         ActiveOverlay::None => None,
-        ActiveOverlay::CommandPalette { query, selected } => {
-            Some(build_command_palette(state, query, *selected))
+        ActiveOverlay::CommandPalette { only, selected, .. } => {
+            Some(build_command_palette(state, *only, *selected))
         }
         ActiveOverlay::ThemePicker { selected, .. } => Some(build_theme_picker(state, *selected)),
         ActiveOverlay::Inbox => Some(build_inbox_view(state)),
@@ -85,24 +85,30 @@ fn overlay_content(state: &UiState, window: (f32, f32)) -> Option<El> {
     }
 }
 
-fn build_command_palette(state: &UiState, query: &str, selected: usize) -> El {
+fn build_command_palette(state: &UiState, only: Option<PaletteSection>, selected: usize) -> El {
     let t = state.ui_theme;
-    let items = state.palette_items(query);
+    let items = state.palette_items();
     let clamped_sel = selected.min(items.len().saturating_sub(1));
 
     let search = text_input(&state.palette_edit, TextStyle::new(13.5, 450.0))
         .key("palette-search")
-        .label("Search sessions and commands")
+        .label("Search commands, sessions and places")
         .w_full()
         .single_line()
-        .placeholder("Jump to session or run a command…", t.text_muted)
+        .placeholder(
+            "Run a command, go to a session, or move this one…",
+            t.text_muted,
+        )
         .color(t.text_primary)
         .caret(t.accent, t.selected)
         .autofocus()
         .on_edit(|ui: &mut UiState| &mut ui.palette_edit)
         .on_input_change(|ui: &mut UiState, _| {
             let next_q = ui.palette_edit.text.clone();
-            if let ActiveOverlay::CommandPalette { query, selected } = &mut ui.app.overlay {
+            if let ActiveOverlay::CommandPalette {
+                query, selected, ..
+            } = &mut ui.app.overlay
+            {
                 *query = next_q;
                 *selected = 0;
             }
@@ -120,7 +126,7 @@ fn build_command_palette(state: &UiState, query: &str, selected: usize) -> El {
     if items.is_empty() {
         list = list.child(
             el().w_full().padding(14.0).child(
-                text("No matching sessions or commands")
+                text("Nothing matches")
                     .font(TextStyle::new(12.0, 400.0))
                     .color(t.text_muted),
             ),
@@ -210,23 +216,56 @@ fn build_command_palette(state: &UiState, query: &str, selected: usize) -> El {
         }
     }
 
-    let palette_hdr = row()
-        .w_full()
-        .px(14.0)
-        .pt(8.0)
-        .pb(4.0)
-        .center_y()
-        .child(
-            text("Commands")
-                .font(TextStyle::new(11.0, 650.0))
-                .color(t.text_muted),
-        )
-        .child(spacer())
-        .child(
-            text("esc")
-                .font(TextStyle::new(10.0, 500.0).family(Family::Mono))
-                .color(t.text_muted),
+    let mut sections = row().w_full().px(14.0).pt(10.0).pb(4.0).gap(4.0).center_y();
+    for (key, label, section) in [
+        ("palette-all", "All", None),
+        (
+            "palette-commands",
+            PaletteSection::Commands.label(),
+            Some(PaletteSection::Commands),
+        ),
+        (
+            "palette-go-to",
+            PaletteSection::GoTo.label(),
+            Some(PaletteSection::GoTo),
+        ),
+        (
+            "palette-move",
+            PaletteSection::Move.label(),
+            Some(PaletteSection::Move),
+        ),
+    ] {
+        let on = only == section;
+        sections = sections.child(
+            el().key(key)
+                .role("button")
+                .label(format!("Show {label}"))
+                .px(8.0)
+                .py(3.0)
+                .radius(5.0)
+                .fill(if on {
+                    t.selected
+                } else {
+                    rune::Color::TRANSPARENT
+                })
+                .hover(t.hover)
+                .cursor(Cursor::Pointer)
+                .on_press(move |ui: &mut UiState, tx: &mut rune::Tx| {
+                    ui.show_palette_section(section);
+                    tx.focus("palette-search", false);
+                })
+                .child(
+                    text(label)
+                        .font(TextStyle::new(11.0, if on { 650.0 } else { 500.0 }))
+                        .color(if on { t.text_primary } else { t.text_muted }),
+                ),
         );
+    }
+    let sections = sections.child(spacer()).child(
+        text("tab for the next · esc")
+            .font(TextStyle::new(10.0, 500.0).family(Family::Mono))
+            .color(t.text_muted),
+    );
 
     let card = col()
         .key("palette-card")
@@ -237,7 +276,7 @@ fn build_command_palette(state: &UiState, query: &str, selected: usize) -> El {
         .fill(t.sidebar_bg)
         .border(1.0, t.border)
         .shadow(12.0, 28.0, rune::Color::srgba_u8(0, 0, 0, 140))
-        .child(palette_hdr)
+        .child(sections)
         .child(
             el().w_full()
                 .px(14.0)

@@ -9,10 +9,10 @@ use std::time::{Duration, Instant};
 use acmd_core::{
     AcmdUpgradeState, ActiveOverlay, AppState, ConfirmDialog, ConnectionState, DesktopPrefs,
     FocusDirection, HEALTH_ACMD_OLDER, HEALTH_SETUP_REFRESH, HostFilter, InboxFilter, KeyAction,
-    KeyCombo, PaletteCommand, PaletteContext, PaletteItem, Picked, PopupOpens, PopupStyle,
-    ReleaseChange, ReleaseEntry, ReportDraft, ReportKind, Runs, SettingsSection, SidebarSort,
-    SidebarViewMode, SplitDirection, TranscriptState, filter_palette, is_agent_session,
-    next_inbox_selection, visible_inbox_items,
+    KeyCombo, PaletteCommand, PaletteContext, PaletteItem, PaletteSection, Picked, PopupOpens,
+    PopupStyle, ReleaseChange, ReleaseEntry, ReportDraft, ReportKind, Runs, SettingsSection,
+    SidebarSort, SidebarViewMode, SplitDirection, TranscriptState, filter_palette,
+    is_agent_session, next_inbox_selection, visible_inbox_items,
 };
 use acmd_ipc::{DaemonClient, Paths};
 use acmd_platform::{
@@ -421,6 +421,30 @@ impl UiState {
         self.crud_modal = Some(CrudModal::Workspace { id, host });
     }
 
+    /// Looks up a workspace by its key: `host/id`, or `id` on this machine.
+    #[must_use]
+    pub fn workspace_by_key(&self, key: &str) -> Option<&Workspace> {
+        let snap = self.app.snapshot.as_ref()?;
+        snap.workspaces
+            .iter()
+            .flatten()
+            .find(|w| acmd_core::entity_key(w.host.as_deref(), &w.id) == key)
+    }
+
+    /// Opens the form for a workspace's details.
+    pub fn edit_workspace(&mut self, key: &str) {
+        let Some(w) = self.workspace_by_key(key).cloned() else {
+            return;
+        };
+        self.open_workspace_crud_modal(
+            Some(w.id),
+            w.host.filter(|h| !h.is_empty()),
+            &w.name,
+            w.path.as_deref().unwrap_or(""),
+            w.description.as_deref().unwrap_or(""),
+        );
+    }
+
     /// Submits the active Group / Folder / Workspace CRUD dialog to the daemon.
     pub fn submit_crud_modal(&mut self) {
         let Some(modal) = self.crud_modal.clone() else {
@@ -597,6 +621,7 @@ impl UiState {
         self.palette_edit = TextEdit::default();
         self.app.overlay = ActiveOverlay::CommandPalette {
             query: String::new(),
+            only: None,
             selected: 0,
         };
     }
@@ -3588,7 +3613,10 @@ impl UiState {
 
     /// Builds context-aware Command Palette entries for the current UI state and search query.
     #[must_use]
-    pub fn palette_items(&self, query: &str) -> Vec<PaletteItem> {
+    pub fn palette_items(&self) -> Vec<PaletteItem> {
+        let ActiveOverlay::CommandPalette { query, only, .. } = &self.app.overlay else {
+            return Vec::new();
+        };
         let hosting_enabled = self
             .app
             .snapshot
@@ -3598,6 +3626,7 @@ impl UiState {
         let ctx = PaletteContext {
             snapshot: self.app.snapshot.as_ref(),
             focused_session_id: self.focused_session_id(),
+            targets: self.action_targets(),
             shown_workspace: self.app.sidebar.workspace.as_deref(),
             focused_group: self.app.sidebar.focused_group.as_deref(),
             muted_sessions: &self.app.prefs.muted_sessions,
@@ -3608,17 +3637,34 @@ impl UiState {
                 .and_then(|id| self.app.panes.set_id_of(id))
                 .is_some(),
             is_side_by_side: self.app.panes.is_side_by_side(),
+            side_by_side_count: self.side_by_side_ids().len(),
+            changes_popped_out: self.app.prefs.changes_popped_out,
             speech_supported: self.app.speech.is_supported(),
             speech_enabled: self.app.speech.state.enabled,
             speech_speaking: self.app.speech.is_speaking(),
             popup_enabled: self.app.popup.enabled,
+            popup_popped_out: self.app.prefs.popup_popped_out,
             popup_style: self.app.popup.style,
             popup_opens: self.app.popup.opens,
             popup_auto_read: self.app.popup.auto_read_aloud,
             agent_remote_control: self.app.settings.values.agent_remote_control,
             hosting_enabled,
         };
-        filter_palette(&ctx, &self.app.keymap, query)
+        filter_palette(&ctx, &self.app.keymap, query, *only)
+    }
+
+    /// Shows the palette's next section on its own, or the one before.
+    pub fn step_palette_section(&mut self, forward: bool) {
+        if let ActiveOverlay::CommandPalette { only, .. } = &self.app.overlay {
+            self.show_palette_section(PaletteSection::step(*only, forward));
+        }
+    }
+
+    pub fn show_palette_section(&mut self, section: Option<PaletteSection>) {
+        if let ActiveOverlay::CommandPalette { only, selected, .. } = &mut self.app.overlay {
+            *only = section;
+            *selected = 0;
+        }
     }
 
     /// Executes a Command Palette item (session jump or context-aware command).
@@ -3640,15 +3686,34 @@ impl UiState {
             PaletteCommand::OpenResume => self.open_resume_browser(),
             PaletteCommand::OpenTakeOver => self.execute_action(KeyAction::TakeOver),
             PaletteCommand::OpenFanOut => self.open_fanout_modal(),
-            PaletteCommand::RenameSession(id) => self.ask_rename(Picked::session(&id)),
-            PaletteCommand::ArchiveSession(id) => self.ask_archive(Picked::session(&id)),
-            PaletteCommand::ToggleSessionMute(id) => self.toggle_session_mute(&id),
-            PaletteCommand::SetSessionRemote { id, on } => {
-                let target = self.session_target_json(&id);
-                self.send_daemon_op("session.remote", json!({ "targets": [target], "flag": on }));
+            PaletteCommand::Rename(picked) => self.ask_rename(picked),
+            PaletteCommand::Archive(picked) => self.ask_archive(picked),
+            PaletteCommand::ToggleMute(picked) => self.toggle_mute(&picked),
+            PaletteCommand::SetRemote { ids, on } => {
+                let targets = self.session_targets(&ids);
+                self.send_daemon_op("session.remote", json!({ "targets": targets, "flag": on }));
             }
-            PaletteCommand::OpenMove(id) => self.ask_move(Picked::session(&id)),
-            PaletteCommand::MoveSession { id, to } => self.move_picked(Picked::session(&id), to),
+            PaletteCommand::OpenMove(picked) => self.ask_move(picked),
+            PaletteCommand::Move { picked, to } => self.move_picked(picked, to),
+            PaletteCommand::MoveToNewGroup { picked, folder } => {
+                self.move_to_new_group(picked, folder);
+            }
+            PaletteCommand::NewSessionInGroup(key) => self.open_new_session_in_group(&key),
+            PaletteCommand::NewGroup { folder } => {
+                let (host, workspace) = self.new_group_home();
+                self.open_group_crud_modal(None, host, workspace, folder, "", "", "blue");
+            }
+            PaletteCommand::DeleteGroup(key) => self.ask_delete_group(&key),
+            PaletteCommand::NewWorkspace => self.open_workspace_crud_modal(None, None, "", "", ""),
+            PaletteCommand::EditWorkspace(key) => self.edit_workspace(&key),
+            PaletteCommand::ArchiveWorkspace(key) => {
+                if let Some(w) = self.workspace_by_key(&key).cloned() {
+                    self.ask_archive_workspace(&w.id, w.host, &w.name);
+                }
+            }
+            PaletteCommand::OpenUrl(url) => self.open_url(&url),
+            PaletteCommand::PopOutChanges(out) => self.set_changes_popped_out(out),
+            PaletteCommand::PopOutPopup(out) => self.set_popup_popped_out(out),
             PaletteCommand::OpenInEditor(id) => {
                 let host = self.session(&id).and_then(|s| s.host.clone());
                 self.send_daemon_op("editor.open", json!({ "id": id, "host": host }));
@@ -3699,15 +3764,6 @@ impl UiState {
             PaletteCommand::FocusGroup(None) => {
                 self.app.sidebar.leave_focus();
                 self.save_prefs();
-            }
-            PaletteCommand::ToggleGroupMute(gid) => {
-                let muted = self.app.toggle_group_mute(&gid);
-                self.save_prefs();
-                self.toast = Some(if muted {
-                    "Group muted".to_string()
-                } else {
-                    "Group unmuted".to_string()
-                });
             }
             PaletteCommand::ShowWorkspace(ws) => {
                 self.app.sidebar.workspace = ws;
@@ -4263,12 +4319,10 @@ impl UiState {
 
     /// Runs the Command Palette search and executes the highlighted row.
     pub fn submit_palette_selection(&mut self) {
-        let (query, selected) = match &self.app.overlay {
-            ActiveOverlay::CommandPalette { query, selected } => (query.clone(), *selected),
-            _ => return,
+        let ActiveOverlay::CommandPalette { selected, .. } = self.app.overlay else {
+            return;
         };
-        let items = self.palette_items(&query);
-        if let Some(item) = items.get(selected).cloned() {
+        if let Some(item) = self.palette_items().into_iter().nth(selected) {
             self.execute_palette_command(item.command);
         }
     }

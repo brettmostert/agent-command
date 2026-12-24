@@ -939,3 +939,64 @@ fn popped_out_changes_leave_the_panes_alone() {
     w.frame();
     assert!(w.rt.find("changes-drawer").is_some());
 }
+
+#[test]
+fn tab_narrows_the_palette_to_places_to_go_or_to_move_to() {
+    let mut w = Window::new(snapshot());
+    w.rt.state.open_command_palette();
+    w.frame();
+    w.press(Key::Tab, Mods::NONE);
+    w.press(Key::Tab, Mods::NONE);
+    let sections = |w: &Window| {
+        w.rt.state
+            .palette_items()
+            .iter()
+            .map(|i| i.section)
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    assert_eq!(
+        sections(&w).into_iter().collect::<Vec<_>>(),
+        [acmd_core::PaletteSection::GoTo]
+    );
+    w.keys("ccc");
+    w.press(Key::Enter, Mods::NONE);
+    assert_eq!(w.shown(), Some("ccc"), "the search still has the keyboard");
+
+    w.rt.state.open_command_palette();
+    w.frame();
+    w.click("palette-move");
+    w.keys("new group");
+    w.press(Key::Enter, Mods::NONE);
+    assert!(w.rt.state.crud_modal.is_some());
+    assert_eq!(w.rt.state.crud_moving.sessions, ["ccc"]);
+}
+
+#[test]
+fn a_session_with_no_activity_for_a_day_goes_grey_until_the_setting_says_never() {
+    let mut snap = snapshot();
+    for (id, at) in [
+        ("a", "2020-01-01T00:00:00Z"),
+        ("bb", "2999-01-01T00:00:00Z"),
+    ] {
+        if let Some(s) = snap.sessions.iter_mut().find(|s| s.id == id) {
+            s.status = "done".to_string();
+            s.last_event_at = Some(at.to_string());
+        }
+    }
+    let mut w = Window::new(snap);
+    let grey = |w: &Window, id: &str| {
+        let body = format!("session-body-{id}");
+        let found = w.rt.elements().into_iter();
+        found
+            .filter(|e| e.key.as_deref() == Some(&body))
+            .any(|e| e.opacity < 0.6)
+    };
+    assert!(grey(&w, "a") && !grey(&w, "bb"));
+
+    w.rt.state
+        .open_settings(acmd_core::SettingsSection::General);
+    w.frame();
+    w.click("inactive-0");
+    w.press(Key::Escape, Mods::NONE);
+    assert!(!grey(&w, "a"));
+}

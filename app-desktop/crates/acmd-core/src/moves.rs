@@ -360,6 +360,13 @@ pub fn destinations(snap: &Snapshot, picked: &Picked) -> Vec<Destination> {
     out
 }
 
+/// Whether any of it can go anywhere. A session can always go in a new group,
+/// even when there's no group yet, unless its job keeps it.
+#[must_use]
+pub fn can_move(snap: &Snapshot, picked: &Picked) -> bool {
+    !movable_sessions(snap, picked).is_empty() || !destinations(snap, picked).is_empty()
+}
+
 /// The Move dialog: what's moving, and the search over where to.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MoveDialog {

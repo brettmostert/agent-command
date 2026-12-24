@@ -32,6 +32,7 @@ bin_path, tmpdir = sys.argv[1], sys.argv[2]
 scenes = [
     ("demo", ["Sessions", "Inbox"]),
     ("palette", ["Command"]),
+    ("palette-move", ["Move"]),
     ("theme", ["Theme"]),
     ("inbox", ["Inbox"]),
     ("popup", ["Reply"]),
