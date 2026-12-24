@@ -229,6 +229,7 @@ pub fn build_context_menu(state: &UiState) -> Option<El> {
             let group_muted = state.app.prefs.muted_groups.contains(id);
             let gid_arch = id.clone();
             let host_arch = host.clone();
+            let name_arch = name.clone();
 
             card = card
                 .child(ctx_item(
@@ -285,15 +286,11 @@ pub fn build_context_menu(state: &UiState) -> Option<El> {
                 .child(el().w_full().h(1.0).my(2.0).fill(t.border_subtle))
                 .child(ctx_danger_item(
                     "ctx-grp-arch",
-                    "Archive Group",
+                    "Archive Group…",
                     t,
                     move |ui| {
                         ui.context_menu = None;
-                        let mut body = serde_json::json!({ "group_id": gid_arch });
-                        if let Some(h) = host_arch.as_deref().filter(|h| !h.is_empty()) {
-                            body["host"] = serde_json::json!(h);
-                        }
-                        ui.send_daemon_op("group.archive", body);
+                        ui.ask_archive_group(&gid_arch, host_arch.clone(), &name_arch);
                     },
                 ));
         }
@@ -346,19 +343,16 @@ pub fn build_context_menu(state: &UiState) -> Option<El> {
             if !*is_default {
                 let ws_arch = id.clone();
                 let host_arch = host.clone();
+                let name_arch = name.clone();
                 card = card
                     .child(el().w_full().h(1.0).my(2.0).fill(t.border_subtle))
                     .child(ctx_danger_item(
                         "ctx-ws-arch",
-                        "Archive Workspace",
+                        "Archive Workspace…",
                         t,
                         move |ui| {
                             ui.context_menu = None;
-                            let mut body = serde_json::json!({ "workspace_id": ws_arch });
-                            if let Some(h) = host_arch.as_deref().filter(|h| !h.is_empty()) {
-                                body["host"] = serde_json::json!(h);
-                            }
-                            ui.send_daemon_op("workspace.archive", body);
+                            ui.ask_archive_workspace(&ws_arch, host_arch.clone(), &name_arch);
                         },
                     ));
             }

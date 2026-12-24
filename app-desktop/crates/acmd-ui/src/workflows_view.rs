@@ -840,17 +840,15 @@ pub fn build_confirm_dialog(state: &UiState, dlg: &ConfirmDialog) -> El {
             "Purge",
             true,
         ),
-        ConfirmDialog::ClearArchive { archived_count } => (
-            "Clear Archive",
-            text(format!(
-                "Permanently purge all {archived_count} archived sessions?"
-            ))
-            .font(TextStyle::new(12.5, 400.0))
-            .color(t.text_secondary)
-            .wrap(),
-            "Clear Archive",
-            true,
-        ),
+        ConfirmDialog::ClearArchive { prompt } => {
+            ("Clear Archive", prompt_body(prompt, t), "Delete", true)
+        }
+        ConfirmDialog::ArchiveGroup { prompt, .. } => {
+            ("Archive Group", prompt_body(prompt, t), "Archive", true)
+        }
+        ConfirmDialog::ArchiveWorkspace { prompt, .. } => {
+            ("Archive Workspace", prompt_body(prompt, t), "Archive", true)
+        }
         ConfirmDialog::TakeOver { name, .. } => (
             "Take Over Session",
             text(format!(
@@ -925,6 +923,25 @@ pub fn build_confirm_dialog(state: &UiState, dlg: &ConfirmDialog) -> El {
     );
 
     modal_shell("confirm-dialog-overlay", title, 440.0, t, body)
+}
+
+/// A confirmation's question, with what happens under it.
+fn prompt_body(prompt: &acmd_core::Prompt, t: crate::theme::UiTheme) -> El {
+    let mut body = col().w_full().gap(6.0).child(
+        text(prompt.title.clone())
+            .font(TextStyle::new(12.5, 600.0))
+            .color(t.text_primary)
+            .wrap(),
+    );
+    if !prompt.note.is_empty() {
+        body = body.child(
+            text(prompt.note.clone())
+                .font(TextStyle::new(12.0, 400.0))
+                .color(t.text_secondary)
+                .wrap(),
+        );
+    }
+    body
 }
 
 fn modal_shell(

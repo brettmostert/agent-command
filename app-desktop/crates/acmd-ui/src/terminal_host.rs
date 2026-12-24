@@ -23,6 +23,7 @@ pub enum TermConnection {
 /// Commands delivered from the UI thread to a session's host writer thread.
 enum TerminalCmd {
     Input(Vec<u8>),
+    Paste(String),
     Resize { cols: u16, rows: u16 },
     ScrollDelta(isize),
     ScrollTop,
@@ -74,6 +75,16 @@ impl LiveTerminal {
         }
         if let Some(tx) = &self.tx {
             drop(tx.send(TerminalCmd::Input(bytes)));
+        }
+    }
+
+    /// Pastes text, marked as pasted when the program asked for that.
+    pub fn paste(&self, text: String) {
+        if text.is_empty() {
+            return;
+        }
+        if let Some(tx) = &self.tx {
+            drop(tx.send(TerminalCmd::Paste(text)));
         }
     }
 
@@ -204,6 +215,13 @@ impl TerminalManager {
     pub fn send_input(&self, session_id: &str, bytes: Vec<u8>) {
         if let Some(term) = self.sessions.get(session_id) {
             term.send_input(bytes);
+        }
+    }
+
+    /// Pastes text into `session_id` if attached.
+    pub fn paste(&self, session_id: &str, text: String) {
+        if let Some(term) = self.sessions.get(session_id) {
+            term.paste(text);
         }
     }
 
@@ -353,6 +371,18 @@ fn run_host_worker<F>(
                         let mut guard = vt_writer.lock().unwrap_or_else(|e| e.into_inner());
                         guard.0.scroll_viewport_bottom();
                     }
+                    if writer.send_input(&bytes).is_err() {
+                        break;
+                    }
+                }
+                TerminalCmd::Paste(text) => {
+                    // The program can turn bracketed paste on or off at any time, so ask now.
+                    let bracketed = {
+                        let mut guard = vt_writer.lock().unwrap_or_else(|e| e.into_inner());
+                        guard.0.scroll_viewport_bottom();
+                        guard.0.bracketed_paste()
+                    };
+                    let bytes = acmd_vt::encode_paste(&text, bracketed);
                     if writer.send_input(&bytes).is_err() {
                         break;
                     }

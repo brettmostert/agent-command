@@ -1455,18 +1455,14 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
                     el().key("sidebar-clear-archive")
                         .role("button")
                         .label("Clear Archive")
-                        .help("Permanently delete all archived sessions")
+                        .help("Delete what's archived on this machine for good")
                         .px(5.0)
                         .py(1.0)
                         .radius(4.0)
                         .fill(t.surface)
                         .hover(t.hover)
                         .cursor(Cursor::Pointer)
-                        .on_press(move |ui: &mut UiState| {
-                            ui.open_confirm_dialog(ConfirmDialog::ClearArchive {
-                                archived_count: count,
-                            });
-                        })
+                        .on_press(|ui: &mut UiState| ui.ask_clear_archive())
                         .child(
                             text("Clear…")
                                 .font(TextStyle::new(10.0, 550.0))
