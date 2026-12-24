@@ -332,7 +332,11 @@ fn session_menu(state: &UiState, s: &Session) -> Menu {
         );
     }
     if is_agent_session(s) {
-        menu.command("takeover", "Take Over…", PaletteCommand::TakeOverInto(id()));
+        menu.command(
+            "takeover",
+            "Take Over From…",
+            PaletteCommand::TakeOverInto(id()),
+        );
     }
     if can(s, "set_remote") && s.capabilities.is_some() {
         let on = !s.remote.unwrap_or(false);

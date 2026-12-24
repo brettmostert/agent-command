@@ -11,11 +11,11 @@ use serde_json::{Value, json};
 use crate::state::UiState;
 use crate::terminal_host::TypedInput;
 
-struct Window {
-    rt: Runtime<UiState>,
+pub struct Window {
+    pub rt: Runtime<UiState>,
 }
 
-fn session(id: &str, group: Option<&str>) -> Session {
+pub fn session(id: &str, group: Option<&str>) -> Session {
     Session {
         id: id.to_string(),
         name: id.to_string(),
@@ -40,7 +40,7 @@ fn group(id: &str, order: i64) -> Group {
 }
 
 /// Group api holds a and bb, group web holds ccc, and dddd is in no group.
-fn snapshot() -> Snapshot {
+pub fn snapshot() -> Snapshot {
     Snapshot {
         workspaces: Some(vec![Workspace {
             id: "w1".to_string(),
@@ -60,7 +60,7 @@ fn snapshot() -> Snapshot {
 }
 
 impl Window {
-    fn new(snap: Snapshot) -> Self {
+    pub fn new(snap: Snapshot) -> Self {
         let mut ui = UiState::new(None, None, None);
         ui.demo_mode = true;
         ui.app.sidebar.sort_ascending = true;
@@ -74,19 +74,19 @@ impl Window {
         w
     }
 
-    fn frame(&mut self) {
+    pub fn frame(&mut self) {
         self.rt.settle_all();
         self.rt.frame(1.0 / 60.0);
         self.rt.frame(1.0 / 60.0);
     }
 
-    fn press(&mut self, key: Key, mods: Mods) {
+    pub fn press(&mut self, key: Key, mods: Mods) {
         self.rt.key(KeyEvent { key, mods });
         self.frame();
     }
 
     /// Presses an action's shortcut, which differs between platforms.
-    fn shortcut(&mut self, action: KeyAction) {
+    pub fn shortcut(&mut self, action: KeyAction) {
         let combo = self.rt.state.app.keymap.bindings_for(action)[0].clone();
         let letter = combo.key.chars().next().expect("it has a key");
         let mods = Mods {
@@ -98,26 +98,26 @@ impl Window {
         self.press(Key::Command(letter), mods);
     }
 
-    fn keys(&mut self, keys: &str) {
+    pub fn keys(&mut self, keys: &str) {
         for c in keys.chars() {
             self.press(Key::Text(c.to_string()), Mods::NONE);
         }
     }
 
-    fn focus_sidebar(&mut self) {
+    pub fn focus_sidebar(&mut self) {
         self.shortcut(KeyAction::FocusSidebar);
     }
 
-    fn click(&mut self, key: &str) {
+    pub fn click(&mut self, key: &str) {
         self.rt.click(key);
         self.frame();
     }
 
-    fn at(&self, key: &str) -> (f32, f32) {
+    pub fn at(&self, key: &str) -> (f32, f32) {
         self.rt.find(key).expect("the row is showing")
     }
 
-    fn rect(&self, key: &str) -> [f32; 4] {
+    pub fn rect(&self, key: &str) -> [f32; 4] {
         self.rt
             .elements()
             .into_iter()
@@ -126,11 +126,11 @@ impl Window {
             .rect
     }
 
-    fn drag(&mut self, from: &str, to: &str) {
+    pub fn drag(&mut self, from: &str, to: &str) {
         self.drag_to(self.at(from), self.at(to));
     }
 
-    fn drag_to(&mut self, from: (f32, f32), to: (f32, f32)) {
+    pub fn drag_to(&mut self, from: (f32, f32), to: (f32, f32)) {
         self.rt.pointer_move(from.0, from.1);
         self.rt.pointer_down(from.0, from.1);
         for step in 1..=8 {
@@ -145,26 +145,26 @@ impl Window {
         self.frame();
     }
 
-    fn right_click(&mut self, key: &str) {
+    pub fn right_click(&mut self, key: &str) {
         let (x, y) = self.at(key);
         self.rt.secondary_down(x, y);
         self.rt.secondary_up(x, y);
         self.frame();
     }
 
-    fn cursor(&self) -> Option<&str> {
+    pub fn cursor(&self) -> Option<&str> {
         self.rt.state.sidebar_cursor.as_deref()
     }
 
-    fn shown(&self) -> Option<&str> {
+    pub fn shown(&self) -> Option<&str> {
         self.rt.state.focused_session_id()
     }
 
-    fn sent(&mut self) -> Vec<(&'static str, Value)> {
+    pub fn sent(&mut self) -> Vec<(&'static str, Value)> {
         std::mem::take(&mut self.rt.state.sent_ops)
     }
 
-    fn terminal(&mut self, id: &str) -> TypedInput {
+    pub fn terminal(&mut self, id: &str) -> TypedInput {
         let typed = self.rt.state.terminals.attach_for_test(id);
         self.frame();
         typed

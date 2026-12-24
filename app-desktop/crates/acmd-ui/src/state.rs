@@ -1,7 +1,7 @@
 //! Top-level UI state, shortcut dispatch, daemon actions, attention flows,
 //! Changes/Transcript/Scheduled/Workflow controllers, and demo seeding.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -35,7 +35,7 @@ use crate::context_menu::{ContextMenuState, ContextMenuTarget, CrudModal};
 use crate::markdown_view::{MarkdownFormat, apply_markdown_format};
 use crate::platform_bridge::DesktopBridge;
 use crate::popup::PopupWindow;
-use crate::terminal_host::TerminalManager;
+use crate::terminal_host::{TerminalManager, TerminalUpdate};
 use crate::terminal_view::TerminalSelection;
 use crate::theme::{
     BUILTIN_THEME_NAME, UiTheme, list_available_themes, load_palette_by_name, resolve_initial_theme,
@@ -126,7 +126,15 @@ pub struct UiState {
     pub selected_workspace: Option<String>,
     /// The row a drag is over.
     pub drop_over: Option<String>,
-    pub move_edit: TextEdit,
+    pub pick_edit: TextEdit,
+    /// How big each split of the panes is, by its path, for dragging its divider.
+    pub split_sizes: HashMap<String, (f32, f32)>,
+    /// The cell the pointer was last over, in a program that hears every move.
+    pub mouse_cell: Option<(u16, u16)>,
+    /// How much of a line the trackpad has scrolled a terminal by.
+    pub wheel_rest: f32,
+    /// The pane files are being dragged over.
+    pub dropping_on: Option<String>,
     pub copied_tag: Option<(String, Instant)>,
     pub doctor_output: Option<String>,
     pub doctor_running: bool,
@@ -248,7 +256,11 @@ impl UiState {
             selected_group: None,
             selected_workspace: None,
             drop_over: None,
-            move_edit: TextEdit::default(),
+            pick_edit: TextEdit::default(),
+            split_sizes: HashMap::new(),
+            mouse_cell: None,
+            wheel_rest: 0.0,
+            dropping_on: None,
             copied_tag: None,
             doctor_output: None,
             doctor_running: false,
@@ -766,8 +778,9 @@ impl UiState {
             let h = handle.clone();
             self.terminals
                 .ensure_attached(&sid, sock, 100, 30, move |id, upd| {
-                    h.update(move |ui, _| {
-                        ui.terminals.apply_update(&id, upd);
+                    h.update(move |ui, _| match upd {
+                        TerminalUpdate::Link(link) => ui.open_terminal_link(&id, &link),
+                        upd => ui.terminals.apply_update(&id, upd),
                     });
                 });
         }
@@ -2863,12 +2876,6 @@ impl UiState {
         self.resume_session(&uuid, host);
     }
 
-    /// Takes over a live session via `session.takeover`.
-    pub fn take_over_session(&mut self, id: &str, host: Option<String>) {
-        self.send_daemon_op("session.takeover", json!({ "from": id, "host": host }));
-        self.close_overlay();
-    }
-
     /// Opens a confirmation or Rename dialog.
     pub fn open_confirm_dialog(&mut self, dlg: ConfirmDialog) {
         if let ConfirmDialog::RenameSessions { current_name, .. } = &dlg {
@@ -2974,9 +2981,6 @@ impl UiState {
                     "workspace.archive",
                     json!({ "workspace_id": id, "host": host }),
                 );
-            }
-            ConfirmDialog::TakeOver { id, host, .. } => {
-                self.send_daemon_op("session.takeover", json!({ "from": id, "host": host }));
             }
             ConfirmDialog::ResumeLiveSession { id, host, .. } => {
                 self.resume_session(&id, host);
@@ -3684,7 +3688,7 @@ impl UiState {
             PaletteCommand::NewSessionOnHost(host) => self.open_new_session_on(Some(host)),
             PaletteCommand::OpenNewSession => self.open_new_session(),
             PaletteCommand::OpenResume => self.open_resume_browser(),
-            PaletteCommand::OpenTakeOver => self.execute_action(KeyAction::TakeOver),
+            PaletteCommand::OpenTakeOver => self.ask_take_over(None),
             PaletteCommand::OpenFanOut => self.open_fanout_modal(),
             PaletteCommand::Rename(picked) => self.ask_rename(picked),
             PaletteCommand::Archive(picked) => self.ask_archive(picked),
@@ -3715,8 +3719,7 @@ impl UiState {
             PaletteCommand::PopOutChanges(out) => self.set_changes_popped_out(out),
             PaletteCommand::PopOutPopup(out) => self.set_popup_popped_out(out),
             PaletteCommand::OpenInEditor(id) => {
-                let host = self.session(&id).and_then(|s| s.host.clone());
-                self.send_daemon_op("editor.open", json!({ "id": id, "host": host }));
+                self.send_daemon_op("editor.open", json!({ "id": id }));
             }
             PaletteCommand::OpenChanges => {
                 if self.app.prefs.changes_collapsed {
@@ -3754,12 +3757,7 @@ impl UiState {
                     self.toast = Some(format!("{label}: {text}"));
                 }
             }
-            PaletteCommand::TakeOverInto(id) => {
-                let (name, host) = self
-                    .session(&id)
-                    .map_or_else(|| (id.clone(), None), |s| (s.name.clone(), s.host.clone()));
-                self.open_confirm_dialog(ConfirmDialog::TakeOver { id, name, host });
-            }
+            PaletteCommand::TakeOverInto(id) => self.ask_take_over(Some(id)),
             PaletteCommand::FocusGroup(Some(key)) => self.toggle_group_focus(&key),
             PaletteCommand::FocusGroup(None) => {
                 self.app.sidebar.leave_focus();
@@ -3784,7 +3782,7 @@ impl UiState {
             PaletteCommand::ToggleSideBySide => self.execute_action(KeyAction::SideBySide),
             PaletteCommand::ClearScreen => {
                 if let Some(sid) = self.focused_session_id().map(str::to_string) {
-                    self.terminals.send_input(&sid, vec![0x0c]);
+                    self.clear_terminal(&sid);
                 }
             }
             PaletteCommand::IncreaseFontSize => self.adjust_font_size(1.0),
@@ -3870,18 +3868,7 @@ impl UiState {
             KeyAction::NewSessionPick => self.open_new_session(),
             KeyAction::NewFanOut => self.open_fanout_modal(),
             KeyAction::ResumeSession => self.open_resume_browser(),
-            KeyAction::TakeOver => {
-                if let Some(sid) = self.focused_session_id().map(str::to_string) {
-                    let (name, host) = self
-                        .session(&sid)
-                        .map_or_else(|| (sid.clone(), None), |s| (s.name.clone(), s.host.clone()));
-                    self.open_confirm_dialog(ConfirmDialog::TakeOver {
-                        id: sid,
-                        name,
-                        host,
-                    });
-                }
-            }
+            KeyAction::TakeOver => self.ask_take_over(None),
             KeyAction::Rename => self.ask_rename(self.action_targets()),
             KeyAction::Archive => self.ask_archive(self.action_targets()),
             KeyAction::GlobalReplyPopup => self.toggle_reply_popup(),
@@ -4398,6 +4385,7 @@ impl UiState {
             sessions: vec![
                 Session {
                     id: "sess-a1b2c3d4e5f6".to_string(),
+                    transcript_path: Some("/Users/dev/.claude/sess-a1b2c3d4e5f6.jsonl".to_string()),
                     name: "Phase 4 Agent Workflows".to_string(),
                     agent: Some("claude".to_string()),
                     harness_kind: "claude".to_string(),
@@ -4433,6 +4421,7 @@ impl UiState {
                 },
                 Session {
                     id: "sess-998877665544".to_string(),
+                    transcript_path: Some("/Users/dev/.claude/sess-998877665544.jsonl".to_string()),
                     name: "Linux Wayland CI".to_string(),
                     agent: Some("codex".to_string()),
                     harness_kind: "codex".to_string(),

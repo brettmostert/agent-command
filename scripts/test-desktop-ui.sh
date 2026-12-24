@@ -50,6 +50,7 @@ scenes = [
     ("report", ["Report"]),
     ("new-session", ["New Session", "Group", "Terminal"]),
     ("move", ["Move", "New Group"]),
+    ("take-over", ["Take over from"]),
     ("sidebar", ["marked", "Archive"]),
 ]
 

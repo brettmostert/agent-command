@@ -4,6 +4,8 @@ Comprehensive comparison of every view, wire op, label, icon, button, shortcut, 
 
 Stylistic differences are fine; labels, icons, buttons, wire contracts, and functions must match the macOS app.
 
+> **Not complete.** A second comparison in December 2026 found about 60 bugs and missing features that this audit missed or called closed. They are tracked outside the repo and fixed in the releases after 0.135.2. Read what follows as a record of the first pass, not as proof of parity.
+
 ---
 
 ## Tier 1 — Critical Wire & Functional Bugs
@@ -97,7 +99,7 @@ Stylistic differences are fine; labels, icons, buttons, wire contracts, and func
 
 ## Tier 4 — Post-Audit Verification (`v0.130.0` Parity Sweep)
 
-All Tier 1–3 items and `v0.130.0` features were audited file-by-file against the native macOS Swift app (`app/Sources/AgentCommand/`) and verified with `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, and all 16 headless Rune scenes (0 layout warnings):
+All Tier 1–3 items and `v0.130.0` features were audited file-by-file against the native macOS Swift app (`app/Sources/AgentCommand/`) and verified with `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, and the headless Rune scenes there were then (0 layout warnings):
 
 - **Changes panel (`v0.129.0` + `v0.130.0`):** unified branch+uncommitted diff view with Flat/Folders tree, yellow uncommitted dots & 3px left diff stripe, worktree switcher dropdown (`Diff.worktrees`, `DiffRequest.worktree`, `ExplainRequest.worktree`), per-line row layout so wrapped diff lines never misalign, `Copy` path button, error display, generation guard against stale responses, and `explain` capability gating.
 - **Wire contracts:** aligned `session.rename`, `session.archive`, `session.purge`, `ClearArchive`, `folders.list`, `remote.new`, `remote.scope`, `remote.revoke`, `remote.hosts.add` (with fingerprint), `remote.tailscale.enable` / `remote.tailscale.logout`, `job.save` / `job.check` (visual schedule form + `Once` date split + preserved `settings`), `speech.install` on voice change, `session.list` (`resumable: true, archived: true`), and `keys.set` (`{sections, fixed}` format for `acmd keys`).

@@ -18,6 +18,7 @@ pub mod settings;
 pub mod sidebar;
 pub mod speech;
 pub mod status;
+pub mod takeover;
 pub mod transcript;
 pub mod upkeep;
 pub mod workflows;
@@ -67,6 +68,7 @@ pub use status::{
     StatusSummaryPart, is_agent_session, status_summary_parts, status_symbol, status_urgency,
     summarize_sessions,
 };
+pub use takeover::{TakeOverDialog, TakeOverRow, can_be_taken_over};
 pub use transcript::{
     TRANSCRIPT_FOLD_LINES, ToolCallEntry, TranscriptState, TranscriptTurn, fold_transcript_output,
 };
@@ -120,6 +122,7 @@ pub enum ActiveOverlay {
     Scheduled,
     HarnessPicker,
     Move(MoveDialog),
+    TakeOver(TakeOverDialog),
     FanOut,
     ResumeBrowser,
     Settings,

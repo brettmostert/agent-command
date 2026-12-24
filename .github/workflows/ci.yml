@@ -460,7 +460,7 @@ jobs:
       - name: enforce >= 80% coverage gate
         if: matrix.os != 'windows'
         run: scripts/desktop-coverage.sh
-      - name: audit all 16 headless Rune scenes
+      - name: audit every headless Rune scene
         if: matrix.os != 'windows'
         run: scripts/test-desktop-ui.sh
       - name: smoke-test Windows desktop zip packaging

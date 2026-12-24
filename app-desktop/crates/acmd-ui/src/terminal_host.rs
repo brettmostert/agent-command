@@ -10,7 +10,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 use std::thread;
 
-use acmd_vt::{HostClient, MODE_STREAM, RenderSnapshot, RenderState, Terminal};
+use acmd_vt::{
+    HostClient, MODE_STREAM, MouseEvent, ProgramModes, RenderSnapshot, RenderState, Terminal,
+};
 
 /// Connection status of a live terminal attachment.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,7 +26,18 @@ pub enum TermConnection {
 enum TerminalCmd {
     Input(Vec<u8>),
     Paste(String),
-    Resize { cols: u16, rows: u16 },
+    /// What the mouse sends a program that asked for it.
+    Mouse(Vec<u8>),
+    Clear,
+    /// Asks for the link at a cell, to open.
+    OpenLink {
+        col: u16,
+        row: u16,
+    },
+    Resize {
+        cols: u16,
+        rows: u16,
+    },
     ScrollDelta(isize),
     ScrollTop,
     ScrollBottom,
@@ -43,7 +56,12 @@ impl TypedInput {
             .0
             .try_iter()
             .filter_map(|cmd| match cmd {
-                TerminalCmd::Input(bytes) => Some(bytes),
+                TerminalCmd::Input(bytes) | TerminalCmd::Mouse(bytes) => Some(bytes),
+                TerminalCmd::Paste(text) => Some(text.into_bytes()),
+                TerminalCmd::Clear => Some(b"<clear>".to_vec()),
+                TerminalCmd::OpenLink { col, row } => {
+                    Some(format!("<link {col},{row}>").into_bytes())
+                }
                 _ => None,
             })
             .flatten()
@@ -107,6 +125,39 @@ impl LiveTerminal {
         if let Some(tx) = &self.tx {
             drop(tx.send(TerminalCmd::Paste(text)));
         }
+    }
+
+    fn send(&self, cmd: TerminalCmd) {
+        if let Some(tx) = &self.tx {
+            drop(tx.send(cmd));
+        }
+    }
+
+    /// What its program asked for of the mouse.
+    pub fn modes(&self) -> ProgramModes {
+        self.snapshot.as_ref().map(|s| s.modes).unwrap_or_default()
+    }
+
+    /// Sends a mouse event to a program that asked for it.
+    pub fn mouse(&self, ev: MouseEvent) {
+        if let Some(bytes) = self.modes().report(ev) {
+            self.send(TerminalCmd::Mouse(bytes));
+        }
+    }
+
+    /// Types arrow keys, as the wheel does in a pager.
+    pub fn type_arrows(&self, up: bool, times: usize) {
+        self.send(TerminalCmd::Mouse(self.modes().arrow(up).repeat(times)));
+    }
+
+    /// Clears the screen above the line you're on, and the scrollback.
+    pub fn clear(&self) {
+        self.send(TerminalCmd::Clear);
+    }
+
+    /// Opens the link at a cell, if there is one.
+    pub fn open_link(&self, col: u16, row: u16) {
+        self.send(TerminalCmd::OpenLink { col, row });
     }
 
     /// Sends a resize if dimensions actually changed.
@@ -224,6 +275,7 @@ impl TerminalManager {
                     term.snapshot = Some(snap);
                     term.generation = term.generation.wrapping_add(1);
                 }
+                TerminalUpdate::Link(_) => {}
                 TerminalUpdate::Disconnected(reason) => {
                     term.connection = TermConnection::Disconnected(reason);
                     term.tx = None;
@@ -313,6 +365,8 @@ impl TerminalManager {
 pub enum TerminalUpdate {
     Connected,
     Frame(RenderSnapshot),
+    /// The link you clicked, for the window to open.
+    Link(String),
     Disconnected(String),
 }
 
@@ -415,6 +469,29 @@ fn run_host_worker<F>(
                     let bytes = acmd_vt::encode_paste(&text, bracketed);
                     if writer.send_input(&bytes).is_err() {
                         break;
+                    }
+                }
+                TerminalCmd::Mouse(bytes) => {
+                    if writer.send_input(&bytes).is_err() {
+                        break;
+                    }
+                }
+                TerminalCmd::Clear => {
+                    let mut guard = vt_writer.lock().unwrap_or_else(|e| e.into_inner());
+                    guard.0.clear();
+                    let (ref term, ref mut rs, _, _) = *guard;
+                    if let Ok(snap) = rs.capture(term) {
+                        drop(guard);
+                        notify_writer(sid_writer.clone(), TerminalUpdate::Frame(snap));
+                    }
+                }
+                TerminalCmd::OpenLink { col, row } => {
+                    let link = {
+                        let guard = vt_writer.lock().unwrap_or_else(|e| e.into_inner());
+                        guard.0.link_at(col, row)
+                    };
+                    if let Some(link) = link {
+                        notify_writer(sid_writer.clone(), TerminalUpdate::Link(link));
                     }
                 }
                 TerminalCmd::ScrollDelta(delta) => {
