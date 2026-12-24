@@ -234,7 +234,8 @@ func TestBench(t *testing.T) {
 	e := testEngine(t)
 	var texts []string
 	var mu sync.Mutex
-	fakeEngine(t, e.Socket(), &texts, &mu, 30*time.Millisecond) // longer than a tick of Windows' clock
+	// Longer than a tick of Windows' clock, so the times it measures aren't 0.
+	fakeEngine(t, e.Socket(), &texts, &mu, 40*time.Millisecond)
 	r, err := e.Bench(context.Background(), "One.\n\nTwo.")
 	if err != nil {
 		t.Fatal(err)

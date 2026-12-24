@@ -50,6 +50,7 @@ func fakeEngine(t *testing.T, sock string, texts *[]string, mu *sync.Mutex, slow
 				case "status":
 					reply["speaking"] = speaking.Load()
 				case "stream":
+					time.Sleep(slow)
 					_, _ = c.Write([]byte(`{"ok":true,"rate":24000}` + "\n"))
 					for _, l := range strings.Split(req["text"].(string), "\n") {
 						time.Sleep(slow)
@@ -131,6 +132,18 @@ func TestEndingSayStopsTheEngine(t *testing.T) {
 	mu.Unlock()
 	if n > 6 {
 		t.Errorf("the engine kept going after stop (%d lines)", n)
+	}
+}
+
+func TestEndingSayWhileTheEngineStartsIsNotAnError(t *testing.T) {
+	e := testEngine(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := e.Say(ctx, "A sentence."); err != nil {
+		t.Fatalf("ended before it began: %v", err)
+	}
+	if err := e.Say(context.Background(), "A sentence."); err == nil {
+		t.Fatal("an engine that can't start is still an error")
 	}
 }
 
