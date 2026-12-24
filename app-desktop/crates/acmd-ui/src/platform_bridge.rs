@@ -108,7 +108,7 @@ impl DesktopBridge {
                 }
                 TRAY_ACT_NEW_SESSION => {
                     handle.open();
-                    handle.update(|ui, _| ui.open_harness_picker());
+                    handle.update(|ui, _| ui.open_new_session());
                 }
                 TRAY_ACT_SETTINGS => {
                     handle.open();

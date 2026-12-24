@@ -8,6 +8,7 @@ mod keys;
 mod markdown_view;
 mod marks;
 mod move_dialog;
+mod new_session;
 #[cfg(test)]
 mod op_check;
 mod overlays;
@@ -231,6 +232,11 @@ fn handle_key_preview(ui: &mut UiState, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 return true;
             }
         }
+        ActiveOverlay::HarnessPicker => {
+            if new_session::key(ui, ev, tx) {
+                return true;
+            }
+        }
         ActiveOverlay::Scheduled => {
             if scheduled_keys::key(ui, ev, tx) {
                 return true;
@@ -267,7 +273,6 @@ fn handle_key_preview(ui: &mut UiState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             }
         }
         ActiveOverlay::Transcript
-        | ActiveOverlay::HarnessPicker
         | ActiveOverlay::FanOut
         | ActiveOverlay::ResumeBrowser
         | ActiveOverlay::RemoteBrowser
@@ -389,6 +394,17 @@ fn seed_scheduled_scene(ui: &mut UiState) {
     ui.check_scheduled_draft();
 }
 
+fn seed_new_session_scene(ui: &mut UiState) {
+    ui.seed_demo_state();
+    ui.open_new_session();
+    let draft = &mut ui.app.new_session;
+    draft.home = "/Users/dev".to_string();
+    draft.recent_folders = ["agent-command", "agent-command/app-desktop", "site"]
+        .map(|f| format!("/Users/dev/Workspaces/{f}"))
+        .to_vec();
+    draft.worktree = true;
+}
+
 fn seed_fanout_scene(ui: &mut UiState) {
     ui.seed_demo_state();
     ui.open_fanout_modal();
@@ -466,6 +482,7 @@ static SCENES: &[SceneEntry] = &[
     ("transcript", seed_transcript_scene),
     ("scheduled", seed_scheduled_scene),
     ("fanout", seed_fanout_scene),
+    ("new-session", seed_new_session_scene),
     ("settings", seed_settings_scene),
     ("settings-remote", seed_settings_remote_scene),
     ("settings-keyboard", seed_settings_keyboard_scene),

@@ -327,8 +327,7 @@ fn group_menu(state: &UiState, key: &str, g: &Group) -> Menu {
     if !from_daemon {
         let key = k();
         menu.item("new", "New Session Here…", move |ui| {
-            ui.selected_group = Some(key.clone());
-            ui.open_harness_picker();
+            ui.open_new_session_in_group(&key);
         });
         menu.line();
     }
@@ -388,9 +387,7 @@ fn workspace_menu(state: &UiState, key: &str, w: &Workspace) -> Menu {
     let mut menu = Menu::default();
     let ws_key = key.to_string();
     menu.item("new", "New Session Here…", move |ui| {
-        ui.selected_group = None;
-        ui.selected_workspace = Some(ws_key.clone());
-        ui.open_harness_picker();
+        ui.open_new_session_in_workspace(&ws_key);
     });
     for (name, label, folder) in [
         ("group", "New Group…", false),

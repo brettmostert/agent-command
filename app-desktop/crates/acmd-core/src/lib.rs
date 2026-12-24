@@ -6,6 +6,7 @@ pub mod inbox;
 pub mod keymap;
 pub mod moves;
 pub mod mute;
+pub mod new_session;
 pub mod palette;
 pub mod pane_sets;
 pub mod pane_tree;
@@ -38,6 +39,7 @@ pub use moves::{
     home_of, leaving_fan_out, move_ops, session_title, step_group, step_workspace,
 };
 pub use mute::{is_group_muted, is_session_muted, toggle_mute_id};
+pub use new_session::{GroupChoice, NewSessionDraft, Place, Runs};
 pub use palette::{PaletteCommand, PaletteContext, PaletteItem, filter_palette};
 pub use pane_sets::PaneSets;
 pub use pane_tree::{
@@ -73,8 +75,7 @@ pub use upkeep::{
     is_release_version, visible_health_warnings,
 };
 pub use workflows::{
-    ConfirmDialog, FanOutDraft, HarnessPickerState, ResumableEntry, ResumeBrowserState,
-    filter_resumable_sessions,
+    ConfirmDialog, FanOutDraft, ResumableEntry, ResumeBrowserState, filter_resumable_sessions,
 };
 
 use std::collections::BTreeMap;
@@ -261,7 +262,7 @@ pub struct AppState {
     pub changes: ChangesState,
     pub transcript: Option<TranscriptState>,
     pub scheduled: ScheduledState,
-    pub harness_picker: HarnessPickerState,
+    pub new_session: NewSessionDraft,
     pub fanout: FanOutDraft,
     pub resume_browser: ResumeBrowserState,
     pub settings: SettingsState,
@@ -291,7 +292,7 @@ impl Default for AppState {
             changes: ChangesState::default(),
             transcript: None,
             scheduled: ScheduledState::default(),
-            harness_picker: HarnessPickerState::default(),
+            new_session: NewSessionDraft::default(),
             fanout: FanOutDraft::default(),
             resume_browser: ResumeBrowserState::default(),
             settings: SettingsState::default(),

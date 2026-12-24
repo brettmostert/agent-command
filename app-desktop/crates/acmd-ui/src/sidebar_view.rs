@@ -374,7 +374,7 @@ fn build_expanded_sidebar(state: &UiState) -> El {
             t.hover,
             t.text_primary,
             t.text_primary,
-            |ui: &mut UiState| ui.open_harness_picker(),
+            |ui: &mut UiState| ui.open_new_session(),
         ));
 
     // 4. Scrollable workspaces / groups / sessions tree

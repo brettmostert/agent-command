@@ -10,7 +10,7 @@ use acmd_core::{
     AcmdUpgradeState, ActiveOverlay, AppState, ConfirmDialog, ConnectionState, DesktopPrefs,
     FocusDirection, HEALTH_ACMD_OLDER, HEALTH_SETUP_REFRESH, HostFilter, InboxFilter, KeyAction,
     KeyCombo, PaletteCommand, PaletteContext, PaletteItem, Picked, PopupOpens, PopupStyle,
-    ReleaseChange, ReleaseEntry, ReportDraft, ReportKind, SettingsSection, SidebarSort,
+    ReleaseChange, ReleaseEntry, ReportDraft, ReportKind, Runs, SettingsSection, SidebarSort,
     SidebarViewMode, SplitDirection, TranscriptState, filter_palette, is_agent_session,
     next_inbox_selection, visible_inbox_items,
 };
@@ -70,6 +70,8 @@ pub struct UiState {
     pub job_prompt_file_edit: TextEdit,
     pub picker_cwd_edit: TextEdit,
     pub picker_branch_edit: TextEdit,
+    pub picker_group_edit: TextEdit,
+    pub picker_mkdir_edit: TextEdit,
     pub fanout_name_edit: TextEdit,
     pub fanout_dir_edit: TextEdit,
     pub fanout_prompt_edit: TextEdit,
@@ -189,6 +191,8 @@ impl UiState {
             job_prompt_file_edit: TextEdit::default(),
             picker_cwd_edit: TextEdit::default(),
             picker_branch_edit: TextEdit::default(),
+            picker_group_edit: TextEdit::default(),
+            picker_mkdir_edit: TextEdit::default(),
             fanout_name_edit: TextEdit::default(),
             fanout_dir_edit: TextEdit::default(),
             fanout_prompt_edit: TextEdit::default(),
@@ -1498,13 +1502,6 @@ impl UiState {
         });
     }
 
-    /// Opens the Harness Picker pre-targeted at the currently selected Remote browser host.
-    pub fn open_harness_picker_for_remote_browser(&mut self) {
-        let host = self.app.remote_browser.selected_host.clone();
-        self.open_harness_picker();
-        self.app.harness_picker.host = host;
-    }
-
     /// Records a newly pressed `KeyCombo` in the Keyboard Shortcuts editor.
     pub fn record_shortcut_combo(&mut self, combo: KeyCombo) {
         if self.app.shortcuts.record(&mut self.app.keymap, combo) {
@@ -1877,6 +1874,20 @@ impl UiState {
         args: serde_json::Value,
         then: impl FnOnce(&mut Self, serde_json::Value) + Send + 'static,
     ) {
+        self.send_daemon_op_answer(op, args, move |ui, answer| match answer {
+            Ok(v) => then(ui, v),
+            Err(e) => ui.toast = Some(format!("{op} failed: {e}")),
+        });
+    }
+
+    /// Sends an op, and runs `then` with what the daemon answers, or why it
+    /// couldn't.
+    pub fn send_daemon_op_answer(
+        &mut self,
+        op: &'static str,
+        args: serde_json::Value,
+        then: impl FnOnce(&mut Self, Result<serde_json::Value, String>) + Send + 'static,
+    ) {
         #[cfg(test)]
         {
             crate::op_check::check(op, &args);
@@ -1887,7 +1898,7 @@ impl UiState {
             return;
         }
         let Some(client) = self.daemon_client.clone() else {
-            self.toast = Some("Daemon not connected".to_string());
+            then(self, Err("acmd isn't connected".to_string()));
             return;
         };
         let handle = self.handle.clone();
@@ -1904,12 +1915,22 @@ impl UiState {
         thread::spawn(move || {
             let res: Result<serde_json::Value, _> = client.call(wire_op, Some(&payload), None);
             if let Some(h) = handle {
-                h.update(move |ui, _| match res {
-                    Ok(answer) => then(ui, answer),
-                    Err(e) => ui.toast = Some(format!("{op} failed: {e}")),
-                });
+                h.update(move |ui, _| then(ui, res.map_err(|e| e.to_string())));
             }
         });
+    }
+
+    /// Reads something from the daemon, and runs `then` with the answer. The
+    /// demo has no daemon to ask.
+    pub fn ask_daemon(
+        &mut self,
+        op: &'static str,
+        args: serde_json::Value,
+        then: impl FnOnce(&mut Self, Result<serde_json::Value, String>) + Send + 'static,
+    ) {
+        if !self.demo_mode && !rune::is_headless() {
+            self.send_daemon_op_answer(op, args, then);
+        }
     }
 
     // ── Phase 4: Changes (Diff Drawer) ─────────────────────────────────────────
@@ -2729,152 +2750,21 @@ impl UiState {
 
     // ── Phase 4: Harness Picker, Remote Folder Chooser, Fan-out, Resume, Confirm ─
 
-    /// Opens the Harness Picker modal seeded from the focused session's cwd.
-    pub fn open_harness_picker(&mut self) {
-        if self.app.harness_picker.cwd.is_empty()
-            && let Some(cwd) = self
-                .focused_session_id()
-                .and_then(|id| self.session(id))
-                .map(|s| s.cwd.clone())
-        {
-            self.app.harness_picker.cwd = cwd;
-        }
-        self.picker_cwd_edit = TextEdit::new(&self.app.harness_picker.cwd);
-        self.picker_branch_edit = TextEdit::new(&self.app.harness_picker.branch);
-        self.app.overlay = ActiveOverlay::HarnessPicker;
-    }
-
-    /// Switches target machine in Harness Picker and refreshes folder listing if open.
-    pub fn set_picker_host(&mut self, host: Option<String>) {
-        self.app.harness_picker.host = host;
-        if self.app.harness_picker.folder_browser_open {
-            self.refresh_folder_browser();
-        }
-    }
-
-    /// Toggles the Remote/Local Folder Chooser inside the Harness Picker.
-    pub fn toggle_folder_browser(&mut self) {
-        self.app.harness_picker.folder_browser_open = !self.app.harness_picker.folder_browser_open;
-        if self.app.harness_picker.folder_browser_open {
-            self.refresh_folder_browser();
-        }
-    }
-
-    /// Navigates the folder chooser up one level (`..`).
-    pub fn folder_browser_up(&mut self) {
-        self.app.harness_picker.navigate_parent();
-        self.picker_cwd_edit = TextEdit::new(&self.app.harness_picker.cwd);
-        self.refresh_folder_browser();
-    }
-
-    /// Enters a child folder inside the folder chooser.
-    pub fn folder_browser_enter(&mut self, child: &str) {
-        self.app.harness_picker.enter_folder(child);
-        self.picker_cwd_edit = TextEdit::new(&self.app.harness_picker.cwd);
-        self.refresh_folder_browser();
-    }
-
-    pub fn refresh_folder_browser(&mut self) {
-        if self.demo_mode || rune::is_headless() {
-            self.app.harness_picker.folder_entries = vec![
-                ".git".to_string(),
-                "app-desktop".to_string(),
-                "cmd".to_string(),
-                "docs".to_string(),
-                "internal".to_string(),
-            ];
-            return;
-        }
-        let Some(client) = self.daemon_client.clone() else {
-            return;
-        };
-        let Some(handle) = self.handle.clone() else {
-            return;
-        };
-        let host = self.app.harness_picker.host.clone();
-        let path = self.app.harness_picker.cwd.clone();
-        let hidden = self.app.harness_picker.show_hidden;
-        let op = if host.is_some() {
-            "remote.folders.list"
-        } else {
-            "folders.list"
-        };
-        thread::spawn(move || {
-            let mut req = json!({ "path": path, "hidden": hidden });
-            if let Some(h) = host {
-                req["host"] = json!(h);
-            }
-            let res: Result<serde_json::Value, _> = client.call(op, Some(&req), None);
-            handle.update(move |ui, _| {
-                if let Ok(val) = res
-                    && let Some(arr) = val
-                        .get("folders")
-                        .or_else(|| val.get("entries"))
-                        .and_then(|v| v.as_array())
-                {
-                    ui.app.harness_picker.folder_entries = arr
-                        .iter()
-                        .filter_map(|e| {
-                            e.as_str().map(ToString::to_string).or_else(|| {
-                                e.get("name")
-                                    .and_then(|n| n.as_str())
-                                    .map(ToString::to_string)
-                            })
-                        })
-                        .collect();
-                }
-            });
-        });
-    }
-
-    /// Launches a new local or Remote session from the Harness Picker (or splits if opened via Split…).
-    pub fn submit_harness_picker(&mut self) {
-        let p = self.app.harness_picker.clone();
-        if let Some(dir) = self.pending_split_dir.take() {
-            self.close_overlay();
-            self.split_pane_with_harness(dir, None, p.harness_id.as_deref());
-            return;
-        }
-        let is_remote = p.host.is_some();
-        let op = if is_remote { "remote.new" } else { "new" };
-        let mut payload = if is_remote {
-            json!({
-                "host": p.host,
-                "dir": p.cwd,
-                "harness_id": p.harness_id,
-                "workspace_id": p.workspace_id,
-                "group_id": p.group_id,
-                "worktree": p.worktree,
-            })
-        } else {
-            json!({
-                "cwd": p.cwd,
-                "harness_id": p.harness_id,
-                "workspace_id": p.workspace_id,
-                "group_id": p.group_id,
-                "worktree": p.worktree,
-            })
-        };
-        if !p.branch.trim().is_empty() {
-            payload["branch"] = json!(p.branch.trim());
-        }
-        self.send_daemon_op(op, payload);
-        self.close_overlay();
-    }
-
     /// Opens the Fan-out modal with current directory and Markdown editors synced.
     pub fn open_fanout_modal(&mut self) {
-        if self.app.fanout.dir.is_empty()
-            && let Some(cwd) = self
-                .focused_session_id()
-                .and_then(|id| self.session(id))
-                .map(|s| s.cwd.clone())
-        {
-            self.app.fanout.dir = cwd;
+        if self.app.fanout.dir.is_empty() {
+            self.app.fanout.dir = self.new_session_place().dir;
         }
         if self.app.fanout.selected_harnesses.is_empty() {
-            self.app.fanout.toggle_harness("claude");
-            self.app.fanout.toggle_harness("codex");
+            self.app.fanout.selected_harnesses = self
+                .app
+                .snapshot
+                .iter()
+                .flat_map(|s| s.harnesses.iter().flatten())
+                .filter(|h| h.installed && h.kind != "terminal")
+                .take(2)
+                .map(|h| h.id.clone())
+                .collect();
         }
         self.fanout_name_edit = TextEdit::new(&self.app.fanout.name);
         self.fanout_dir_edit = TextEdit::new(&self.app.fanout.dir);
@@ -3778,26 +3668,13 @@ impl UiState {
             PaletteCommand::NewSession {
                 harness_kind,
                 harness_id,
-            } => {
-                let cwd = self
-                    .focused_session_id()
-                    .and_then(|id| self.session(id))
-                    .map(|s| s.cwd.clone())
-                    .unwrap_or_default();
-                let mut payload = json!({ "cwd": cwd });
-                if let Some(kind) = harness_kind {
-                    payload["harness_kind"] = json!(kind);
-                }
-                if let Some(hid) = harness_id {
-                    payload["harness_id"] = json!(hid);
-                }
-                self.send_daemon_op("new", payload);
-            }
-            PaletteCommand::NewSessionOnHost(host) => {
-                self.open_harness_picker();
-                self.app.harness_picker.host = Some(host);
-            }
-            PaletteCommand::OpenNewSession => self.open_harness_picker(),
+            } => self.start_session_here(match (harness_id, harness_kind.as_deref()) {
+                (Some(id), _) => Runs::Harness(id),
+                (None, Some("terminal")) => Runs::Terminal,
+                (None, _) => Runs::Default,
+            }),
+            PaletteCommand::NewSessionOnHost(host) => self.open_new_session_on(Some(host)),
+            PaletteCommand::OpenNewSession => self.open_new_session(),
             PaletteCommand::OpenResume => self.open_resume_browser(),
             PaletteCommand::OpenTakeOver => self.execute_action(KeyAction::TakeOver),
             PaletteCommand::OpenFanOut => self.open_fanout_modal(),
@@ -3976,7 +3853,7 @@ impl UiState {
             KeyAction::OpenSettings => self.open_settings(SettingsSection::General),
             KeyAction::OpenShortcuts => self.open_settings(SettingsSection::Keyboard),
             KeyAction::ToggleMute => self.toggle_mute(&self.action_targets()),
-            KeyAction::NewSessionPick => self.open_harness_picker(),
+            KeyAction::NewSessionPick => self.open_new_session(),
             KeyAction::NewFanOut => self.open_fanout_modal(),
             KeyAction::ResumeSession => self.open_resume_browser(),
             KeyAction::TakeOver => {
@@ -4010,10 +3887,10 @@ impl UiState {
             KeyAction::SplitRight => self.split_active_pane(SplitDirection::Horizontal),
             KeyAction::SplitDown => self.split_active_pane(SplitDirection::Vertical),
             KeyAction::SplitRightAgent => {
-                self.split_pane_with_harness(SplitDirection::Horizontal, None, None);
+                self.split_pane_with(SplitDirection::Horizontal, &Runs::Default);
             }
             KeyAction::SplitDownAgent => {
-                self.split_pane_with_harness(SplitDirection::Vertical, None, None);
+                self.split_pane_with(SplitDirection::Vertical, &Runs::Default);
             }
             KeyAction::SplitRightPick => self.open_split_picker(SplitDirection::Horizontal),
             KeyAction::SplitDownPick => self.open_split_picker(SplitDirection::Vertical),
@@ -4046,22 +3923,8 @@ impl UiState {
                     self.show_side_by_side(&self.side_by_side_ids());
                 }
             }
-            KeyAction::NewSession => {
-                let cwd = self
-                    .focused_session_id()
-                    .and_then(|id| self.session(id))
-                    .map(|s| s.cwd.clone())
-                    .unwrap_or_default();
-                self.send_daemon_op("new", json!({ "cwd": cwd }));
-            }
-            KeyAction::NewTerminal => {
-                let cwd = self
-                    .focused_session_id()
-                    .and_then(|id| self.session(id))
-                    .map(|s| s.cwd.clone())
-                    .unwrap_or_default();
-                self.send_daemon_op("new", json!({ "cwd": cwd, "harness_kind": "terminal" }));
-            }
+            KeyAction::NewSession => self.start_session_here(Runs::Default),
+            KeyAction::NewTerminal => self.start_session_here(Runs::Terminal),
             KeyAction::Session1
             | KeyAction::Session2
             | KeyAction::Session3
@@ -4318,30 +4181,12 @@ impl UiState {
         self.send_daemon_op("layout.set", json!({ "client_id": cid, "json": json_str }));
     }
 
-    /// Opens the Harness Picker in split mode (`Split right…` / `Split down…`).
-    pub fn open_split_picker(&mut self, dir: SplitDirection) {
-        self.pending_split_dir = Some(dir);
-        let picked = self
-            .focused_session_id()
-            .and_then(|id| self.session(id))
-            .map(|s| (s.host.clone(), s.cwd.clone()));
-        if let Some((host, cwd)) = picked {
-            self.app.harness_picker.host = host;
-            self.app.harness_picker.cwd = cwd;
-        }
-        self.open_harness_picker();
-    }
-
     fn split_active_pane(&mut self, dir: SplitDirection) {
-        self.split_pane_with_harness(dir, Some("terminal"), None);
+        self.split_pane_with(dir, &Runs::Terminal);
     }
 
-    fn split_pane_with_harness(
-        &mut self,
-        dir: SplitDirection,
-        harness_kind: Option<&str>,
-        harness_id: Option<&str>,
-    ) {
+    /// Splits the pane, with a new session beside the one in it.
+    pub fn split_pane_with(&mut self, dir: SplitDirection, runs: &Runs) {
         if !self.demo_mode
             && !rune::is_headless()
             && let (Some(client), Some(handle)) = (self.daemon_client.clone(), self.handle.clone())
@@ -4375,11 +4220,10 @@ impl UiState {
                     "set_with": focused_sid,
                 })
             };
-            if let Some(kind) = harness_kind {
-                payload["harness_kind"] = json!(kind);
-            }
-            if let Some(hid) = harness_id {
-                payload["harness_id"] = json!(hid);
+            match runs {
+                Runs::Default => {}
+                Runs::Terminal => payload["harness_kind"] = json!("terminal"),
+                Runs::Harness(id) => payload["harness_id"] = json!(id),
             }
             thread::spawn(move || {
                 let res: Result<Session, _> = client.call(op, Some(&payload), None);
@@ -5103,10 +4947,10 @@ mod tests {
         assert_eq!(ui.app.overlay, ActiveOverlay::FanOut);
         assert_eq!(ui.app.fanout.selected_harnesses.len(), 2);
 
-        ui.open_harness_picker();
+        ui.open_new_session();
         assert_eq!(ui.app.overlay, ActiveOverlay::HarnessPicker);
         ui.toggle_folder_browser();
-        assert!(!ui.app.harness_picker.visible_folders().is_empty());
+        assert!(!ui.app.new_session.visible_folders().is_empty());
 
         ui.open_resume_browser();
         assert_eq!(ui.app.overlay, ActiveOverlay::ResumeBrowser);

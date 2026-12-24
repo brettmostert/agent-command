@@ -247,7 +247,9 @@ pub fn build_remote_browser_view(state: &UiState) -> El {
                         .fill(t.accent.alpha(0.28))
                         .hover(t.accent.alpha(0.4))
                         .cursor(Cursor::Pointer)
-                        .on_press(|ui: &mut UiState| ui.open_harness_picker_for_remote_browser())
+                        .on_press(|ui: &mut UiState| {
+                            ui.open_new_session_on(ui.app.remote_browser.selected_host.clone());
+                        })
                         .child(
                             text("+ New Session")
                                 .font(TextStyle::new(11.5, 650.0))

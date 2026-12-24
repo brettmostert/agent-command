@@ -46,6 +46,7 @@ scenes = [
     ("onboarding", ["Agent Command"]),
     ("release-notes", ["Release Notes"]),
     ("report", ["Report"]),
+    ("new-session", ["New Session", "Group", "Terminal"]),
     ("move", ["Move", "New Group"]),
     ("sidebar", ["marked", "Archive"]),
 ]
