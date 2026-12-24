@@ -21,11 +21,12 @@ use acmd_platform::{
 };
 use acmd_vt::{RenderSnapshot, RenderState, Terminal, ThemePalette};
 use acmd_wire::{
-    ChangedFile, ConfigState, Diff, DiffLine, DoctorReport, Entry, Form, Group, Harness, Health,
-    HealthFix, Hunk, InboxItem, InboxPage, InitResult, Job, JobCheck, JobRun, JobRunPage,
-    RemoteBrowse, RemoteClient, RemoteConnection, RemoteHost, RemoteIdentity, RemoteRequest,
-    RemoteStatus, ReportDetails, ReportPage, Session, SessionPage, Snapshot, SpeechState, Subagent,
-    TailscalePeer, TailscaleStatus, Transcript, WakeState, WebStatus, Workspace, is_mutation,
+    ChangedFile, ClientProfile, ConfigState, Diff, DiffLine, DoctorReport, Entry, Form, Group,
+    Harness, Health, HealthFix, Hunk, InboxItem, InboxPage, InitResult, Job, JobCheck, JobRun,
+    JobRunPage, RemoteBrowse, RemoteClient, RemoteConnection, RemoteHost, RemoteIdentity,
+    RemoteRequest, RemoteStatus, ReportDetails, ReportPage, Session, SessionPage, Snapshot,
+    SpeechState, Subagent, TailscalePeer, TailscaleStatus, Transcript, WakeState, WebStatus,
+    Workspace, is_mutation,
 };
 use rune::{AppHandle, TextEdit};
 use serde_json::json;
@@ -33,6 +34,7 @@ use serde_json::json;
 use crate::context_menu::{ContextMenuState, ContextMenuTarget, CrudModal};
 use crate::markdown_view::{MarkdownFormat, apply_markdown_format};
 use crate::platform_bridge::DesktopBridge;
+use crate::popup::PopupWindow;
 use crate::terminal_host::TerminalManager;
 use crate::terminal_view::TerminalSelection;
 use crate::theme::{
@@ -62,6 +64,11 @@ pub struct UiState {
     pub theme_edit: TextEdit,
     pub inbox_reply_edit: TextEdit,
     pub popup_reply_edit: TextEdit,
+    pub popup_window: PopupWindow,
+    /// How the daemon notifies this app, as it keeps it.
+    pub client_profile: ClientProfile,
+    /// The card's size when its edge was grabbed.
+    pub popup_resize_from: (f32, f32),
     pub job_name_edit: TextEdit,
     pub job_desc_edit: TextEdit,
     pub job_cwd_edit: TextEdit,
@@ -101,6 +108,8 @@ pub struct UiState {
     pub onboarding_wake_requested: bool,
     pub pending_open_session: Option<String>,
     pub status_warnings_open: bool,
+    /// Whether the pointer is on "N needs you", or on the list it opens.
+    pub needs_you_hover: (bool, bool),
     pub status_popup_menu_open: bool,
     pub sidebar_focused: bool,
     pub sidebar_marked: BTreeSet<String>,
@@ -183,6 +192,9 @@ impl UiState {
             theme_edit: TextEdit::default(),
             inbox_reply_edit: TextEdit::default(),
             popup_reply_edit: TextEdit::default(),
+            popup_window: PopupWindow::default(),
+            client_profile: ClientProfile::default(),
+            popup_resize_from: (0.0, 0.0),
             job_name_edit: TextEdit::default(),
             job_desc_edit: TextEdit::default(),
             job_cwd_edit: TextEdit::default(),
@@ -222,6 +234,7 @@ impl UiState {
             onboarding_wake_requested: false,
             pending_open_session: None,
             status_warnings_open: false,
+            needs_you_hover: (false, false),
             status_popup_menu_open: false,
             sidebar_focused: false,
             sidebar_marked: BTreeSet::new(),
@@ -313,14 +326,6 @@ impl UiState {
         } else {
             handle.open();
         }
-    }
-
-    /// Brings the app forward and opens the Reply Popup via global hotkey (`⌃⌘O` / `Ctrl+Alt+O`).
-    pub fn global_open_reply_popup(&mut self) {
-        if let Some(handle) = self.handle.clone() {
-            handle.open();
-        }
-        self.open_reply_popup();
     }
 
     /// Loads bundled `release-notes.json` (from app Resources or next to binary) and auto-opens
@@ -613,7 +618,6 @@ impl UiState {
 
     /// Opens the full-window Inbox and loads the selected session's saved draft.
     pub fn open_inbox(&mut self) {
-        self.app.popup.open = false;
         self.app.overlay = ActiveOverlay::Inbox;
         let entries = visible_inbox_items(
             self.app.snapshot.as_ref(),
@@ -629,29 +633,12 @@ impl UiState {
         self.sync_inbox_draft_editor();
     }
 
-    /// Opens the floating Reply Popup and loads the current item's draft.
-    pub fn open_reply_popup(&mut self) {
-        self.app.popup.open = true;
-        self.app.overlay = ActiveOverlay::ReplyPopup;
-        self.sync_popup_draft_editor();
-    }
-
-    /// Toggles the floating Reply Popup open or closed.
-    pub fn toggle_reply_popup(&mut self) {
-        if matches!(self.app.overlay, ActiveOverlay::ReplyPopup) {
-            self.close_overlay();
-        } else {
-            self.open_reply_popup();
-        }
-    }
-
     /// Closes any active modal overlay; restores the original theme if Theme Picker was cancelled.
     pub fn close_overlay(&mut self) {
         if let ActiveOverlay::ThemePicker { original_theme, .. } = &self.app.overlay {
             let orig = original_theme.clone();
             self.apply_theme(&orig, false);
         }
-        self.app.popup.open = false;
         self.pending_split_dir = None;
         self.app.overlay = ActiveOverlay::None;
     }
@@ -705,6 +692,7 @@ impl UiState {
     /// refreshes Changes if open, and attaches its terminal socket. The sidebar
     /// keeps the keyboard if it has it.
     pub fn show_session(&mut self, session_id: &str) {
+        self.pending_open_session = None;
         let was_unseen = self
             .session(session_id)
             .is_some_and(|s| s.unseen.unwrap_or(false));
@@ -776,36 +764,8 @@ impl UiState {
             self.send_daemon_op("speech.install", json!({}));
         }
 
-        if had_snapshot
-            && (!self.window_focused || self.demo_mode)
-            && let Some(current_snap) = self.app.snapshot.clone()
-            && let Some(triggered) = self.app.popup.observe_snapshot(
-                &current_snap,
-                &self.app.prefs.muted_sessions,
-                &self.app.prefs.muted_groups,
-            )
-        {
-            if !matches!(self.app.overlay, ActiveOverlay::Inbox) {
-                self.app.overlay = ActiveOverlay::ReplyPopup;
-                self.sync_popup_draft_editor();
-            }
-            if self.app.popup.auto_read_aloud && self.app.speech.is_ready() {
-                self.speak_item(triggered.id, &triggered.text);
-            }
-        }
-
-        // Auto-close Reply Popup when its queue becomes empty.
-        if matches!(self.app.overlay, ActiveOverlay::ReplyPopup)
-            && self
-                .app
-                .popup
-                .queue_items(self.app.snapshot.as_ref())
-                .is_empty()
-            && !self.demo_mode
-        {
-            self.app.popup.open = false;
-            self.app.overlay = ActiveOverlay::None;
-        }
+        self.popup_items_arrived();
+        self.open_pending_session();
 
         let live_ids: Vec<String> = self
             .app
@@ -819,6 +779,16 @@ impl UiState {
         self.sync_platform_surfaces();
     }
 
+    /// Shows the session asked for before the daemon's snapshot had it.
+    fn open_pending_session(&mut self) {
+        if let Some(pending) = self.pending_open_session.clone()
+            && self.session(&pending).is_some()
+        {
+            self.pending_open_session = None;
+            self.select_session(&pending);
+        }
+    }
+
     /// Synchronizes Dock/taskbar badge, system tray menu/icon, and OS notifications.
     pub fn sync_platform_surfaces(&mut self) {
         if self.demo_mode {
@@ -829,32 +799,26 @@ impl UiState {
         };
         let waiting_count = self.app.open_inbox_count();
         let badge_count = self.app.attention_badge_count();
-        let popup_open = self.app.popup.open;
-        let popup = &self.app.popup;
-        let window_focused = self.window_focused;
+        let popup_open = self.popup_is_open();
         let visible_panes: Vec<String> = self.app.panes.shown().visible_sessions();
-        let muted_sessions = &self.app.prefs.muted_sessions;
-        let muted_groups = &self.app.prefs.muted_groups;
-
-        self.bridge.sync(
+        let looking = |id: &str| self.window_focused && visible_panes.iter().any(|v| v == id);
+        let client_id = self.client_id_string();
+        let mut bridge = std::mem::take(&mut self.bridge);
+        bridge.sync(
             snap,
             waiting_count,
             badge_count,
             popup_open,
-            muted_sessions,
-            muted_groups,
-            |sid| {
-                (window_focused && visible_panes.iter().any(|v| v == sid))
-                    || popup.suppresses_banner(sid, Some(snap))
+            &client_id,
+            |notice| {
+                looking(&notice.session_id)
+                    || self.app.is_session_muted(&notice.session_id)
+                    || self.popup_shows_notice(&notice.kind)
             },
         );
+        self.bridge = bridge;
 
-        if let Some(pending) = self.pending_open_session.clone()
-            && self.session(&pending).is_some()
-        {
-            self.pending_open_session = None;
-            self.select_session(&pending);
-        }
+        self.open_pending_session();
 
         self.consider_health_background_actions();
     }
@@ -1835,6 +1799,9 @@ impl UiState {
     /// Updates OS window focus state, sends presence, and marks the focused unseen session seen.
     pub fn set_window_focused(&mut self, focused: bool) {
         self.window_focused = focused;
+        if focused {
+            self.popup_app_came_forward();
+        }
         self.presence.set_window_focused(focused, Instant::now());
         self.flush_presence_if_due();
         if focused
@@ -3283,32 +3250,25 @@ impl UiState {
 
     /// Steps through the Reply Popup queue by `delta` (+1 or -1).
     pub fn step_popup_queue(&mut self, delta: isize) {
-        let total = self.app.popup.queue_items(self.app.snapshot.as_ref()).len();
-        self.app.popup.step(delta, total);
+        self.app.popup.step(delta, self.app.snapshot.as_ref());
         self.sync_popup_draft_editor();
     }
 
     /// Toggles Reply Popup style between `Window` and dimmed `Overlay`.
     pub fn toggle_popup_style(&mut self) {
-        self.app.popup.style = match self.app.popup.style {
+        self.set_popup_style(match self.app.popup.style {
             PopupStyle::Window => PopupStyle::Overlay,
             PopupStyle::Overlay => PopupStyle::Window,
-        };
-        self.app.prefs.popup_style = self.app.popup.style;
-        self.save_prefs();
+        });
     }
 
     /// Cycles Reply Popup auto-open policy and syncs `client.profile.set`.
     pub fn cycle_popup_opens(&mut self) {
-        self.app.popup.opens = match self.app.popup.opens {
+        self.set_popup_opens(match self.app.popup.opens {
             PopupOpens::NeedsYou => PopupOpens::Everything,
             PopupOpens::Everything => PopupOpens::Never,
             PopupOpens::Never => PopupOpens::NeedsYou,
-        };
-        self.app.prefs.popup_opens = self.app.popup.opens;
-        self.save_prefs();
-        let mode = self.app.popup.opens.as_wire();
-        self.send_daemon_op("client.profile.set", json!({ "popup_opens": mode }));
+        });
     }
 
     /// Toggles Auto Read Aloud on incoming Reply Popup items.
@@ -3777,18 +3737,10 @@ impl UiState {
             PaletteCommand::TogglePopupEnabled => self.toggle_popup_enabled(),
             PaletteCommand::FocusSidebar => self.enter_sidebar(),
             PaletteCommand::SetPopupStyle(style) => {
-                self.app.popup.style = style;
-                self.app.prefs.popup_style = style;
-                self.save_prefs();
+                self.set_popup_style(style);
             }
             PaletteCommand::SetPopupOpens(opens) => {
-                self.app.popup.opens = opens;
-                self.app.prefs.popup_opens = opens;
-                self.save_prefs();
-                self.send_daemon_op(
-                    "client.profile.set",
-                    json!({ "popup_opens": opens.as_wire() }),
-                );
+                self.set_popup_opens(opens);
             }
             PaletteCommand::ToggleAgentRemoteControl => {
                 let next = !self.app.settings.values.agent_remote_control;
@@ -3870,8 +3822,14 @@ impl UiState {
             }
             KeyAction::Rename => self.ask_rename(self.action_targets()),
             KeyAction::Archive => self.ask_archive(self.action_targets()),
-            KeyAction::ToggleReplyPopup | KeyAction::GlobalReplyPopup => {
-                self.toggle_reply_popup();
+            KeyAction::GlobalReplyPopup => self.toggle_reply_popup(),
+            KeyAction::ToggleReplyPopup => {
+                self.toggle_popup_enabled();
+                self.toast = Some(if self.app.popup.enabled {
+                    "The reply popup is on".to_string()
+                } else {
+                    "The reply popup is off: you get notifications instead".to_string()
+                });
             }
             KeyAction::ReadAloud => {
                 self.toggle_read_aloud_current();

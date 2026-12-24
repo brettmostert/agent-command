@@ -14,6 +14,7 @@ mod op_check;
 mod overlays;
 mod pane_view;
 mod platform_bridge;
+mod popup;
 mod remote_browser_view;
 mod reply_popup_view;
 mod scheduled_keys;
@@ -117,7 +118,7 @@ fn view(state: &UiState, cx: &mut Cx<UiState>) -> El {
         .on_key_preview(handle_key_preview)
         .child(shell);
 
-    if let Some(overlay) = build_overlay(state) {
+    if let Some(overlay) = build_overlay(state, window) {
         root = root.child(overlay);
     }
 
@@ -243,22 +244,7 @@ fn handle_key_preview(ui: &mut UiState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             }
         }
         ActiveOverlay::ReplyPopup => {
-            if matches!(ev.key, Key::Escape) {
-                ui.close_overlay();
-                return true;
-            }
-            if (ev.mods.cmd || ev.mods.ctrl) && matches!(ev.key, Key::Enter) {
-                if let Some(item) = ui.app.popup.current_item(ui.app.snapshot.as_ref()) {
-                    ui.submit_popup_reply(item.id);
-                }
-                return true;
-            }
-            if (ev.mods.cmd || ev.mods.ctrl) && matches!(ev.key, Key::Left) {
-                ui.step_popup_queue(-1);
-                return true;
-            }
-            if (ev.mods.cmd || ev.mods.ctrl) && matches!(ev.key, Key::Right) {
-                ui.step_popup_queue(1);
+            if popup::key(ui, ev, tx) {
                 return true;
             }
         }
@@ -549,6 +535,10 @@ fn main() {
     let app = App::new_with(spec, move || {
         let mut ui = UiState::new(Some(paths_init), Some(client_init), None);
         ui.pending_open_session = initial_session;
+        // Started behind another app, it hears nothing about focus.
+        if !demo_flag && !rune::is_headless() {
+            ui.set_window_focused(false);
+        }
         if demo_flag {
             ui.seed_demo_state();
         }
@@ -606,6 +596,7 @@ fn main() {
                                 daemon_version: ver,
                             };
                             ui.sync_keymap_to_daemon();
+                            ui.load_client_profile();
                             ui.load_layout_from_daemon();
                             ui.flush_presence_if_due();
                         });

@@ -3,27 +3,120 @@
 
 use acmd_core::{PopupOpens, PopupStyle};
 use rune::tok::TextStyle;
-use rune::{Cursor, El, ScrollSpec, col, el, row, spacer, text, text_input};
+use rune::{Cursor, Cx, Drag, El, Phase, ScrollSpec, col, el, row, spacer, text, text_input};
 
 use crate::markdown_view::render_markdown;
+use crate::overlays::OVERLAY_FOCUS;
+use crate::popup::MIN_SIZE;
 use crate::state::UiState;
 
-/// Builds the Reply Popup view in either `Window` (floating card) or `Overlay` (dimmed screen).
+/// The popup as a card over the app's window, which can be resized.
 #[must_use]
-pub fn build_reply_popup(state: &UiState) -> El {
+pub fn build_reply_popup(state: &UiState, window: (f32, f32)) -> El {
+    let t = state.ui_theme;
+    let size = state.app.prefs.popup_size;
+    let limit = (window.0 - 32.0, window.1 - 88.0);
+    let (w, h) = (
+        size.0.clamp(MIN_SIZE.0, limit.0.max(MIN_SIZE.0)),
+        size.1.clamp(MIN_SIZE.1, limit.1.max(MIN_SIZE.1)),
+    );
+    let card = popup_content(state, false)
+        .key("popup-card")
+        .role("dialog")
+        .label("Reply Popup")
+        .size(w, h)
+        .radius(12.0)
+        .border(1.0, t.border)
+        .shadow(16.0, 36.0, rune::Color::srgba_u8(0, 0, 0, 160))
+        .child(resize_edge("popup-resize-x", (w, h), limit, true, false))
+        .child(resize_edge("popup-resize-y", (w, h), limit, false, true))
+        .child(resize_edge("popup-resize-xy", (w, h), limit, true, true));
+
+    let backdrop = match state.app.popup.style {
+        PopupStyle::Overlay => rune::Color::srgba_u8(0, 0, 0, 128),
+        PopupStyle::Window => rune::Color::srgba_u8(0, 0, 0, 28),
+    };
+    el().key("reply-popup-overlay")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .fill(backdrop)
+        .pt(56.0)
+        .items_start()
+        .justify_center()
+        .on_press(UiState::close_popup)
+        .child(el().on_press(|_ui: &mut UiState| {}).child(card))
+}
+
+/// The popup as a window of its own.
+pub fn popup_window_view(state: &UiState, cx: &mut Cx<UiState>) -> El {
+    let _ = cx;
+    popup_content(state, true)
+        .key("popup-window")
+        .w_full()
+        .h_full()
+        .child(
+            el().key(OVERLAY_FOCUS)
+                .pin(Some(0.0), Some(0.0), None, None)
+                .size(1.0, 1.0)
+                .focusable(true),
+        )
+}
+
+/// An edge of the card that resizes it. The card stays centred, so its sides
+/// move by as much as the pointer when its width changes by twice that.
+fn resize_edge(
+    key: &'static str,
+    from: (f32, f32),
+    limit: (f32, f32),
+    wide: bool,
+    tall: bool,
+) -> El {
+    let edge = el()
+        .key(key)
+        .on_drag(move |ui: &mut UiState, d: &mut Drag, _| {
+            if d.phase == Phase::Down {
+                ui.popup_resize_from = from;
+                return;
+            }
+            let start = ui.popup_resize_from;
+            let size = &mut ui.app.prefs.popup_size;
+            if wide {
+                size.0 = (start.0 + d.dx * 2.0).clamp(MIN_SIZE.0, limit.0.max(MIN_SIZE.0));
+            }
+            if tall {
+                size.1 = (start.1 + d.dy).clamp(MIN_SIZE.1, limit.1.max(MIN_SIZE.1));
+            }
+            if d.phase == Phase::Up {
+                ui.save_prefs();
+            }
+        });
+    match (wide, tall) {
+        (true, false) => edge
+            .pin(None, Some(0.0), Some(0.0), Some(12.0))
+            .w(6.0)
+            .cursor(Cursor::ResizeColumn),
+        (false, true) => edge
+            .pin(Some(0.0), None, Some(12.0), Some(0.0))
+            .h(6.0)
+            .cursor(Cursor::ResizeRow),
+        _ => edge
+            .pin(None, None, Some(0.0), Some(0.0))
+            .size(14.0, 14.0)
+            .help("Drag to resize"),
+    }
+}
+
+/// What the popup shows, in the card or the window.
+fn popup_content(state: &UiState, in_window: bool) -> El {
     let t = state.ui_theme;
     let queue = state.app.popup.queue_items(state.app.snapshot.as_ref());
     let total = queue.len();
-    let idx = if total == 0 {
-        0
-    } else {
-        state.app.popup.queue_index.min(total - 1)
-    };
+    let idx = state.app.popup.position(&queue);
+    let popped_out = state.app.prefs.popup_popped_out;
     let current = queue.get(idx).cloned();
 
     let style_label = match state.app.popup.style {
-        PopupStyle::Window => "Window",
-        PopupStyle::Overlay => "Overlay",
+        PopupStyle::Window => "On Top: Off",
+        PopupStyle::Overlay => "On Top: On",
     };
     let opens_label = match state.app.popup.opens {
         PopupOpens::NeedsYou => "Auto: Needs you",
@@ -99,19 +192,33 @@ pub fn build_reply_popup(state: &UiState) -> El {
             |ui: &mut UiState| ui.toggle_popup_style(),
         ))
         .child(popup_chip(
+            "popup-pop-out",
+            match (in_window, popped_out) {
+                (true, true) => "Put Back",
+                (true, false) => "Always in a Window",
+                _ => "Pop Out",
+            },
+            t.surface,
+            t.hover,
+            t.text_secondary,
+            move |ui: &mut UiState| ui.set_popup_popped_out(!(in_window && popped_out)),
+        ));
+    // A window has its own close button.
+    if !in_window {
+        header = header.child(popup_chip(
             "popup-close-btn",
             "×",
             t.surface,
             t.hover,
             t.text_secondary,
-            |ui: &mut UiState| ui.close_overlay(),
+            UiState::close_popup,
         ));
+    }
 
     let body = match current {
         Some(item) => {
             let item_id = item.id;
             let sid = item.session_id.clone();
-            let sid_open = sid.clone();
             let sid_mute = sid.clone();
             let sid_draft = sid.clone();
             let muted = state.app.is_session_muted(&sid);
@@ -186,22 +293,25 @@ pub fn build_reply_popup(state: &UiState) -> El {
                     t.accent.alpha(0.20),
                     t.accent.alpha(0.34),
                     t.text_primary,
-                    move |ui: &mut UiState| {
-                        ui.close_overlay();
-                        ui.select_session(&sid_open);
-                    },
+                    UiState::popup_go_to_session,
                 ));
 
             let markdown_area = col()
                 .key("popup-body")
                 .w_full()
-                .max_h(260.0)
+                .grow(1.0)
+                .min_h(0.0)
                 .px(12.0)
                 .py(8.0)
                 .scroll(ScrollSpec::default())
                 .child(render_markdown(&item.text, t));
 
-            let mut section = col().w_full().child(meta).child(markdown_area);
+            let mut section = col()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .child(meta)
+                .child(markdown_area);
 
             if let Some(options) = &item.options
                 && !options.is_empty()
@@ -237,10 +347,9 @@ pub fn build_reply_popup(state: &UiState) -> El {
                 .w_full()
                 .min_h(36.0)
                 .max_h(100.0)
-                .placeholder("Write a reply… (⌘↩ sends)", t.text_muted)
+                .placeholder("Write a reply… (⌘Return sends)", t.text_muted)
                 .color(t.text_primary)
                 .caret(t.accent, t.selected)
-                .autofocus()
                 .on_edit(|ui: &mut UiState| &mut ui.popup_reply_edit)
                 .on_input_change(move |ui: &mut UiState, _| {
                     let txt = ui.popup_reply_edit.text.clone();
@@ -334,14 +443,15 @@ pub fn build_reply_popup(state: &UiState) -> El {
         t.surface,
         t.hover,
         t.text_secondary,
-        |ui: &mut UiState| ui.open_inbox(),
+        UiState::popup_open_inbox,
     ));
 
     let main_content = if total > 1 {
         let mut q_rail = col()
             .key("popup-queue-rail")
             .w(170.0)
-            .max_h(380.0)
+            .h_full()
+            .min_h(0.0)
             .px(6.0)
             .py(6.0)
             .gap(3.0)
@@ -350,6 +460,7 @@ pub fn build_reply_popup(state: &UiState) -> El {
             .scroll(ScrollSpec::default());
         for (q_idx, q_item) in queue.iter().enumerate() {
             let is_sel = q_idx == idx;
+            let q_id = q_item.id;
             let q_name = state
                 .session(&q_item.session_id)
                 .and_then(|s| {
@@ -382,7 +493,7 @@ pub fn build_reply_popup(state: &UiState) -> El {
                     .hover(if is_sel { t.selected } else { t.hover })
                     .cursor(Cursor::Pointer)
                     .on_press(move |ui: &mut UiState| {
-                        ui.app.popup.queue_index = q_idx;
+                        ui.app.popup.show(q_id);
                         ui.sync_popup_draft_editor();
                     })
                     .child(
@@ -409,33 +520,11 @@ pub fn build_reply_popup(state: &UiState) -> El {
         body
     };
 
-    let card = col()
-        .key("popup-card")
-        .role("dialog")
-        .label("Reply Popup")
-        .w(if total > 1 { 700.0 } else { 560.0 })
-        .radius(12.0)
+    col()
         .fill(t.sidebar_bg)
-        .border(1.0, t.border)
-        .shadow(16.0, 36.0, rune::Color::srgba_u8(0, 0, 0, 160))
         .child(header)
-        .child(main_content)
-        .child(footer);
-
-    // `Overlay` dims the screen 50% and centers; `Window` floats lightly with a soft dismiss surface.
-    let backdrop_fill = match state.app.popup.style {
-        PopupStyle::Overlay => rune::Color::srgba_u8(0, 0, 0, 128),
-        PopupStyle::Window => rune::Color::srgba_u8(0, 0, 0, 28),
-    };
-
-    el().key("reply-popup-overlay")
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .fill(backdrop_fill)
-        .pt(56.0)
-        .items_start()
-        .justify_center()
-        .on_press(|ui: &mut UiState| ui.close_overlay())
-        .child(el().on_press(|_ui: &mut UiState| {}).child(card))
+        .child(main_content.grow(1.0).min_h(0.0))
+        .child(footer)
 }
 
 fn popup_chip(

@@ -199,6 +199,21 @@ pub fn attention_ids(snap: &Snapshot) -> Vec<String> {
     need.into_iter().map(|(_, _, id)| id.to_string()).collect()
 }
 
+/// The sessions the status bar counts as needing you: waiting or failed, in the
+/// order of [`attention_ids`].
+#[must_use]
+pub fn needs_you_ids(snap: &Snapshot) -> Vec<String> {
+    let ranked = attention_ids(snap);
+    let mut ids: Vec<String> = snap
+        .sessions
+        .iter()
+        .filter(|s| s.archived_at.is_none() && matches!(s.status.as_str(), "waiting" | "error"))
+        .map(|s| s.id.clone())
+        .collect();
+    ids.sort_by_key(|id| ranked.iter().position(|r| r == id).unwrap_or(usize::MAX));
+    ids
+}
+
 /// Visual set connector for a session row belonging to a multi-pane set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SetLink {

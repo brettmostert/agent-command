@@ -72,16 +72,23 @@ impl UiState {
             s.host = host;
         }
         let id = s.id.clone();
+        let mut fresh = false;
         if let Some(snap) = self.app.snapshot.as_mut()
             && !snap.sessions.iter().any(|old| old.id == id)
         {
             snap.sessions.push(s);
+            fresh = true;
         }
         if mute && !self.app.prefs.muted_sessions.contains(&id) {
             self.app.prefs.muted_sessions.push(id.clone());
             self.save_prefs();
         }
         self.select_session(&id);
+        if fresh {
+            // A snapshot from before it started would drop it again. The first
+            // that has it brings it back, unless you've gone elsewhere.
+            self.pending_open_session = Some(id);
+        }
     }
 
     /// Asks where a new session goes and what it runs, starting from here.

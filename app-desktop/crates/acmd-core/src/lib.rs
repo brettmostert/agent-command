@@ -59,7 +59,7 @@ pub use settings::{
 pub use sidebar::{
     HostFilter, SetLink, SidebarOptions, SidebarRow, SidebarSort, SidebarViewMode, StripBucket,
     attention_ids, build_sidebar_rows, build_strip_buckets, cursor_group_key, cursor_ids,
-    entity_key, group_cursor_id, listed_session_ids,
+    entity_key, group_cursor_id, listed_session_ids, needs_you_ids,
 };
 pub use speech::SpeechController;
 pub use status::{
@@ -127,6 +127,22 @@ pub enum ActiveOverlay {
     Confirm(ConfirmDialog),
 }
 
+/// The id after `at` in a list, going round, or the first when `at` isn't in it.
+fn next_after(ids: &[String], at: Option<&String>) -> Option<String> {
+    match at.and_then(|at| ids.iter().position(|id| id == at)) {
+        Some(i) => ids.get((i + 1) % ids.len()).cloned(),
+        None => ids.first().cloned(),
+    }
+}
+
+/// Where a window is on the desktop, in physical pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct WindowPlace {
+    pub position: (i32, i32),
+    pub size: (u32, u32),
+    pub scale: f64,
+}
+
 /// App-local UI preferences stored in `<ConfigDir>/desktop-ui.json`.
 ///
 /// Daemon-owned settings live in `config.toml` and are edited via `config.set`.
@@ -154,6 +170,14 @@ pub struct DesktopPrefs {
     pub popup_style: PopupStyle,
     #[serde(default)]
     pub popup_opens: PopupOpens,
+    /// Whether the popup opens in its own window, even with the app in front.
+    #[serde(default)]
+    pub popup_popped_out: bool,
+    #[serde(default = "default_popup_size")]
+    pub popup_size: (f32, f32),
+    /// Where the popup's window was last, once it has been moved or resized.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub popup_window_place: Option<WindowPlace>,
     #[serde(default)]
     pub auto_read_aloud: bool,
     #[serde(default = "default_speech_speed")]
@@ -192,6 +216,12 @@ const fn default_speech_speed() -> f32 {
     1.0
 }
 
+/// The popup's size before you change it.
+#[must_use]
+pub const fn default_popup_size() -> (f32, f32) {
+    (680.0, 460.0)
+}
+
 const fn default_true() -> bool {
     true
 }
@@ -210,6 +240,9 @@ impl Default for DesktopPrefs {
             popup_enabled: true,
             popup_style: PopupStyle::default(),
             popup_opens: PopupOpens::default(),
+            popup_popped_out: false,
+            popup_size: default_popup_size(),
+            popup_window_place: None,
             auto_read_aloud: false,
             speech_speed: default_speech_speed(),
             changes_open: false,
@@ -483,14 +516,14 @@ impl AppState {
     #[must_use]
     pub fn next_needs_attention(&self) -> Option<String> {
         let ids = attention_ids(self.snapshot.as_ref()?);
-        let at = self
-            .selected_session
-            .as_ref()
-            .and_then(|sel| ids.iter().position(|id| id == sel));
-        match at {
-            Some(i) => ids.get((i + 1) % ids.len()).cloned(),
-            None => ids.first().cloned(),
-        }
+        next_after(&ids, self.selected_session.as_ref())
+    }
+
+    /// The next session waiting for you or failed, after the selected one.
+    #[must_use]
+    pub fn next_needs_you(&self) -> Option<String> {
+        let ids = needs_you_ids(self.snapshot.as_ref()?);
+        next_after(&ids, self.selected_session.as_ref())
     }
 
     /// Number of active (non-archived) sessions currently known.

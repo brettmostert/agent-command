@@ -873,6 +873,17 @@ fn build_popup_section(state: &UiState) -> El {
             t,
             |ui| ui.toggle_popup_enabled(),
         ))
+        .child(toggle_row(
+            "popup-own-window",
+            "Always in its own window",
+            "Off, it opens inside this window while Agent Command is in front.",
+            state.app.prefs.popup_popped_out,
+            t,
+            |ui| {
+                ui.app.prefs.popup_popped_out = !ui.app.prefs.popup_popped_out;
+                ui.save_prefs();
+            },
+        ))
         .child(
             row()
                 .w_full()
@@ -927,10 +938,7 @@ fn build_popup_section(state: &UiState) -> El {
                             opens == PopupOpens::NeedsYou,
                             t,
                             |ui| {
-                                ui.app.popup.opens = PopupOpens::NeedsYou;
-                                ui.app.prefs.popup_opens = PopupOpens::NeedsYou;
-                                ui.save_prefs();
-                                ui.send_daemon_op("client.profile.set", json!({ "popup_opens": "needs_you" }));
+                                ui.set_popup_opens(PopupOpens::NeedsYou);
                             },
                         ))
                         .child(pill_btn(
@@ -939,10 +947,7 @@ fn build_popup_section(state: &UiState) -> El {
                             opens == PopupOpens::Everything,
                             t,
                             |ui| {
-                                ui.app.popup.opens = PopupOpens::Everything;
-                                ui.app.prefs.popup_opens = PopupOpens::Everything;
-                                ui.save_prefs();
-                                ui.send_daemon_op("client.profile.set", json!({ "popup_opens": "everything" }));
+                                ui.set_popup_opens(PopupOpens::Everything);
                             },
                         ))
                         .child(pill_btn(
@@ -951,10 +956,7 @@ fn build_popup_section(state: &UiState) -> El {
                             opens == PopupOpens::Never,
                             t,
                             |ui| {
-                                ui.app.popup.opens = PopupOpens::Never;
-                                ui.app.prefs.popup_opens = PopupOpens::Never;
-                                ui.save_prefs();
-                                ui.send_daemon_op("client.profile.set", json!({ "popup_opens": "never" }));
+                                ui.set_popup_opens(PopupOpens::Never);
                             },
                         )),
                 ),

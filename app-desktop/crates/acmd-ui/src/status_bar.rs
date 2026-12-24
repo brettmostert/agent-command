@@ -3,14 +3,15 @@
 
 use acmd_core::{
     AcmdUpgradeState, ActiveOverlay, ConnectionState, InboxLayout, KeyAction, PopupOpens,
-    PopupStyle, status_summary_parts,
+    PopupStyle, moves::session_title, needs_you_ids, status_summary_parts,
 };
 use rune::tok::{Family, TextStyle};
-use rune::{Cursor, El, ScrollSpec, col, el, row, spacer, text};
+use rune::{Align, Cursor, El, ScrollSpec, Side, col, el, row, spacer, text};
 
 use crate::marks::{bell_icon, speaker_icon, stop_icon, update_icon, warning_icon};
 use crate::state::UiState;
 
+const NEEDS_YOU_KEY: &str = "status-needs-you";
 const STATUS_BAR_HEIGHT: f32 = 24.0;
 
 /// Builds the bottom 24 pt status bar matching macOS `StatusBar.swift`.
@@ -151,7 +152,7 @@ pub fn build_status_bar(state: &UiState) -> El {
         .map(|s| status_summary_parts(&s.sessions))
         .unwrap_or_default();
     if !parts.is_empty() {
-        let mut summary_row = row().center_y().gap(5.0);
+        let mut summary_row = row().key("status-summary").h_full().center_y().gap(5.0);
         for (i, part) in parts.iter().enumerate() {
             if i > 0 {
                 summary_row = summary_row.child(
@@ -160,18 +161,37 @@ pub fn build_status_bar(state: &UiState) -> El {
                         .color(t.text_muted),
                 );
             }
-            summary_row = summary_row.child(
-                text(part.text.clone())
-                    .font(TextStyle::new(
-                        10.5,
-                        if part.needs_you { 650.0 } else { 450.0 },
-                    ))
-                    .color(if part.needs_you {
-                        t.accent
-                    } else {
-                        t.text_secondary
-                    }),
-            );
+            let label = text(part.text.clone())
+                .font(TextStyle::new(
+                    10.5,
+                    if part.needs_you { 650.0 } else { 450.0 },
+                ))
+                .color(if part.needs_you {
+                    t.accent
+                } else {
+                    t.text_secondary
+                });
+            summary_row = summary_row.child(if part.needs_you {
+                row()
+                    .key(NEEDS_YOU_KEY)
+                    .role("button")
+                    .label(format!("{}: go to the next one", part.text))
+                    .h_full()
+                    .center_y()
+                    .px(4.0)
+                    .radius(4.0)
+                    .hover(t.hover)
+                    .cursor(Cursor::Pointer)
+                    .on_hover_change(|ui: &mut UiState, inside, _| ui.needs_you_hover.0 = inside)
+                    .on_press(|ui: &mut UiState| {
+                        if let Some(id) = ui.app.next_needs_you() {
+                            ui.show_session(&id);
+                        }
+                    })
+                    .child(label)
+            } else {
+                label
+            });
         }
         bar = bar.child(summary_row);
     }
@@ -572,7 +592,92 @@ pub fn build_status_popovers(state: &UiState) -> Option<El> {
     if state.status_popup_menu_open {
         return Some(build_popup_menu_popover(state));
     }
+    if state.needs_you_hover.0 || state.needs_you_hover.1 {
+        return build_needs_you_list(state);
+    }
     None
+}
+
+/// The sessions behind "N needs you". It touches the status bar, so the pointer
+/// can go from one to the other.
+fn build_needs_you_list(state: &UiState) -> Option<El> {
+    let t = state.ui_theme;
+    let snap = state.app.snapshot.as_ref()?;
+    let ids = needs_you_ids(snap);
+    if ids.is_empty() {
+        return None;
+    }
+    let mut list = col()
+        .key("needs-you-list")
+        .role("menu")
+        .label("Sessions that need you")
+        .w(300.0)
+        .max_h(320.0)
+        .padding(5.0)
+        .gap(1.0)
+        .radius(8.0)
+        .fill(t.sidebar_bg)
+        .border(1.0, t.border)
+        .shadow(10.0, 24.0, rune::Color::srgba_u8(0, 0, 0, 140))
+        .scroll(ScrollSpec::default())
+        .on_hover_change(|ui: &mut UiState, inside, _| ui.needs_you_hover.1 = inside);
+    for id in ids {
+        let Some(s) = state.session(&id) else {
+            continue;
+        };
+        let color = t.status_color(&s.status);
+        let why = s
+            .status_detail
+            .as_deref()
+            .filter(|d| !d.trim().is_empty())
+            .unwrap_or(if s.status == "error" {
+                "Failed"
+            } else {
+                "Waiting for you"
+            });
+        let why = match s.host.as_deref().filter(|h| !h.is_empty()) {
+            Some(host) => format!("{host} · {why}"),
+            None => why.to_string(),
+        };
+        list = list.child(
+            row()
+                .key(format!("needs-you-{id}"))
+                .role("menuitem")
+                .w_full()
+                .px(7.0)
+                .py(4.0)
+                .gap(8.0)
+                .center_y()
+                .radius(5.0)
+                .hover(t.hover)
+                .cursor(Cursor::Pointer)
+                .child(el().size(6.0, 6.0).radius(3.0).fill(color))
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .child(
+                            text(session_title(s))
+                                .font(TextStyle::new(11.5, 550.0))
+                                .color(t.text_primary)
+                                .truncate()
+                                .shrink(),
+                        )
+                        .child(
+                            text(why)
+                                .font(TextStyle::new(10.0, 400.0))
+                                .color(t.text_muted)
+                                .truncate()
+                                .shrink(),
+                        ),
+                )
+                .on_press(move |ui: &mut UiState| {
+                    ui.needs_you_hover = (false, false);
+                    ui.show_session(&id);
+                }),
+        );
+    }
+    Some(list.anchored(NEEDS_YOU_KEY, Side::Top, Align::Start, 0.0))
 }
 
 fn build_warnings_popover(state: &UiState) -> El {
@@ -845,9 +950,7 @@ fn build_popup_menu_popover(state: &UiState) -> El {
             "pm-style-ovr"
         };
         card = card.child(menu_check_row(key, style.label(), active, t, move |ui| {
-            ui.app.popup.style = style;
-            ui.app.prefs.popup_style = style;
-            ui.save_prefs();
+            ui.set_popup_style(style);
         }));
     }
 
@@ -870,13 +973,7 @@ fn build_popup_menu_popover(state: &UiState) -> El {
             PopupOpens::Never => "pm-opens-never",
         };
         card = card.child(menu_check_row(key, opens.label(), active, t, move |ui| {
-            ui.app.popup.opens = opens;
-            ui.app.prefs.popup_opens = opens;
-            ui.save_prefs();
-            ui.send_daemon_op(
-                "client.profile.set",
-                serde_json::json!({ "popup_opens": opens.as_wire() }),
-            );
+            ui.set_popup_opens(opens);
         }));
     }
 
