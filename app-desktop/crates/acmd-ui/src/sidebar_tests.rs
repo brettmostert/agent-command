@@ -1,7 +1,7 @@
 //! Drives the window with keys, clicks and drags, to test what the sidebar does.
 #![allow(clippy::expect_used)]
 
-use acmd_core::ActiveOverlay;
+use acmd_core::{ActiveOverlay, KeyAction};
 use acmd_wire::{Group, Session, Snapshot, Workspace};
 use rune::{Env, Key, KeyEvent, KeyPlatform, Mods, Runtime};
 use serde_json::{Value, json};
@@ -83,6 +83,19 @@ impl Window {
         self.frame();
     }
 
+    /// Presses an action's shortcut, which differs between platforms.
+    fn shortcut(&mut self, action: KeyAction) {
+        let combo = self.rt.state.app.keymap.bindings_for(action)[0].clone();
+        let letter = combo.key.chars().next().expect("it has a key");
+        let mods = Mods {
+            cmd: combo.cmd || combo.ctrl,
+            shift: combo.shift,
+            alt: combo.alt,
+            ..Mods::NONE
+        };
+        self.press(Key::Command(letter), mods);
+    }
+
     fn keys(&mut self, keys: &str) {
         for c in keys.chars() {
             self.press(Key::Text(c.to_string()), Mods::NONE);
@@ -90,11 +103,7 @@ impl Window {
     }
 
     fn focus_sidebar(&mut self) {
-        let mods = Mods {
-            shift: true,
-            ..Mods::CMD
-        };
-        self.press(Key::Command('b'), mods);
+        self.shortcut(KeyAction::FocusSidebar);
     }
 
     fn click(&mut self, key: &str) {
@@ -202,7 +211,7 @@ fn groups_collapse_and_expand_from_the_keyboard() {
 #[test]
 fn numbers_count_down_the_sidebar() {
     let mut w = Window::new(snapshot());
-    w.press(Key::Command('3'), Mods::CMD);
+    w.shortcut(KeyAction::Session3);
     assert_eq!(w.shown(), Some("ccc"));
     w.focus_sidebar();
     w.keys("2");
@@ -430,7 +439,7 @@ fn shortcuts_for_the_panes_wait_until_nothing_covers_them() {
     let mut w = Window::new(snapshot());
     w.rt.state.open_inbox();
     w.frame();
-    w.press(Key::Command('w'), Mods::CMD);
+    w.shortcut(KeyAction::ClosePane);
     assert_eq!(w.rt.state.app.overlay, ActiveOverlay::None);
     assert_eq!(w.shown(), Some("a"), "it closed the Inbox, not the pane");
 }
