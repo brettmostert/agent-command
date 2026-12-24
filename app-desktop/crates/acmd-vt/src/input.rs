@@ -100,10 +100,23 @@ pub fn encode_key(key: &TermKey, mods: KeyMods) -> Option<Vec<u8>> {
     }
 }
 
-/// Wraps pasted text in bracketed-paste sequences when enabled by the terminal.
+/// Encodes pasted text for the program in the terminal.
+///
+/// With `bracketed` (the program asked for bracketed paste), the text is marked
+/// as pasted, so its line breaks aren't taken as Return. Control characters other
+/// than tab and line breaks become spaces: they could end the marked text early.
 #[must_use]
 pub fn encode_paste(text: &str, bracketed: bool) -> Vec<u8> {
-    let normalized = text.replace("\r\n", "\r").replace('\n', "\r");
+    let normalized: String = text
+        .replace("\r\n", "\r")
+        .chars()
+        .map(|c| match c {
+            '\n' | '\r' => '\r',
+            '\t' => '\t',
+            c if c.is_control() => ' ',
+            c => c,
+        })
+        .collect();
     if !bracketed {
         return normalized.into_bytes();
     }
@@ -249,5 +262,13 @@ mod tests {
             b"\x1b[200~a\rb\rc\x1b[201~".to_vec()
         );
         assert_eq!(encode_paste("a\nb", false), b"a\rb".to_vec());
+    }
+
+    #[test]
+    fn pasted_text_cannot_end_the_bracketed_paste_early() {
+        assert_eq!(
+            encode_paste("a\x1b[201~\trm -rf x\n", true),
+            b"\x1b[200~a [201~\trm -rf x\r\x1b[201~".to_vec()
+        );
     }
 }

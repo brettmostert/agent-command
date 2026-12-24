@@ -5,7 +5,7 @@ use rune::tok::{Family, TextStyle};
 use rune::{Cursor, Drag, El, ImePurpose, Key, Phase, col, el, row, spacer, text};
 
 use crate::marks::{abbreviate_home_path, session_mark};
-use crate::state::{UiState, read_from_clipboard};
+use crate::state::UiState;
 use crate::terminal_host::TermConnection;
 use crate::terminal_view::{CellMetrics, build_terminal_grid, encode_rune_key_for_terminal};
 
@@ -829,7 +829,7 @@ fn render_terminal_surface(
                 ui.terminals.resize(&sid_layout, cols, rows);
             }
         })
-        .on_key(move |ui: &mut UiState, ev, _| {
+        .on_key(move |ui: &mut UiState, ev, tx| {
             if !matches!(ui.app.overlay, acmd_core::ActiveOverlay::None) {
                 return false;
             }
@@ -855,12 +855,10 @@ fn render_terminal_surface(
                     && ev.mods.shift
                     && matches!(&ev.key, Key::Text(s) if s.eq_ignore_ascii_case("v")));
             if is_paste {
-                if let Some(clip) = read_from_clipboard()
-                    && !clip.is_empty()
-                {
-                    let bytes = acmd_vt::encode_paste(&clip, false);
-                    ui.terminals.send_input(&sid_key, bytes);
-                }
+                let sid = sid_key.clone();
+                tx.read_clipboard(move |ui: &mut UiState, clip, _| {
+                    ui.terminals.paste(&sid, clip.text().to_string());
+                });
                 return true;
             }
             if ev.mods.shift && matches!(ev.key, Key::PageUp) {

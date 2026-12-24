@@ -114,6 +114,9 @@ pub struct UiState {
     pub term_selection: Option<(String, TerminalSelection)>,
     pub context_menu: Option<ContextMenuState>,
     pub crud_modal: Option<CrudModal>,
+    /// The daemon ops sent, for tests to check.
+    #[cfg(test)]
+    pub sent_ops: Vec<(&'static str, serde_json::Value)>,
     pub crud_name_edit: TextEdit,
     pub crud_path_edit: TextEdit,
     pub crud_desc_edit: TextEdit,
@@ -220,6 +223,8 @@ impl UiState {
             term_selection: None,
             context_menu: None,
             crud_modal: None,
+            #[cfg(test)]
+            sent_ops: Vec::new(),
             crud_name_edit: TextEdit::default(),
             crud_path_edit: TextEdit::default(),
             crud_desc_edit: TextEdit::default(),
@@ -461,11 +466,18 @@ impl UiState {
                 id: Some(ws_id),
                 host,
             } => {
+                // The daemon saves all of a workspace's details at once, so an edit
+                // that left its links out would erase them.
+                let links = self
+                    .workspace(&ws_id, host.as_deref())
+                    .and_then(|w| w.links.clone())
+                    .unwrap_or_default();
                 let mut body = json!({
                     "workspace_id": ws_id,
                     "text": name,
                     "description": desc,
                     "path": path,
+                    "links": links,
                 });
                 if let Some(h) = host.as_deref().filter(|s| !s.is_empty()) {
                     body["host"] = json!(h);
@@ -474,6 +486,20 @@ impl UiState {
             }
         }
         self.crud_modal = None;
+    }
+
+    /// Looks up a workspace by its host (`None` or `""` is this machine) and ID.
+    #[must_use]
+    pub fn workspace(&self, id: &str, host: Option<&str>) -> Option<&Workspace> {
+        self.app
+            .snapshot
+            .as_ref()?
+            .workspaces
+            .iter()
+            .flatten()
+            .find(|w| {
+                w.id == id && w.host.as_deref().unwrap_or_default() == host.unwrap_or_default()
+            })
     }
 
     /// Looks up a session by ID in the active snapshot.
@@ -1810,6 +1836,8 @@ impl UiState {
 
     /// Sends an asynchronous one-shot RPC (or wrapped mutation) to the daemon.
     pub fn send_daemon_op(&mut self, op: &'static str, args: serde_json::Value) {
+        #[cfg(test)]
+        self.sent_ops.push((op, args.clone()));
         if self.demo_mode {
             self.toast = Some(format!("Demo: {op}"));
             return;
@@ -2884,6 +2912,72 @@ impl UiState {
         self.app.overlay = ActiveOverlay::Confirm(dlg);
     }
 
+    /// Asks before archiving a group with its sessions.
+    pub fn ask_archive_group(&mut self, id: &str, host: Option<String>, name: &str) {
+        let Some(snap) = self.app.snapshot.as_ref() else {
+            return;
+        };
+        let host = host.filter(|h| !h.is_empty());
+        let prompt = acmd_core::archive_group_prompt(snap, host.as_deref(), id, name);
+        self.open_confirm_dialog(ConfirmDialog::ArchiveGroup {
+            id: id.to_string(),
+            host,
+            prompt,
+        });
+    }
+
+    /// Asks before archiving a workspace with its groups and sessions.
+    pub fn ask_archive_workspace(&mut self, id: &str, host: Option<String>, name: &str) {
+        let Some(snap) = self.app.snapshot.as_ref() else {
+            return;
+        };
+        let host = host.filter(|h| !h.is_empty());
+        let prompt = acmd_core::archive_workspace_prompt(snap, host.as_deref(), id, name);
+        self.open_confirm_dialog(ConfirmDialog::ArchiveWorkspace {
+            id: id.to_string(),
+            host,
+            prompt,
+        });
+    }
+
+    /// Asks before Clear Archive, which leaves Remote hosts' archives alone.
+    pub fn ask_clear_archive(&mut self) {
+        let Some(snap) = self.app.snapshot.as_ref() else {
+            return;
+        };
+        let clear = acmd_core::clearable(snap);
+        if clear.is_empty() {
+            self.toast = Some("Nothing archived on this machine to clear".to_string());
+            return;
+        }
+        self.open_confirm_dialog(ConfirmDialog::ClearArchive {
+            prompt: acmd_core::clear_archive_prompt(&clear),
+        });
+    }
+
+    /// Deletes this machine's archived sessions, empty archived groups and
+    /// archived workspaces for good.
+    fn clear_archive(&mut self) {
+        let Some(snap) = self.app.snapshot.as_ref() else {
+            return;
+        };
+        let clear = acmd_core::clearable(snap);
+        if !clear.sessions.is_empty() {
+            let targets: Vec<serde_json::Value> = clear
+                .sessions
+                .iter()
+                .map(|id| json!({ "id": id }))
+                .collect();
+            self.send_daemon_op("session.purge", json!({ "targets": targets }));
+        }
+        for id in clear.groups {
+            self.send_daemon_op("group.delete", json!({ "group_id": id }));
+        }
+        for id in clear.empty_workspaces {
+            self.send_daemon_op("workspace.purge", json!({ "workspace_id": id }));
+        }
+    }
+
     /// Builds a `{ "id": id, "host": host }` target object for daemon session mutations.
     fn session_target_json(&self, id: &str) -> serde_json::Value {
         let mut t = json!({ "id": id });
@@ -2922,28 +3016,15 @@ impl UiState {
                 let target = self.session_target_json(&id);
                 self.send_daemon_op("session.purge", json!({ "targets": [target] }));
             }
-            ConfirmDialog::ClearArchive { .. } => {
-                let targets: Vec<serde_json::Value> = self
-                    .app
-                    .snapshot
-                    .as_ref()
-                    .map(|s| {
-                        s.sessions
-                            .iter()
-                            .filter(|sess| sess.archived_at.is_some())
-                            .map(|sess| {
-                                let mut t = json!({ "id": sess.id });
-                                if let Some(h) = sess.host.as_deref().filter(|h| !h.is_empty()) {
-                                    t["host"] = json!(h);
-                                }
-                                t
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                if !targets.is_empty() {
-                    self.send_daemon_op("session.purge", json!({ "targets": targets }));
-                }
+            ConfirmDialog::ClearArchive { .. } => self.clear_archive(),
+            ConfirmDialog::ArchiveGroup { id, host, .. } => {
+                self.send_daemon_op("group.archive", json!({ "group_id": id, "host": host }));
+            }
+            ConfirmDialog::ArchiveWorkspace { id, host, .. } => {
+                self.send_daemon_op(
+                    "workspace.archive",
+                    json!({ "workspace_id": id, "host": host }),
+                );
             }
             ConfirmDialog::TakeOver { id, host, .. } => {
                 self.send_daemon_op("session.takeover", json!({ "from": id, "host": host }));
@@ -4957,63 +5038,10 @@ fn render_demo_vt(cols: u16, rows: u16, ansi: &str) -> RenderSnapshot {
     }
 }
 
-/// Reads plain text from the OS clipboard (used for terminal `⌘V` / `Ctrl+Shift+V` paste).
-#[must_use]
-pub fn read_from_clipboard() -> Option<String> {
-    use std::process::Command;
-
-    #[cfg(target_os = "macos")]
-    let out = Command::new("pbpaste").output().ok()?;
-    #[cfg(target_os = "windows")]
-    let out = Command::new("powershell")
-        .args(["-NoProfile", "-Command", "Get-Clipboard"])
-        .output()
-        .ok()?;
-    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
-    let out = {
-        if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-            Command::new("wl-paste").arg("--no-newline").output().ok()?
-        } else {
-            Command::new("xclip")
-                .args(["-selection", "clipboard", "-o"])
-                .output()
-                .ok()?
-        }
-    };
-    if !out.status.success() {
-        return None;
-    }
-    String::from_utf8(out.stdout).ok()
-}
-
+/// Puts text on the clipboard. False when the system has none to write to.
 pub(crate) fn copy_to_clipboard(text: &str) -> bool {
-    use std::io::Write;
-    use std::process::{Command, Stdio};
-
-    #[cfg(target_os = "macos")]
-    let mut cmd = Command::new("pbcopy");
-    #[cfg(target_os = "windows")]
-    let mut cmd = Command::new("clip");
-    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
-    let mut cmd = {
-        if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-            Command::new("wl-copy")
-        } else {
-            let mut c = Command::new("xclip");
-            c.args(["-selection", "clipboard"]);
-            c
-        }
-    };
-
-    let Ok(mut child) = cmd.stdin(Stdio::piped()).spawn() else {
-        return false;
-    };
-    if let Some(mut stdin) = child.stdin.take()
-        && stdin.write_all(text.as_bytes()).is_err()
-    {
-        return false;
-    }
-    child.wait().is_ok_and(|s| s.success())
+    rune::clipboard::clipboard_write_formats(rune::ClipboardOffer::new().mime("text/plain", text))
+        .is_ok()
 }
 
 fn open_external_url(url: &str) -> std::io::Result<()> {
@@ -5023,8 +5051,9 @@ fn open_external_url(url: &str) -> std::io::Result<()> {
     }
     #[cfg(target_os = "windows")]
     {
-        std::process::Command::new("cmd")
-            .args(["/C", "start", "", url])
+        // Not `cmd /C start`: cmd ends the address at its first `&`.
+        std::process::Command::new("rundll32.exe")
+            .args(["url.dll,FileProtocolHandler", url])
             .spawn()?;
     }
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
@@ -5160,5 +5189,107 @@ mod tests {
         ui.app.report.description = "Repro steps".to_string();
         ui.submit_report();
         assert!(ui.app.report.page.is_some());
+    }
+
+    fn ui_with(snap: acmd_wire::Snapshot) -> UiState {
+        let mut ui = UiState::new(None, None, None);
+        ui.demo_mode = true;
+        ui.app.snapshot = Some(snap);
+        ui
+    }
+
+    #[test]
+    fn editing_a_workspace_keeps_its_links() {
+        let link = acmd_wire::Link {
+            url: "https://example.com".to_string(),
+            ..Default::default()
+        };
+        let ws = |host: Option<&str>, links| Workspace {
+            id: "w1".to_string(),
+            name: "Work".to_string(),
+            host: host.map(str::to_string),
+            links,
+            ..Workspace::default()
+        };
+        let mut ui = ui_with(acmd_wire::Snapshot {
+            workspaces: Some(vec![
+                ws(None, None),
+                ws(Some("studio"), Some(vec![link.clone()])),
+            ]),
+            ..Default::default()
+        });
+
+        ui.open_workspace_crud_modal(
+            Some("w1".to_string()),
+            Some("studio".to_string()),
+            "Work",
+            "",
+            "",
+        );
+        ui.crud_name_edit = TextEdit::new("Renamed");
+        ui.submit_crud_modal();
+
+        let (op, body) = ui.sent_ops.last().expect("an op was sent");
+        assert_eq!(*op, "workspace.edit");
+        assert_eq!(body["text"], "Renamed");
+        assert_eq!(body["host"], "studio");
+        assert_eq!(body["links"], json!([link]));
+    }
+
+    #[test]
+    fn archiving_a_group_or_workspace_waits_for_a_yes() {
+        let mut ui = ui_with(acmd_wire::Snapshot::default());
+
+        ui.ask_archive_group("g1", Some("studio".to_string()), "API");
+        assert!(ui.sent_ops.is_empty());
+        ui.close_overlay();
+        assert!(ui.sent_ops.is_empty());
+
+        ui.ask_archive_group("g1", Some("studio".to_string()), "API");
+        ui.confirm_active_dialog();
+        ui.ask_archive_workspace("w1", Some(String::new()), "Work");
+        ui.confirm_active_dialog();
+        assert_eq!(
+            ui.sent_ops,
+            [
+                (
+                    "group.archive",
+                    json!({ "group_id": "g1", "host": "studio" })
+                ),
+                (
+                    "workspace.archive",
+                    json!({ "workspace_id": "w1", "host": null })
+                ),
+            ]
+        );
+        assert_eq!(ui.app.overlay, ActiveOverlay::None);
+    }
+
+    #[test]
+    fn clear_archive_deletes_only_this_machines() {
+        let archived = |id: &str, host: Option<&str>| Session {
+            id: id.to_string(),
+            host: host.map(str::to_string),
+            archived_at: Some("2026-12-01T00:00:00Z".to_string()),
+            ..Session::default()
+        };
+        let mut ui = ui_with(acmd_wire::Snapshot {
+            sessions: vec![archived("mine", None), archived("theirs", Some("studio"))],
+            ..Default::default()
+        });
+        ui.ask_clear_archive();
+        assert!(ui.sent_ops.is_empty());
+        ui.confirm_active_dialog();
+        assert_eq!(
+            ui.sent_ops,
+            [("session.purge", json!({ "targets": [{ "id": "mine" }] }))]
+        );
+
+        let mut ui = ui_with(acmd_wire::Snapshot {
+            sessions: vec![archived("theirs", Some("studio"))],
+            ..Default::default()
+        });
+        ui.ask_clear_archive();
+        assert_eq!(ui.app.overlay, ActiveOverlay::None);
     }
 }

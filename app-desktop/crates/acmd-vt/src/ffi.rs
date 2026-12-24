@@ -32,6 +32,16 @@ mod imp {
     const GHOSTTY_SCROLL_VIEWPORT_BOTTOM: c_int = 1;
     const GHOSTTY_SCROLL_VIEWPORT_DELTA: c_int = 2;
 
+    const GHOSTTY_TERMINAL_DATA_MODE: c_int = 37;
+    const GHOSTTY_MODE_BRACKETED_PASTE: u16 = 2004;
+
+    /// `GhosttyTerminalModeConfig`: the mode asked about, and its value.
+    #[repr(C)]
+    struct GhosttyTerminalModeConfig {
+        mode: u16,
+        value: bool,
+    }
+
     type GhosttyTerminal = *mut c_void;
     type GhosttyFormatter = *mut c_void;
 
@@ -93,6 +103,7 @@ mod imp {
         ) -> c_int;
         fn ghostty_terminal_free(terminal: GhosttyTerminal);
         fn ghostty_terminal_reset(terminal: GhosttyTerminal);
+        fn ghostty_terminal_get(terminal: GhosttyTerminal, data: c_int, out: *mut c_void) -> c_int;
         fn ghostty_terminal_resize(
             terminal: GhosttyTerminal,
             cols: u16,
@@ -234,6 +245,26 @@ mod imp {
             unsafe { ghostty_terminal_reset(self.raw) };
         }
 
+        /// Whether the program asked for pasted text to be marked as pasted.
+        #[must_use]
+        pub fn bracketed_paste(&self) -> bool {
+            self.mode(GHOSTTY_MODE_BRACKETED_PASTE)
+        }
+
+        /// Whether a DEC private mode is set.
+        fn mode(&self, mode: u16) -> bool {
+            let mut config = GhosttyTerminalModeConfig { mode, value: false };
+            // SAFETY: `self.raw` is valid, and `config` has the layout this data asks for.
+            let res = unsafe {
+                ghostty_terminal_get(
+                    self.raw,
+                    GHOSTTY_TERMINAL_DATA_MODE,
+                    (&raw mut config).cast(),
+                )
+            };
+            res == GHOSTTY_SUCCESS && config.value
+        }
+
         /// Scrolls the terminal viewport by `delta` rows (negative = up into scrollback, positive = down).
         pub fn scroll_viewport_delta(&mut self, delta: isize) {
             if delta == 0 {
@@ -334,6 +365,11 @@ mod imp {
 
         pub fn reset(&mut self) {}
 
+        #[must_use]
+        pub const fn bracketed_paste(&self) -> bool {
+            false
+        }
+
         pub fn scroll_viewport_delta(&mut self, _delta: isize) {}
 
         pub fn scroll_viewport_top(&mut self) {}
@@ -378,5 +414,18 @@ mod tests {
         term.reset();
         let after_reset = term.plain_text().expect("plain text after reset");
         assert!(after_reset.trim().is_empty(), "got: {after_reset:?}");
+    }
+
+    #[test]
+    fn follows_the_program_turning_bracketed_paste_on_and_off() {
+        if !available() {
+            return;
+        }
+        let mut term = Terminal::new(80, 24).expect("create libghostty-vt terminal");
+        assert!(!term.bracketed_paste());
+        term.write(b"\x1b[?2004h");
+        assert!(term.bracketed_paste());
+        term.write(b"\x1b[?2004l");
+        assert!(!term.bracketed_paste());
     }
 }

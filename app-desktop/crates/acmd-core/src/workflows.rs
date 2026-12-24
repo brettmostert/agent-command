@@ -5,6 +5,8 @@ use std::collections::BTreeSet;
 
 use acmd_wire::{FanOutNewRequest, FanOutRun, Session, Snapshot};
 
+use crate::archive::Prompt;
+
 /// Harness Picker + Remote Folder Chooser modal state.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HarnessPickerState {
@@ -239,7 +241,17 @@ pub enum ConfirmDialog {
         name: String,
     },
     ClearArchive {
-        archived_count: usize,
+        prompt: Prompt,
+    },
+    ArchiveGroup {
+        id: String,
+        host: Option<String>,
+        prompt: Prompt,
+    },
+    ArchiveWorkspace {
+        id: String,
+        host: Option<String>,
+        prompt: Prompt,
     },
     TakeOver {
         id: String,

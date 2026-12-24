@@ -1,5 +1,6 @@
 //! Headless desktop UI state, models, and local preferences.
 
+pub mod archive;
 pub mod changes;
 pub mod inbox;
 pub mod keymap;
@@ -18,6 +19,10 @@ pub mod transcript;
 pub mod upkeep;
 pub mod workflows;
 
+pub use archive::{
+    Clearable, Prompt, archive_group_prompt, archive_workspace_prompt, clear_archive_prompt,
+    clearable, sessions_in_group,
+};
 pub use changes::{
     ChangesRow, ChangesState, diff_since, diff_status_badge, diff_summary, diff_why_empty,
     diff_worktree_label,
