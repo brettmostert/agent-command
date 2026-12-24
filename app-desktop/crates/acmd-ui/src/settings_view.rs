@@ -4,7 +4,7 @@
 
 use acmd_core::{
     KeyAction, KeySection, PopupOpens, PopupStyle, SettingsSection, format_clear_after_days,
-    parse_go_duration_seconds, remote_host_state_label, remote_scope_label, short_fingerprint,
+    parse_go_duration_seconds,
 };
 use rune::tok::{Family, TextStyle};
 use rune::{Cursor, El, ScrollSpec, col, el, row, spacer, text, text_input};
@@ -17,7 +17,8 @@ use crate::state::UiState;
 pub fn build_settings_view(state: &UiState) -> El {
     let t = state.ui_theme;
     let active = state.app.settings.section;
-    let pending_count = state.app.remote_settings.pending_count();
+    let hosting = state.app.snapshot.as_ref().and_then(|s| s.remote.as_ref());
+    let pending_count = hosting.map_or(0, |r| r.pending);
 
     let mut sidebar = col()
         .key("settings-sidebar")
@@ -235,7 +236,7 @@ pub fn build_settings_view(state: &UiState) -> El {
         SettingsSection::Popup => build_popup_section(state),
         SettingsSection::Speech => build_speech_section(state),
         SettingsSection::Scheduled => build_scheduled_section(state),
-        SettingsSection::Remote => build_remote_section(state),
+        SettingsSection::Remote => crate::remote_settings::build_remote_section(state),
         SettingsSection::Appearance => build_appearance_section(state),
         SettingsSection::Keyboard => build_keyboard_section(state),
         SettingsSection::Editor => build_editor_section(state),
@@ -980,589 +981,72 @@ fn build_speech_section(state: &UiState) -> El {
 
 fn build_scheduled_section(state: &UiState) -> El {
     let t = state.ui_theme;
-    let wake = state.app.snapshot.as_ref().and_then(|s| s.wake.as_ref());
-    let allowed = wake.is_some_and(|w| w.allowed);
-    let wake_all = wake.is_some_and(|w| w.all);
-    let next = wake
-        .and_then(|w| w.next.as_deref())
-        .unwrap_or("None scheduled");
-
-    section_card(
-        "Scheduled Jobs & Wake",
-        t,
-        col()
+    let open = action_btn("set-open-jobs", "Open Scheduled Jobs", t, |ui| {
+        ui.open_scheduled_jobs();
+    });
+    let words = |words: String| {
+        col().grow(1.0).min_w(0.0).child(
+            text(words)
+                .font(TextStyle::new(11.5, 450.0))
+                .color(t.text_muted)
+                .wrap(),
+        )
+    };
+    // The daemon says nothing of waking a machine it can't wake.
+    let Some(wake) = state.app.snapshot.as_ref().and_then(|s| s.wake.as_ref()) else {
+        let content = row()
             .w_full()
-            .gap(10.0)
-            .child(toggle_row(
-                "set-wake-allow",
-                "Allow macOS Wake for scheduled jobs",
-                "Wakes a sleeping Mac briefly before a scheduled job is due.",
-                allowed,
-                t,
-                |ui| {
-                    let next_on = !ui
-                        .app
-                        .snapshot
-                        .as_ref()
-                        .and_then(|s| s.wake.as_ref())
-                        .is_some_and(|w| w.allowed);
-                    ui.send_daemon_op("wake.allow", json!({ "on": next_on }));
-                },
+            .center_y()
+            .gap(8.0)
+            .child(words(
+                "Jobs run while this machine is awake. acmd can wake only a Mac for them."
+                    .to_string(),
             ))
-            .child(toggle_row(
-                "set-wake-all",
-                "Wake for all jobs by default",
-                "Applies to every scheduled job unless individually disabled.",
-                wake_all,
-                t,
-                |ui| {
-                    let next_all = !ui
-                        .app
-                        .snapshot
-                        .as_ref()
-                        .and_then(|s| s.wake.as_ref())
-                        .is_some_and(|w| w.all);
-                    ui.send_daemon_op("wake.set", json!({ "all": next_all }));
-                },
-            ))
-            .child(
-                row()
-                    .w_full()
-                    .center_y()
-                    .gap(8.0)
-                    .child(
-                        text(format!("Next scheduled wake: {next}"))
-                            .font(TextStyle::new(11.5, 450.0))
-                            .color(t.text_muted),
-                    )
-                    .child(spacer())
-                    .child(action_btn(
-                        "set-open-jobs",
-                        "Open Scheduled Jobs",
-                        t,
-                        |ui| {
-                            ui.open_scheduled_jobs();
-                        },
-                    )),
-            ),
-    )
-}
-
-fn build_remote_section(state: &UiState) -> El {
-    let t = state.ui_theme;
-    let vals = &state.app.settings.values;
-    let rs = &state.app.remote_settings;
-    let snap = state.app.snapshot.as_ref();
-    let remote_status = snap.and_then(|s| s.remote.as_ref());
-    let tailscale = snap.and_then(|s| s.tailscale.as_ref());
-    let hosts = snap
-        .and_then(|s| s.remote_hosts.as_ref())
-        .map_or(&[][..], Vec::as_slice);
-
-    let hosting_on = remote_status.map_or(vals.host_enabled, |r| r.enabled);
-    let hosting_addr = remote_status
-        .and_then(|r| r.address.as_deref())
-        .unwrap_or(&vals.host_listen);
-
-    let mut page = col()
-        .w_full()
-        .gap(12.0)
-        // 1. Hosting & Listener
-        .child(section_card(
-            "Hosting (mTLS Listener)",
+            .child(open);
+        return section_card("Scheduled Jobs", t, content);
+    };
+    let (allowed, all) = (wake.allowed, wake.all);
+    let next = wake.next.as_deref().filter(|n| !n.starts_with("0001-"));
+    let next = match next.map(crate::scheduled_view::short_time) {
+        Some(at) => format!("Next wake: {at}"),
+        None => "No wake is set.".to_string(),
+    };
+    let mut content = col().w_full().gap(10.0).child(toggle_row(
+        "set-wake-allow",
+        "Let acmd wake this Mac for scheduled jobs",
+        "It asks for your password once, to add a rule that lets it set its own wakes.",
+        allowed,
+        t,
+        move |ui| ui.set_wake_allowed(!allowed),
+    ));
+    // Which jobs wake it matters only once it can.
+    if allowed {
+        content = content.child(toggle_row(
+            "set-wake-all",
+            "Wake for every job",
+            "When it's off, only the jobs you choose wake it.",
+            all,
             t,
-            col()
-                .w_full()
-                .gap(8.0)
-                .child(toggle_row(
-                    "rem-host-enabled",
-                    "Accept Remote connections on this machine",
-                    &format!("Address: {hosting_addr} · Port: {}", vals.host_port),
-                    hosting_on,
-                    t,
-                    |ui| ui.toggle_remote_hosting(),
-                ))
-                .child(toggle_row(
-                    "rem-new-remote",
-                    "Share new sessions with Remote clients by default",
-                    "Controls remote.new_sessions_remote on this host.",
-                    vals.new_sessions_remote,
-                    t,
-                    |ui| {
-                        let next = !ui.app.settings.values.new_sessions_remote;
-                        ui.set_daemon_setting("remote.new_sessions_remote", json!(next));
-                    },
-                ))
-                .child(
-                    row()
-                        .w_full()
-                        .center_y()
-                        .gap(6.0)
-                        .child(
-                            text("Listen on")
-                                .font(TextStyle::new(12.0, 550.0))
-                                .color(t.text_primary),
-                        )
-                        .child(spacer())
-                        .child(pill_btn(
-                            "rem-listen-local",
-                            "Localhost",
-                            vals.host_listen == "localhost",
-                            t,
-                            |ui| ui.set_daemon_setting("remote.host.listen", json!("localhost")),
-                        ))
-                        .child(pill_btn(
-                            "rem-listen-all",
-                            "All interfaces",
-                            vals.host_listen == "all" || vals.host_listen == "0.0.0.0",
-                            t,
-                            |ui| ui.set_daemon_setting("remote.host.listen", json!("all")),
-                        )),
-                )
-                .child(text_setting_row(
-                    "rem-host-port",
-                    "Port",
-                    &state.settings_host_port_edit,
-                    "7433",
-                    t,
-                    |ui| &mut ui.settings_host_port_edit,
-                    |ui| {
-                        if let Ok(port) = ui.settings_host_port_edit.text.trim().parse::<i64>() {
-                            ui.set_daemon_setting("remote.host.port", json!(port));
-                        } else {
-                            ui.toast = Some("Port must be a valid integer".to_string());
-                        }
-                    },
-                ))
-                .child(toggle_row(
-                    "rem-port-fallback",
-                    "Pick another port if busy",
-                    "Controls remote.host.port_fallback when the configured port is in use.",
-                    vals.host_port_fallback,
-                    t,
-                    |ui| {
-                        let next = !ui.app.settings.values.host_port_fallback;
-                        ui.set_daemon_setting("remote.host.port_fallback", json!(next));
-                    },
-                )),
-        ))
-        // 2. Identity & Certs
-        .child(section_card(
-            "Identity & Certificates",
-            t,
-            col().w_full().gap(6.0).child(
-                row()
-                    .w_full()
-                    .center_y()
-                    .gap(8.0)
-                    .child(
-                        text(match &rs.identity {
-                            Some(id) => format!(
-                                "{} · {}",
-                                id.common_name,
-                                short_fingerprint(&id.fingerprint)
-                            ),
-                            None => remote_status
-                                .and_then(|r| r.fingerprint.as_deref())
-                                .map_or_else(
-                                    || "Identity not loaded yet".to_string(),
-                                    short_fingerprint,
-                                ),
-                        })
-                        .font(TextStyle::new(11.5, 500.0).family(Family::Mono))
-                        .color(t.text_secondary)
-                        .truncate()
-                        .shrink(),
-                    )
-                    .child(spacer())
-                    .child(action_btn("rem-regen-id", "Regenerate Identity", t, |ui| {
-                        ui.send_daemon_op("remote.identity.regenerate", json!({}));
-                        ui.toast = Some("Requested identity regeneration".to_string());
-                    })),
-            ),
+            move |ui| ui.send_daemon_op("wake.set", json!({ "all": !all })),
         ));
-
-    // 3. Pending Requests
-    let mut pending_col = col().w_full().gap(6.0);
-    if rs.pending_requests.is_empty() {
-        pending_col = pending_col.child(
-            text("No pending client pairing requests.")
-                .font(TextStyle::new(11.5, 400.0))
-                .color(t.text_muted),
-        );
-    } else {
-        for req in &rs.pending_requests {
-            let rid_a = req.id.clone();
-            let rid_d = req.id.clone();
-            pending_col = pending_col.child(
-                row()
-                    .key(format!("rem-req-{}", req.id))
-                    .w_full()
-                    .px(8.0)
-                    .py(6.0)
-                    .radius(5.0)
-                    .fill(t.surface)
-                    .center_y()
-                    .gap(8.0)
-                    .child(
-                        col()
-                            .grow(1.0)
-                            .min_w(0.0)
-                            .child(
-                                text(req.common_name.as_deref().unwrap_or(&req.addr))
-                                    .font(TextStyle::new(12.0, 600.0))
-                                    .color(t.text_primary)
-                                    .truncate()
-                                    .shrink(),
-                            )
-                            .child(
-                                text(format!(
-                                    "{} · {}",
-                                    req.addr,
-                                    short_fingerprint(&req.fingerprint)
-                                ))
-                                .font(TextStyle::new(10.5, 450.0).family(Family::Mono))
-                                .color(t.text_muted)
-                                .truncate()
-                                .shrink(),
-                            ),
-                    )
-                    .child(action_btn(
-                        &format!("rem-approve-{}", req.id),
-                        "Approve",
-                        t,
-                        move |ui| ui.approve_remote_request(&rid_a),
-                    ))
-                    .child(action_btn(
-                        &format!("rem-deny-{}", req.id),
-                        "Deny",
-                        t,
-                        move |ui| ui.deny_remote_request(&rid_d),
-                    )),
-            );
-        }
     }
-    page = page.child(section_card(
-        &format!("Pending Requests ({})", rs.pending_requests.len()),
-        t,
-        pending_col,
-    ));
-
-    // 4. Authorized & Connected Clients
-    let mut clients_col = col().w_full().gap(6.0);
-    if rs.authorized_clients.is_empty() {
-        clients_col = clients_col.child(
-            text("No authorized Remote clients yet.")
-                .font(TextStyle::new(11.5, 400.0))
-                .color(t.text_muted),
-        );
-    } else {
-        for cli in &rs.authorized_clients {
-            let fp_rev = cli.fingerprint.clone();
-            let fp_scope = cli.fingerprint.clone();
-            let cur_scope = cli.scope.as_deref().unwrap_or("act").to_string();
-            let next_scope = match cur_scope.as_str() {
-                "read" => "act",
-                "act" => "admin",
-                _ => "read",
-            }
-            .to_string();
-            let conn_n = cli.connections.as_ref().map_or(0, Vec::len);
-            clients_col = clients_col.child(
-                row()
-                    .key(format!("rem-cli-{}", cli.fingerprint))
-                    .w_full()
-                    .px(8.0)
-                    .py(6.0)
-                    .radius(5.0)
-                    .fill(t.surface)
-                    .center_y()
-                    .gap(8.0)
-                    .child(
-                        col()
-                            .grow(1.0)
-                            .min_w(0.0)
-                            .child(
-                                text(format!("{} ({conn_n} connected)", cli.name))
-                                    .font(TextStyle::new(12.0, 600.0))
-                                    .color(t.text_primary)
-                                    .truncate()
-                                    .shrink(),
-                            )
-                            .child(
-                                text(short_fingerprint(&cli.fingerprint))
-                                    .font(TextStyle::new(10.5, 450.0).family(Family::Mono))
-                                    .color(t.text_muted)
-                                    .truncate()
-                                    .shrink(),
-                            ),
-                    )
-                    .child(action_btn(
-                        &format!("rem-scope-{}", cli.fingerprint),
-                        &format!("Scope: {}", remote_scope_label(&cur_scope)),
-                        t,
-                        move |ui| ui.set_remote_client_scope(&fp_scope, &next_scope),
-                    ))
-                    .child(action_btn(
-                        &format!("rem-revoke-{}", cli.fingerprint),
-                        "Revoke",
-                        t,
-                        move |ui| ui.revoke_remote_client(&fp_rev),
-                    )),
-            );
-        }
-    }
-    page = page.child(section_card(
-        "Authorized & Connected Clients",
-        t,
-        clients_col,
-    ));
-
-    // 5. Tailscale
-    let ts_enabled = tailscale.is_some_and(|ts| ts.enabled);
-    let ts_state = tailscale.map_or("Not configured", |ts| ts.state.as_str());
-    let ts_dns = tailscale
-        .and_then(|ts| ts.dns_name.as_deref())
-        .unwrap_or("");
-    let mut ts_col = col().w_full().gap(8.0).child(
-        row()
-            .w_full()
-            .center_y()
-            .gap(8.0)
-            .child(
-                text(if ts_dns.is_empty() {
-                    format!("Tailscale state: {ts_state}")
-                } else {
-                    format!("Tailscale: {ts_state} · {ts_dns}")
-                })
-                .font(TextStyle::new(12.0, 500.0))
-                .color(t.text_secondary)
-                .truncate()
-                .shrink(),
-            )
-            .child(spacer())
-            .child(action_btn(
-                "ts-toggle-btn",
-                if ts_enabled {
-                    "Disable Tailscale"
-                } else {
-                    "Enable Tailscale"
-                },
-                t,
-                |ui| ui.toggle_tailscale(),
-            ))
-            .child(action_btn("ts-peers-btn", "Refresh Peers", t, |ui| {
-                ui.refresh_tailscale_peers();
-            })),
-    );
-    if ts_enabled {
-        ts_col = ts_col.child(row().w_full().gap(6.0).child(spacer()).child(action_btn(
-            "ts-logout-btn",
-            "Sign out",
-            t,
-            |ui| {
-                ui.logout_tailscale();
-            },
-        )));
-    }
-    for peer in &rs.tailscale_peers {
-        let p_machine = peer.machine.clone();
-        let p_name = peer.name.clone();
-        ts_col = ts_col.child(
+    let error = wake.error.as_ref().filter(|e| !e.is_empty());
+    let content = content
+        .children(error.map(|why| {
+            text(why.clone())
+                .font(TextStyle::new(11.5, 500.0))
+                .color(t.status_error)
+                .wrap()
+        }))
+        .child(
             row()
-                .key(format!("ts-peer-{}", peer.machine))
                 .w_full()
-                .px(8.0)
-                .py(5.0)
-                .radius(5.0)
-                .fill(t.surface)
                 .center_y()
                 .gap(8.0)
-                .child(
-                    text(format!(
-                        "{} ({}) · {}",
-                        peer.name,
-                        peer.os.as_deref().unwrap_or("host"),
-                        if peer.online { "online" } else { "offline" }
-                    ))
-                    .font(TextStyle::new(11.5, 500.0))
-                    .color(t.text_primary)
-                    .truncate()
-                    .shrink(),
-                )
-                .child(spacer())
-                .child(action_btn(
-                    &format!("ts-add-{}", peer.machine),
-                    if peer.known.is_some() {
-                        "Added"
-                    } else {
-                        "Add Host"
-                    },
-                    t,
-                    move |ui| ui.add_tailscale_peer(&p_name, &p_machine),
-                )),
+                .child(words(next))
+                .child(open),
         );
-    }
-
-    page = page.child(section_card("Tailscale", t, ts_col));
-
-    // 6. Known Hosts
-    let mut hosts_col = col().w_full().gap(8.0).child(
-        row()
-            .w_full()
-            .center_y()
-            .gap(8.0)
-            .child(
-                text(format!("{} configured Remote hosts", hosts.len()))
-                    .font(TextStyle::new(11.5, 500.0))
-                    .color(t.text_secondary),
-            )
-            .child(spacer())
-            .child(action_btn("rem-add-host-toggle", "+ Add Host", t, |ui| {
-                ui.app.remote_settings.show_add_host = !ui.app.remote_settings.show_add_host;
-            }))
-            .child(action_btn(
-                "rem-open-browser",
-                "Browse Remote Hosts",
-                t,
-                |ui| {
-                    ui.open_remote_browser(None);
-                },
-            )),
-    );
-
-    if rs.show_add_host {
-        hosts_col = hosts_col.child(
-            row()
-                .key("rem-add-host-form")
-                .w_full()
-                .gap(6.0)
-                .center_y()
-                .child(
-                    el().w(140.0)
-                        .px(8.0)
-                        .py(5.0)
-                        .radius(5.0)
-                        .fill(t.surface)
-                        .border(1.0, t.border_subtle)
-                        .child(
-                            text_input(&state.remote_host_name_edit, TextStyle::new(11.5, 450.0))
-                                .key("rem-new-name")
-                                .label("Remote host name")
-                                .w_full()
-                                .single_line()
-                                .placeholder("Name (e.g. build-box)", t.text_muted)
-                                .color(t.text_primary)
-                                .caret(t.accent, t.selected)
-                                .on_edit(|ui: &mut UiState| &mut ui.remote_host_name_edit),
-                        ),
-                )
-                .child(
-                    el().grow(1.0)
-                        .min_w(0.0)
-                        .px(8.0)
-                        .py(5.0)
-                        .radius(5.0)
-                        .fill(t.surface)
-                        .border(1.0, t.border_subtle)
-                        .child(
-                            text_input(&state.remote_host_addr_edit, TextStyle::new(11.5, 450.0))
-                                .key("rem-new-addr")
-                                .label("Remote host address")
-                                .w_full()
-                                .single_line()
-                                .placeholder("host.ts.net:7433", t.text_muted)
-                                .color(t.text_primary)
-                                .caret(t.accent, t.selected)
-                                .on_edit(|ui: &mut UiState| &mut ui.remote_host_addr_edit),
-                        ),
-                )
-                .child(
-                    el().grow(1.0)
-                        .min_w(0.0)
-                        .px(8.0)
-                        .py(5.0)
-                        .radius(5.0)
-                        .fill(t.surface)
-                        .border(1.0, t.border_subtle)
-                        .child(
-                            text_input(&state.remote_host_fp_edit, TextStyle::new(11.5, 450.0))
-                                .key("rem-new-fp")
-                                .label("Remote host fingerprint")
-                                .w_full()
-                                .single_line()
-                                .placeholder("SHA-256 fingerprint", t.text_muted)
-                                .color(t.text_primary)
-                                .caret(t.accent, t.selected)
-                                .on_edit(|ui: &mut UiState| &mut ui.remote_host_fp_edit),
-                        ),
-                )
-                .child(action_btn("rem-save-host", "Add", t, |ui| {
-                    ui.submit_add_remote_host();
-                })),
-        );
-    }
-
-    for h in hosts {
-        let h_conn = h.name.clone();
-        let h_browse = h.name.clone();
-        let h_rem = h.name.clone();
-        let is_conn = h.state == "connected";
-        hosts_col = hosts_col.child(
-            row()
-                .key(format!("rem-known-{}", h.name))
-                .w_full()
-                .px(8.0)
-                .py(6.0)
-                .radius(5.0)
-                .fill(t.surface)
-                .center_y()
-                .gap(8.0)
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .child(
-                            text(format!(
-                                "{} · {}",
-                                h.name,
-                                remote_host_state_label(&h.state)
-                            ))
-                            .font(TextStyle::new(12.0, 600.0))
-                            .color(t.text_primary)
-                            .truncate()
-                            .shrink(),
-                        )
-                        .child(
-                            text(format!("{} · {} sessions", h.address, h.sessions))
-                                .font(TextStyle::new(10.5, 450.0).family(Family::Mono))
-                                .color(t.text_muted)
-                                .truncate()
-                                .shrink(),
-                        ),
-                )
-                .child(action_btn(
-                    &format!("rem-browse-{}", h.name),
-                    "Browse",
-                    t,
-                    move |ui| ui.open_remote_browser(Some(h_browse.clone())),
-                ))
-                .child(action_btn(
-                    &format!("rem-toggle-{}", h.name),
-                    if is_conn { "Disconnect" } else { "Connect" },
-                    t,
-                    move |ui| ui.toggle_remote_host_connection(&h_conn, is_conn),
-                ))
-                .child(action_btn(
-                    &format!("rem-rm-{}", h.name),
-                    "Remove",
-                    t,
-                    move |ui| ui.remove_remote_host(&h_rem),
-                )),
-        );
-    }
-
-    page.child(section_card("Known Hosts", t, hosts_col))
+    section_card("Scheduled Jobs", t, content)
 }
 
 fn build_appearance_section(state: &UiState) -> El {
@@ -2205,7 +1689,7 @@ pub fn section_card(title: &str, t: crate::theme::UiTheme, content: El) -> El {
         .child(content)
 }
 
-fn toggle_row(
+pub fn toggle_row(
     key: &str,
     title: &str,
     subtitle: &str,
@@ -2264,7 +1748,7 @@ fn toggle_row(
         )
 }
 
-fn text_setting_row(
+pub fn text_setting_row(
     key: &str,
     label: &str,
     edit: &rune::TextEdit,
@@ -2309,7 +1793,7 @@ fn text_setting_row(
         .child(action_btn(&format!("{key}-save"), "Save", t, on_save))
 }
 
-fn pill_btn(
+pub fn pill_btn(
     key: &str,
     label: &str,
     active: bool,

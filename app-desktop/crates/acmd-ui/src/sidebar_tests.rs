@@ -61,17 +61,30 @@ pub fn snapshot() -> Snapshot {
 
 impl Window {
     pub fn new(snap: Snapshot) -> Self {
+        Self::showing(snap, crate::view, (1200.0, 760.0))
+    }
+
+    /// A window with one part of the app in it, as large as it needs to be.
+    pub fn showing(
+        snap: Snapshot,
+        view: fn(&UiState, &mut rune::Cx<UiState>) -> rune::El,
+        size: (f32, f32),
+    ) -> Self {
         let mut ui = UiState::new(None, None, None);
         ui.demo_mode = true;
         ui.app.sidebar.sort_ascending = true;
         ui.app.snapshot = Some(snap);
         ui.select_session("a");
-        let mut rt = Runtime::new(ui, crate::view, (1200.0, 760.0), Env::new(true, 1.0));
+        let mut rt = Runtime::new(ui, view, size, Env::new(true, 1.0));
         rt.set_key_platform(KeyPlatform::Mac);
         rt.on_key = Some(crate::handle_global_key);
         let mut w = Self { rt };
         w.frame();
         w
+    }
+
+    pub fn has(&self, key: &str) -> bool {
+        self.rt.find(key).is_some()
     }
 
     pub fn frame(&mut self) {

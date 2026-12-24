@@ -111,16 +111,6 @@ impl HarnessForm {
 }
 
 impl UiState {
-    /// The daemon changes only its own harnesses. True, with a note, while
-    /// Settings shows a Remote host.
-    fn harnesses_are_remote(&mut self) -> bool {
-        let Some(host) = self.app.settings.target_host.clone() else {
-            return false;
-        };
-        self.toast = Some(format!("Change {host}'s harnesses on {host}"));
-        true
-    }
-
     pub fn open_new_harness(&mut self) {
         self.load_harness_specs();
         self.harness_form = Some(HarnessForm::new());
@@ -133,9 +123,6 @@ impl UiState {
 
     /// Saves the form. It stays open until the daemon has saved it.
     pub fn save_harness_form(&mut self) {
-        if self.harnesses_are_remote() {
-            return;
-        }
         let Some(form) = self.harness_form.clone().filter(|f| !f.saving) else {
             return;
         };
@@ -177,9 +164,6 @@ impl UiState {
     }
 
     pub fn ask_remove_harness(&mut self, id: &str) {
-        if self.harnesses_are_remote() {
-            return;
-        }
         if let Some(h) = self.harness(id) {
             let folder = h.config_dir.as_deref().filter(|f| !f.is_empty());
             let stays = folder.map(|f| format!(" Its folder, {f}, stays, with its sign-in."));

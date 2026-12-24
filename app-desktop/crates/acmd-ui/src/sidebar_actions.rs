@@ -309,10 +309,10 @@ impl UiState {
             return;
         }
         self.pick_edit = TextEdit::default();
-        self.app.overlay = ActiveOverlay::Move(MoveDialog {
+        self.show_over(ActiveOverlay::Move(MoveDialog {
             picked,
             ..MoveDialog::default()
-        });
+        }));
     }
 
     /// Goes to the place chosen in the Move dialog.

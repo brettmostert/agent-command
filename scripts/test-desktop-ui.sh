@@ -43,7 +43,7 @@ scenes = [
     ("fanout", ["New Fan-out", "Permission mode", "Start 2 Sessions"]),
     ("harness", ["Edit Claude", "Use Claude", "Other arguments"]),
     ("settings", ["Settings"]),
-    ("settings-remote", ["Remote"]),
+    ("settings-remote", ["Pending Requests (1)", "Approve…", "Use Sessions", "Make a New Identity…"]),
     ("settings-keyboard", ["Keyboard"]),
     ("remote-browser", ["Remote"]),
     ("onboarding", ["Agent Command"]),

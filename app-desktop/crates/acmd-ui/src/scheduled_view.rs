@@ -68,9 +68,9 @@ pub fn build_scheduled_view(state: &UiState) -> El {
     if wake_supported && let Some(wake) = state.app.snapshot.as_ref().and_then(|s| s.wake.as_ref())
     {
         let label = if wake.allowed {
-            "Wake: On".to_string()
+            "Wakes This Mac: On".to_string()
         } else {
-            "Wake: Off".to_string()
+            "Wakes This Mac: Off".to_string()
         };
         let next_on = !wake.allowed;
         topbar = topbar.child(sched_btn(
@@ -768,7 +768,7 @@ fn build_job_editor(state: &UiState, wake_supported: bool) -> El {
     if wake_supported {
         flags = flags.child(toggle_pill(
             "sched-flag-wake",
-            "Wake Mac",
+            "Wake This Mac",
             draft.wake,
             t,
             |ui: &mut UiState| {
@@ -841,7 +841,7 @@ fn build_job_editor(state: &UiState, wake_supported: bool) -> El {
 }
 
 /// A time from the daemon, to the minute: it's in the host's own time already.
-fn short_time(at: &str) -> String {
+pub fn short_time(at: &str) -> String {
     match (at.get(..10), at.get(10..11), at.get(11..16)) {
         (Some(day), Some("T"), Some(time)) => format!("{day} {time}"),
         _ => at.to_string(),

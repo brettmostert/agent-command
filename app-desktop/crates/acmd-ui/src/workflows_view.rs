@@ -340,6 +340,9 @@ pub fn build_confirm_dialog(state: &UiState, dlg: &ConfirmDialog) -> El {
         ConfirmDialog::RemoveHarness { prompt, .. } => {
             ("Remove Harness", prompt_body(prompt, t), "Remove", true)
         }
+        ConfirmDialog::Remote { act, prompt } => {
+            ("Remote", prompt_body(prompt, t), act.verb(), true)
+        }
         ConfirmDialog::DiscardJobEdits(_) => (
             "Unsaved Changes",
             prompt_body(

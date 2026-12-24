@@ -648,7 +648,7 @@ fn render_terminal_surface(
                     .hover(t.accent.alpha(0.36))
                     .cursor(Cursor::Pointer)
                     .on_press(move |ui: &mut UiState| {
-                        ui.toggle_remote_host_connection(&h_click, false);
+                        ui.connect_remote_host(&h_click);
                     })
                     .child(
                         text("Click to connect it")

@@ -77,6 +77,46 @@ pub fn folder_button(
     )
 }
 
+/// Asks for a PEM file on this machine: a cert or a key.
+pub fn choose_pem(
+    tx: &mut Tx,
+    title: &str,
+    typed: &str,
+    then: impl FnOnce(&mut UiState, String, &mut Tx) + 'static,
+) {
+    let options = FileDialogOptions {
+        title: title.to_string(),
+        directory: start(typed),
+        ..FileDialogOptions::default()
+    };
+    tx.open_file(options, move |ui: &mut UiState, answer, tx| {
+        ui.took_path(answer, |ui, path| then(ui, path, tx));
+    });
+}
+
+/// A button that asks for a machine's cert file.
+pub fn cert_button(
+    state: &UiState,
+    key: impl Into<String>,
+    typed: &str,
+    then: impl Fn(&mut UiState, String) + Clone + 'static,
+) -> El {
+    let typed = typed.to_string();
+    button(key, "Choose a cert file", "Choose a PEM file", state).on_press(
+        move |_: &mut UiState, tx: &mut Tx| {
+            let then = then.clone();
+            choose_pem(
+                tx,
+                "Choose a Cert (a PEM file)",
+                &typed,
+                move |ui, path, _| {
+                    then(ui, path);
+                },
+            );
+        },
+    )
+}
+
 /// A button that asks for a Markdown file on this machine.
 pub fn markdown_button(
     state: &UiState,

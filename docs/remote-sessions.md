@@ -65,7 +65,7 @@ Clients on other machines can only reach Hosting when it listens on all interfac
 
 Note the port (7433 unless it was taken: see [Ports](#ports)) and the host's name or IP address on the network, such as `studio-mac.local`. Then get the host's fingerprint, to give to the client:
 
-- **App:** Settings → Remote → Identity → **This Mac's fingerprint**, with Copy.
+- **App:** Settings → Remote → Identity → **Fingerprint**, with Copy.
 - **CLI:** `acmd remote identity`.
 
 ### 2. On the client: add the host
@@ -374,7 +374,7 @@ The CN is the name the other machine sees first, such as in a pending request. K
 
 The host role and the client role are set separately, so a Mac can show one cert as a host and another as a client:
 
-- **App:** Settings → Remote → Identity. **Choose your own…** next to Hosting cert or Client cert asks for the cert file, then its key. **Use acmd's identity** goes back.
+- **App:** Settings → Remote → Identity. **Choose Your Own…** next to Hosting cert or Client cert asks for the cert file, then its key. **Use acmd's** goes back.
 - **CLI:**
 
   ```sh
@@ -408,7 +408,7 @@ A new cert has a new fingerprint. After you change one, clients must pin the hos
 
 **What a client gets.** An authorized client gets the whole host (Direct Connect), in the app, with `acmd remote` and with `acmd --host`: every session, group, set and scheduled job, as the host has them. What it can do there is its scope (below); what belongs to the host's own machine (speech, waking, hooks, opening an editor) it never can. The Remote switch on a session doesn't limit any of this: it marks the session as shared. Approve only your own machines, and revoke a pairing you no longer trust (`acmd remote clients`, then `acmd remote revoke`).
 
-**What each client may do** is its scope, shown by `acmd remote clients` and changed with `acmd remote scope <client> read|act|admin` or in its menu under Settings → Remote: `read` lists and reads everything, follows changes, and reads screens, transcripts and what changed in a session's folder (its diffs); `act` also starts, attaches to and types into sessions, answers the Inbox, renames, archives and moves (what a newly approved client gets); `admin` also changes settings and Hosting, approves clients, purges, and sets what runs. Clients paired before scopes existed, and ones `config.toml` lists without a `scope`, are `admin`, so they keep what they could do. A call a client's scope doesn't allow fails with `permission_denied`, naming the command that raises it. But a client has full control of the Remote sessions it sees: it can type in them (including answering permission prompts), read their screens, transcripts and Inbox messages, rename them, finish and end them. It can also start new sessions on the host, including terminals, in any folder your account can reach, and list and make folders to do it. Each new one is Remote.
+**What each client may do** is its scope, shown by `acmd remote clients` and changed with `acmd remote scope <client> read|act|admin` or under it in Settings → Remote: `read` lists and reads everything, follows changes, and reads screens, transcripts and what changed in a session's folder (its diffs); `act` also starts, attaches to and types into sessions, answers the Inbox, renames, archives and moves (what a newly approved client gets); `admin` also changes settings and Hosting, approves clients, purges, and sets what runs. Clients paired before scopes existed, and ones `config.toml` lists without a `scope`, are `admin`, so they keep what they could do. A call a client's scope doesn't allow fails with `permission_denied`, naming the command that raises it. But a client has full control of the Remote sessions it sees: it can type in them (including answering permission prompts), read their screens, transcripts and Inbox messages, rename them, finish and end them. It can also start new sessions on the host, including terminals, in any folder your account can reach, and list and make folders to do it. Each new one is Remote.
 
 So authorizing a client is like giving it your account on the host. Only authorize machines you control, and check the fingerprint in a request matches the one the client shows before you approve it.
 
@@ -416,7 +416,7 @@ So authorizing a client is like giving it your account on the host. Only authori
 
 **Revoking a client.** Settings → Remote → Authorized clients → **Revoke…**, or `acmd remote revoke <name|fingerprint>`. Its connections are dropped at once, and it can't get back in. If it tries again, it leaves a new request, which you can deny. **Drop Connections** (`acmd remote drop <name|fingerprint>`) only drops its connections: it stays authorized and can reconnect.
 
-**Regenerating the identity.** If a Mac's key may have leaked, make a new identity: Settings → Remote → Identity → **Regenerate…**, or `acmd remote identity --regenerate`. Every host and client that trusts this Mac must then trust its new fingerprint. A cert of your own isn't changed by this: replace it with `acmd remote cert`.
+**Regenerating the identity.** If a Mac's key may have leaked, make a new identity: Settings → Remote → Identity → **Make a New Identity…**, or `acmd remote identity --regenerate`. Every host and client that trusts this Mac must then trust its new fingerprint. A cert of your own isn't changed by this: replace it with `acmd remote cert`.
 
 **Logs.** The daemon log, `~/.local/state/agent-command/daemon.log`, has a line, starting `remote:`, for each Hosting start and stop, each client that connects or disconnects (with its name, fingerprint and address), each unknown client's request, and each refused handshake. On a client, lines start `remote host <name>:`.
 

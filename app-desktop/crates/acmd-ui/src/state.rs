@@ -97,9 +97,9 @@ pub struct UiState {
     /// Each kind of harness's settings, as the daemon lists them.
     pub harness_specs: BTreeMap<String, Vec<acmd_wire::Setting>>,
     pub job_settings: SettingsEditor,
-    pub remote_host_name_edit: TextEdit,
-    pub remote_host_addr_edit: TextEdit,
-    pub remote_host_fp_edit: TextEdit,
+    pub remote_form: Option<crate::remote_settings::RemoteForm>,
+    /// The view a question or a small dialog is over.
+    pub overlay_under: ActiveOverlay,
     pub remote_browser_search_edit: TextEdit,
     pub shortcuts_search_edit: TextEdit,
     pub report_title_edit: TextEdit,
@@ -237,9 +237,8 @@ impl UiState {
             harness_form: None,
             harness_specs: BTreeMap::new(),
             job_settings: SettingsEditor::default(),
-            remote_host_name_edit: TextEdit::default(),
-            remote_host_addr_edit: TextEdit::default(),
-            remote_host_fp_edit: TextEdit::default(),
+            remote_form: None,
+            overlay_under: ActiveOverlay::None,
             remote_browser_search_edit: TextEdit::default(),
             shortcuts_search_edit: TextEdit::default(),
             report_title_edit: TextEdit::default(),
@@ -520,12 +519,10 @@ impl UiState {
             self.apply_theme(&orig, false);
         }
         self.pending_split_dir = None;
-        // These are asked over a view that's still there to go back to.
+        // A question or a small dialog goes back to the view it was asked over.
+        let under = std::mem::replace(&mut self.overlay_under, ActiveOverlay::None);
         self.app.overlay = match &self.app.overlay {
-            ActiveOverlay::Confirm(ConfirmDialog::RemoveHarness { .. }) => ActiveOverlay::Settings,
-            ActiveOverlay::Confirm(
-                ConfirmDialog::DeleteJob { .. } | ConfirmDialog::DiscardJobEdits(_),
-            ) => ActiveOverlay::Scheduled,
+            ActiveOverlay::Confirm(_) | ActiveOverlay::Move(_) => under,
             _ => ActiveOverlay::None,
         };
     }
@@ -641,7 +638,24 @@ impl UiState {
     /// auto-installs speech if enabled, and syncs tray, badge, and OS notifications.
     pub fn apply_snapshot(&mut self, snap: Snapshot) {
         let had_snapshot = self.app.snapshot.is_some();
+        let remote = |s: Option<&Snapshot>| {
+            s.map(|s| {
+                (
+                    s.remote.clone(),
+                    s.tailscale.clone(),
+                    s.remote_hosts.clone(),
+                )
+            })
+        };
+        let before = remote(self.app.snapshot.as_ref());
         self.app.apply_snapshot(snap);
+        // A client asked, connected or left: the lists aren't in the snapshot.
+        if before != remote(self.app.snapshot.as_ref())
+            && self.app.settings.section == SettingsSection::Remote
+            && matches!(self.app.overlay, ActiveOverlay::Settings)
+        {
+            self.refresh_remote_settings();
+        }
 
         if !had_snapshot
             && !self.demo_mode
@@ -724,6 +738,7 @@ impl UiState {
     pub fn open_settings(&mut self, section: SettingsSection) {
         self.app.settings.section = section;
         self.app.overlay = ActiveOverlay::Settings;
+        self.drop_settings_host();
         self.sync_settings_editors();
         self.refresh_settings();
         if section == SettingsSection::Remote {
@@ -734,9 +749,19 @@ impl UiState {
     /// Switches the active Settings sidebar section.
     pub fn select_settings_section(&mut self, section: SettingsSection) {
         self.app.settings.section = section;
+        if self.drop_settings_host() {
+            self.refresh_settings();
+        }
         if section == SettingsSection::Remote {
             self.refresh_remote_settings();
         }
+    }
+
+    /// Goes back to this machine's settings in a section that has only those.
+    /// True when it showed a Remote host's.
+    fn drop_settings_host(&mut self) -> bool {
+        let settings = &mut self.app.settings;
+        !settings.section.supports_remote_host() && settings.target_host.take().is_some()
     }
 
     /// Targets either this machine (`None`) or a connected Remote host (`Some(name)`).
@@ -1055,251 +1080,6 @@ impl UiState {
             && let Some(snap) = &mut self.app.snapshot
         {
             snap.dismissed = Some(Vec::new());
-        }
-    }
-
-    /// Loads Remote identity, pending pairing requests, authorized clients, and Tailscale peers.
-    pub fn refresh_remote_settings(&mut self) {
-        if self.demo_mode || rune::is_headless() {
-            return;
-        }
-        let Some(client) = self.daemon_client.clone() else {
-            return;
-        };
-        let Some(handle) = self.handle.clone() else {
-            return;
-        };
-        thread::spawn(move || {
-            let id: Option<RemoteIdentity> =
-                client.call("remote.identity", Some(&json!({})), None).ok();
-            let reqs: Vec<RemoteRequest> = client
-                .call("remote.requests", Some(&json!({})), None)
-                .unwrap_or_default();
-            let clients: Vec<RemoteClient> = client
-                .call("remote.clients", Some(&json!({})), None)
-                .unwrap_or_default();
-            let peers: Vec<TailscalePeer> = client
-                .call("remote.tailscale.peers", Some(&json!({})), None)
-                .unwrap_or_default();
-            handle.update(move |ui, _| {
-                if id.is_some() {
-                    ui.app.remote_settings.identity = id;
-                }
-                ui.app.remote_settings.pending_requests = reqs;
-                ui.app.remote_settings.authorized_clients = clients;
-                ui.app.remote_settings.tailscale_peers = peers;
-            });
-        });
-    }
-
-    /// Toggles Remote hosting via `remote.hosting`.
-    pub fn toggle_remote_hosting(&mut self) {
-        let cur = self
-            .app
-            .snapshot
-            .as_ref()
-            .and_then(|s| s.remote.as_ref())
-            .map_or(self.app.settings.values.host_enabled, |r| r.enabled);
-        let next = !cur;
-        self.send_daemon_op("remote.hosting", json!({ "enabled": next }));
-        if self.demo_mode {
-            self.app.settings.values.host_enabled = next;
-            if let Some(snap) = &mut self.app.snapshot
-                && let Some(rem) = &mut snap.remote
-            {
-                rem.enabled = next;
-            }
-        }
-    }
-
-    /// Approves a pending Remote client pairing request.
-    pub fn approve_remote_request(&mut self, id: &str) {
-        self.send_daemon_op("remote.approve", json!({ "id": id, "scope": "act" }));
-        if self.demo_mode
-            && let Some(idx) = self
-                .app
-                .remote_settings
-                .pending_requests
-                .iter()
-                .position(|r| r.id == id)
-        {
-            let req = self.app.remote_settings.pending_requests.remove(idx);
-            self.app
-                .remote_settings
-                .authorized_clients
-                .push(RemoteClient {
-                    name: req.common_name.unwrap_or(req.addr),
-                    fingerprint: req.fingerprint,
-                    scope: Some("act".to_string()),
-                    ..RemoteClient::default()
-                });
-        }
-    }
-
-    /// Denies a pending Remote client pairing request.
-    pub fn deny_remote_request(&mut self, id: &str) {
-        self.send_daemon_op("remote.deny", json!({ "id": id }));
-        if self.demo_mode {
-            self.app
-                .remote_settings
-                .pending_requests
-                .retain(|r| r.id != id);
-        }
-    }
-
-    /// Cycles the authorization scope (`read` / `act` / `admin`) for a Remote client.
-    pub fn set_remote_client_scope(&mut self, fingerprint: &str, scope: &str) {
-        self.send_daemon_op(
-            "remote.scope",
-            json!({ "client": fingerprint, "scope": scope }),
-        );
-        if self.demo_mode
-            && let Some(c) = self
-                .app
-                .remote_settings
-                .authorized_clients
-                .iter_mut()
-                .find(|c| c.fingerprint == fingerprint)
-        {
-            c.scope = Some(scope.to_string());
-        } else {
-            self.refresh_remote_settings();
-        }
-    }
-
-    /// Revokes an authorized Remote client certificate.
-    pub fn revoke_remote_client(&mut self, fingerprint: &str) {
-        self.send_daemon_op("remote.revoke", json!({ "client": fingerprint }));
-        if self.demo_mode {
-            self.app
-                .remote_settings
-                .authorized_clients
-                .retain(|c| c.fingerprint != fingerprint);
-        } else {
-            self.refresh_remote_settings();
-        }
-    }
-
-    /// Enables or disables Tailscale integration (without logging out).
-    pub fn toggle_tailscale(&mut self) {
-        let enabled = self
-            .app
-            .snapshot
-            .as_ref()
-            .and_then(|s| s.tailscale.as_ref())
-            .is_some_and(|t| t.enabled);
-        self.send_daemon_op("remote.tailscale.enable", json!({ "enabled": !enabled }));
-        if self.demo_mode
-            && let Some(snap) = &mut self.app.snapshot
-            && let Some(ts) = &mut snap.tailscale
-        {
-            ts.enabled = !enabled;
-            ts.state = if ts.enabled {
-                "Running".to_string()
-            } else {
-                "Stopped".to_string()
-            };
-        } else {
-            self.refresh_remote_settings();
-        }
-    }
-
-    /// Signs out of Tailscale explicitly.
-    pub fn logout_tailscale(&mut self) {
-        self.send_daemon_op("remote.tailscale.logout", json!({}));
-        self.refresh_remote_settings();
-    }
-
-    /// Refreshes Tailscale peer discovery.
-    pub fn refresh_tailscale_peers(&mut self) {
-        self.refresh_remote_settings();
-        self.toast = Some("Refreshed Tailscale peers".to_string());
-    }
-
-    /// Adds a discovered Tailscale peer as a Known Remote Host (`peer` = peer's Tailscale name).
-    pub fn add_tailscale_peer(&mut self, peer_name: &str, alias: &str) {
-        let mut payload = json!({ "peer": peer_name });
-        if !alias.trim().is_empty() && alias != peer_name {
-            payload["name"] = json!(alias.trim());
-        }
-        self.send_daemon_op("remote.tailscale.add", payload);
-        if self.demo_mode
-            && let Some(p) = self
-                .app
-                .remote_settings
-                .tailscale_peers
-                .iter_mut()
-                .find(|p| p.name == peer_name || p.machine == peer_name)
-        {
-            p.known = Some(alias.to_string());
-        } else {
-            self.refresh_remote_settings();
-        }
-    }
-
-    /// Submits the inline Add Remote Host form (requires name, address, and fingerprint).
-    pub fn submit_add_remote_host(&mut self) {
-        let name = self.remote_host_name_edit.text.trim().to_string();
-        let addr = self.remote_host_addr_edit.text.trim().to_string();
-        let fp = self.remote_host_fp_edit.text.trim().to_string();
-        if name.is_empty() || addr.is_empty() || fp.is_empty() {
-            self.toast = Some("Enter host name, address, and certificate fingerprint".to_string());
-            return;
-        }
-        self.send_daemon_op(
-            "remote.hosts.add",
-            json!({ "name": name, "address": addr, "fingerprint": fp }),
-        );
-        if self.demo_mode
-            && let Some(snap) = &mut self.app.snapshot
-        {
-            snap.remote_hosts
-                .get_or_insert_with(Vec::new)
-                .push(RemoteHost {
-                    name,
-                    address: addr,
-                    fingerprint: fp,
-                    state: "connecting".to_string(),
-                    ..RemoteHost::default()
-                });
-        } else {
-            self.refresh_remote_settings();
-        }
-        self.remote_host_name_edit = TextEdit::default();
-        self.remote_host_addr_edit = TextEdit::default();
-        self.remote_host_fp_edit = TextEdit::default();
-        self.app.remote_settings.show_add_host = false;
-    }
-
-    /// Connects or disconnects a Known Remote Host.
-    pub fn toggle_remote_host_connection(&mut self, host: &str, currently_connected: bool) {
-        let op = if currently_connected {
-            "remote.hosts.disconnect"
-        } else {
-            "remote.hosts.connect"
-        };
-        self.send_daemon_op(op, json!({ "host": host }));
-        if self.demo_mode
-            && let Some(snap) = &mut self.app.snapshot
-            && let Some(hosts) = &mut snap.remote_hosts
-            && let Some(h) = hosts.iter_mut().find(|h| h.name == host)
-        {
-            h.state = if currently_connected {
-                "disconnected".to_string()
-            } else {
-                "connected".to_string()
-            };
-        }
-    }
-
-    /// Removes a Known Remote Host.
-    pub fn remove_remote_host(&mut self, host: &str) {
-        self.send_daemon_op("remote.hosts.remove", json!({ "host": host }));
-        if self.demo_mode
-            && let Some(snap) = &mut self.app.snapshot
-            && let Some(hosts) = &mut snap.remote_hosts
-        {
-            hosts.retain(|h| h.name != host);
         }
     }
 
@@ -2625,7 +2405,19 @@ impl UiState {
         if let ConfirmDialog::UnarchiveAs(back) = &dlg {
             self.rename_edit = TextEdit::new(back.name.as_deref().unwrap_or_default());
         }
-        self.app.overlay = ActiveOverlay::Confirm(dlg);
+        self.show_over(ActiveOverlay::Confirm(dlg));
+    }
+
+    /// Shows a question or a small dialog. Closing it goes back to the view
+    /// it's over, if there's one.
+    pub fn show_over(&mut self, dialog: ActiveOverlay) {
+        let under = std::mem::replace(&mut self.app.overlay, dialog);
+        if matches!(
+            under,
+            ActiveOverlay::Inbox | ActiveOverlay::Settings | ActiveOverlay::Scheduled
+        ) {
+            self.overlay_under = under;
+        }
     }
 
     /// Asks before archiving a workspace with its groups and sessions.
@@ -2746,11 +2538,10 @@ impl UiState {
                     self.harness_form = None;
                 }
             }
+            ConfirmDialog::Remote { act, .. } => self.do_remote_act(act),
             ConfirmDialog::DiscardJobEdits(step) => self.leave_job(step),
             ConfirmDialog::DeleteJob { id, .. } => {
                 self.delete_scheduled_job(&id);
-                self.app.overlay = ActiveOverlay::Scheduled;
-                return;
             }
         }
         self.close_overlay();
@@ -4393,7 +4184,8 @@ impl UiState {
             });
             snap.tailscale = Some(TailscaleStatus {
                 enabled: true,
-                state: "Running".to_string(),
+                state: "running".to_string(),
+                name: Some("acmd-mac-studio".to_string()),
                 dns_name: Some("mac-studio.tail1234.ts.net".to_string()),
                 tailnet: Some("tail1234.ts.net".to_string()),
                 ..TailscaleStatus::default()
@@ -4417,7 +4209,8 @@ impl UiState {
                 RemoteHost {
                     name: "gpu-runner".to_string(),
                     address: "gpu-runner.tail1234.ts.net:7433".to_string(),
-                    state: "disconnected".to_string(),
+                    state: "unreachable".to_string(),
+                    error: Some("no route to host".to_string()),
                     sessions: 0,
                     ..RemoteHost::default()
                 },
@@ -4708,10 +4501,7 @@ mod tests {
 
         ui.open_settings(SettingsSection::Remote);
         assert_eq!(ui.app.overlay, ActiveOverlay::Settings);
-        assert_eq!(ui.app.remote_settings.pending_count(), 1);
-        ui.approve_remote_request("req-1");
-        assert_eq!(ui.app.remote_settings.pending_count(), 0);
-        assert_eq!(ui.app.remote_settings.authorized_clients.len(), 2);
+        assert_eq!(ui.app.remote_settings.pending_requests.len(), 1);
 
         ui.open_remote_browser(Some("linux-dev".to_string()));
         assert_eq!(ui.app.overlay, ActiveOverlay::RemoteBrowser);
