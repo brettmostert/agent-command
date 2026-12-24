@@ -1,7 +1,7 @@
 //! Scheduled's keys. They work on the list of jobs; a field being typed in
 //! keeps its own.
 
-use acmd_core::{ConfirmDialog, KeyAction, KeySection};
+use acmd_core::{ActiveOverlay, ConfirmDialog, KeyAction, KeySection};
 use rune::{Key, KeyEvent, Tx};
 
 use crate::overlays::OVERLAY_FOCUS;
@@ -36,8 +36,10 @@ pub fn key(ui: &mut UiState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         (Some(KeyAction::ListUp), _) => ui.step_scheduled_job(-1),
         (Some(KeyAction::ListDown), _) => ui.step_scheduled_job(1),
         (Some(KeyAction::ScheduledNewJob), _) => {
-            ui.start_new_scheduled_job();
-            tx.focus("sched-name-input", false);
+            ui.go_to_job(acmd_core::JobStep::New);
+            if matches!(ui.app.overlay, ActiveOverlay::Scheduled) {
+                tx.focus("sched-name-input", false);
+            }
         }
         (Some(KeyAction::ScheduledEditJob | KeyAction::ListOpen | KeyAction::Rename), Some(_)) => {
             tx.focus("sched-name-input", false)

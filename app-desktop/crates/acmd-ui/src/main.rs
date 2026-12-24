@@ -5,8 +5,14 @@ mod changes_view;
 mod choosers;
 mod context_menu;
 mod entity_form;
+mod fanout;
+#[cfg(test)]
+mod form_tests;
+mod harness_form;
+mod harness_settings;
 mod inbox_keys;
 mod inbox_view;
+mod job_form;
 mod keys;
 mod markdown_view;
 mod marks;
@@ -142,6 +148,8 @@ fn view(state: &UiState, cx: &mut Cx<UiState>) -> El {
             .context_menu
             .as_ref()
             .is_some_and(|m| m.target.in_changes());
+    // A modal hears every click, so a menu over it is part of it.
+    let menu_elsewhere = menu_elsewhere || matches!(state.app.overlay, ActiveOverlay::Scheduled);
     if !menu_elsewhere && let Some(menu) = build_context_menu(state, window) {
         root = root.child(menu);
     }
@@ -271,8 +279,13 @@ fn handle_key_preview(ui: &mut UiState, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 return true;
             }
         }
+        ActiveOverlay::FanOut if (ev.mods.cmd || ev.mods.ctrl) && matches!(ev.key, Key::Enter) => {
+            ui.submit_fanout();
+            return true;
+        }
         ActiveOverlay::Transcript
         | ActiveOverlay::FanOut
+        | ActiveOverlay::FanOutPrompt(_)
         | ActiveOverlay::ResumeBrowser
         | ActiveOverlay::RemoteBrowser
         | ActiveOverlay::Onboarding => {
@@ -430,7 +443,22 @@ fn seed_new_session_scene(ui: &mut UiState) {
 
 fn seed_fanout_scene(ui: &mut UiState) {
     ui.seed_demo_state();
-    ui.open_fanout_modal();
+    ui.open_new_fanout();
+    ui.fanout_form.prompt =
+        rune::TextEdit::new("Fix the flaky login test, and say what was wrong.");
+    if let Some(r) = ui.fanout_form.rows.first_mut() {
+        r.open = true;
+    }
+}
+
+/// Settings → Harnesses, with a harness's form open.
+fn seed_harness_scene(ui: &mut UiState) {
+    ui.seed_demo_state();
+    ui.open_settings(SettingsSection::Harnesses);
+    ui.open_edit_harness("claude");
+    if let Some(form) = &mut ui.harness_form {
+        form.folder = rune::TextEdit::new("~/.claude-work");
+    }
 }
 
 fn seed_settings_scene(ui: &mut UiState) {
@@ -560,6 +588,7 @@ static SCENES: &[SceneEntry] = &[
     ("transcript", seed_transcript_scene),
     ("scheduled", seed_scheduled_scene),
     ("fanout", seed_fanout_scene),
+    ("harness", seed_harness_scene),
     ("new-session", seed_new_session_scene),
     ("settings", seed_settings_scene),
     ("settings-remote", seed_settings_remote_scene),

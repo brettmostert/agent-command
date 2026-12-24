@@ -1,6 +1,7 @@
 //! The command palette: commands first, then places to go, then places to move
 //! things to. What it offers depends on what's selected and shown.
 
+use crate::fanout::can_fan_out_again;
 use crate::moves::{MoveTo, Picked, can_move, destinations, ordered_workspaces, session_title};
 use crate::sidebar::{entity_key, needs_you_ids};
 use acmd_wire::{Group, Session, Snapshot, Workspace};
@@ -56,6 +57,11 @@ pub enum PaletteCommand {
     OpenResume,
     OpenTakeOver,
     OpenFanOut,
+    /// One prompt to sessions that are there already.
+    FanOutSessions(Vec<String>),
+    /// More runs of a fan-out, by its group's key.
+    FanOutAgain(String),
+    ShowFanOutPrompt(String),
     // What's picked
     Rename(Picked),
     Archive(Picked),
@@ -499,6 +505,16 @@ fn marked_commands(e: &mut Entries<'_>, ctx: &PaletteContext<'_>) {
             C::OpenMove(picked.clone()),
         );
     }
+    if picked.sessions.len() > 1 {
+        let ids = &picked.sessions;
+        e.command(
+            &what,
+            format!("Fan out {} marked sessions…", ids.len()),
+            Some(KeyAction::NewFanOut),
+            "prompt send same compare parallel",
+            C::FanOutSessions(ids.clone()),
+        );
+    }
     remote_command(e, &what, &sessions);
     mute_command(e, ctx, &what, "", picked);
 }
@@ -597,6 +613,24 @@ fn group_commands(e: &mut Entries<'_>, ctx: &PaletteContext<'_>, group: Option<&
             None,
             "start group here",
             C::NewSessionInGroup(key.clone()),
+        );
+    }
+    if can_fan_out_again(g) {
+        e.command(
+            SECTION,
+            format!("Fan out {name} to another harness…"),
+            None,
+            "run prompt again add compare",
+            C::FanOutAgain(key.clone()),
+        );
+    }
+    if g.fanout.is_some() {
+        e.command(
+            SECTION,
+            format!("Show {name}'s prompt…"),
+            None,
+            "fan-out read copy",
+            C::ShowFanOutPrompt(key.clone()),
         );
     }
     if g.kind != "schedule" {
@@ -703,14 +737,9 @@ fn new_commands(e: &mut Entries<'_>, ctx: &PaletteContext<'_>) {
         .flat_map(|s| s.harnesses.iter().flatten())
         .filter(|h| h.installed && h.kind != "terminal")
     {
-        let title = if h.title.is_empty() {
-            &h.name
-        } else {
-            &h.title
-        };
         e.command(
             SECTION,
-            format!("New {title} session"),
+            format!("New {} session", h.name),
             None,
             "start agent",
             C::NewSession {
@@ -1527,6 +1556,39 @@ mod tests {
         assert!(all.contains(&"Edit Archive tools…".to_string()));
         assert!(all.contains(&"Move Archive tools to Backend".to_string()));
         assert!(!all.contains(&"Edit Backend…".to_string()));
+    }
+
+    #[test]
+    fn fan_outs_and_harnesses_go_by_their_own_names() {
+        let mut snap = places();
+        snap.harnesses = Some(vec![acmd_wire::Harness {
+            id: "h1".to_string(),
+            name: "Work".to_string(),
+            // The product's name, not the harness's.
+            title: "Claude".to_string(),
+            kind: "claude".to_string(),
+            installed: true,
+            ..Default::default()
+        }]);
+        snap.groups.push(Group {
+            id: "fan".to_string(),
+            name: "Compare".to_string(),
+            kind: "fanout".to_string(),
+            fanout: Some(acmd_wire::FanOut::default()),
+            ..Group::default()
+        });
+        let mut ctx = PaletteContext {
+            snapshot: Some(&snap),
+            targets: Picked::from_cursor_ids(["s2", "s3"]),
+            ..Default::default()
+        };
+        let all = titles(&ctx, "", None);
+        assert!(all.contains(&"New Work session".to_string()));
+        assert!(all.contains(&"Fan out 2 marked sessions…".to_string()));
+        ctx.targets = Picked::group("fan");
+        let all = titles(&ctx, "", None);
+        assert!(all.contains(&"Fan out Compare to another harness…".to_string()));
+        assert!(all.contains(&"Show Compare's prompt…".to_string()));
     }
 
     #[test]

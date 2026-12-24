@@ -1,65 +1,11 @@
-//! Agent workflow models: Fan-out, Resume Browser,
+//! Agent workflow models: Resume Browser,
 //! Take Over, Rename, and Archive/Purge confirmation dialogs.
 
-use std::collections::BTreeSet;
-
-use acmd_wire::{FanOutNewRequest, FanOutRun, Session, Snapshot};
+use acmd_wire::{Session, Snapshot};
 
 use crate::archive::Prompt;
 use crate::moves::{MoveTo, Picked};
 use crate::unarchive::Unarchive;
-
-/// Fan-out workflow state (New Fan-out, Add Another Harness, or Show Prompt).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct FanOutDraft {
-    pub name: String,
-    pub prompt: String,
-    pub dir: String,
-    pub workspace_id: Option<String>,
-    pub group_id: Option<String>,
-    pub worktree: bool,
-    /// Selected harness IDs to fan out across.
-    pub selected_harnesses: BTreeSet<String>,
-    /// Optional existing fan-out group ID when fanning out to another harness.
-    pub existing_group_id: Option<String>,
-    /// Marked session IDs when fanning out from N marked sessions.
-    pub marked_sessions: Vec<String>,
-    pub markdown_preview: bool,
-}
-
-impl FanOutDraft {
-    /// Toggles inclusion of `harness_id` in this fan-out run.
-    pub fn toggle_harness(&mut self, harness_id: &str) {
-        if !self.selected_harnesses.remove(harness_id) {
-            self.selected_harnesses.insert(harness_id.to_string());
-        }
-    }
-
-    /// Builds a wire [`FanOutNewRequest`] for `fanout.new`.
-    #[must_use]
-    pub fn to_new_request(&self) -> FanOutNewRequest {
-        let runs: Vec<FanOutRun> = self
-            .selected_harnesses
-            .iter()
-            .map(|id| FanOutRun {
-                harness_id: Some(id.clone()),
-                ..FanOutRun::default()
-            })
-            .collect();
-
-        FanOutNewRequest {
-            name: (!self.name.trim().is_empty()).then(|| self.name.trim().to_string()),
-            prompt: self.prompt.clone(),
-            dir: (!self.dir.trim().is_empty()).then(|| self.dir.trim().to_string()),
-            workspace_id: self.workspace_id.clone(),
-            group_id: self.group_id.clone(),
-            worktree: Some(self.worktree),
-            runs: (!runs.is_empty()).then_some(runs),
-            sessions: (!self.marked_sessions.is_empty()).then(|| self.marked_sessions.clone()),
-            ..FanOutNewRequest::default()
-        }
-    }
-}
 
 /// Resume Browser state (cross-host session search, live-agent warning, raw UUID lookup).
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -214,6 +160,12 @@ pub enum ConfirmDialog {
         id: String,
         name: String,
     },
+    /// Leaves a job whose edits aren't saved.
+    DiscardJobEdits(crate::JobStep),
+    RemoveHarness {
+        id: String,
+        prompt: Prompt,
+    },
 }
 
 #[cfg(test)]
@@ -221,20 +173,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fanout_and_resume_browser_produce_wire_requests_and_live_warnings() {
-        let mut fan = FanOutDraft {
-            name: "Compare Fixes".to_string(),
-            prompt: "Fix the race condition".to_string(),
-            dir: "/repo".to_string(),
-            worktree: true,
-            ..FanOutDraft::default()
-        };
-        fan.toggle_harness("claude");
-        fan.toggle_harness("codex");
-        let req = fan.to_new_request();
-        assert_eq!(req.runs.as_ref().map(Vec::len), Some(2));
-        assert_eq!(req.worktree, Some(true));
-
+    fn the_resume_browser_warns_about_live_agents() {
         let snap = Snapshot {
             sessions: vec![
                 Session {

@@ -1,217 +1,10 @@
-//! Agent workflow modals: Harness Picker + Remote Folder Chooser, Fan-out,
-//! Resume Browser (with live-agent warning & raw UUID), Take Over, Rename, and Archive/Purge.
+//! Agent workflow modals: Resume Browser (with live-agent warning & raw UUID), Take Over, Rename, and Archive/Purge.
 
 use acmd_core::{ConfirmDialog, filter_resumable_sessions};
 use rune::tok::{Family, TextStyle};
 use rune::{Cursor, El, ScrollSpec, col, el, row, spacer, text, text_input};
 
-use crate::markdown_view::{markdown_toolbar, render_markdown};
 use crate::state::UiState;
-
-/// Builds the Fan-out modal (multi-harness selection + shared Markdown prompt editor).
-#[must_use]
-pub fn build_fanout_modal(state: &UiState) -> El {
-    let t = state.ui_theme;
-    let draft = &state.app.fanout;
-    let harnesses = state
-        .app
-        .snapshot
-        .as_ref()
-        .and_then(|s| s.harnesses.as_deref())
-        .unwrap_or(&[]);
-
-    let name_input = text_input(&state.fanout_name_edit, TextStyle::new(12.5, 500.0))
-        .key("fo-name-input")
-        .label("Fan-out group name")
-        .w_full()
-        .single_line()
-        .placeholder("Fan-out title (optional)", t.text_muted)
-        .color(t.text_primary)
-        .caret(t.accent, t.selected)
-        .on_edit(|ui: &mut UiState| &mut ui.fanout_name_edit)
-        .on_input_change(|ui: &mut UiState, _| {
-            ui.app.fanout.name = ui.fanout_name_edit.text.clone();
-        });
-
-    let mut har_row = row().w_full().flex_wrap().gap(6.0);
-    if harnesses.is_empty() {
-        for (id, lbl) in [("claude", "Claude"), ("codex", "Codex")] {
-            let on = draft.selected_harnesses.contains(id);
-            har_row = har_row.child(pill(
-                if id == "claude" {
-                    "fo-har-claude"
-                } else {
-                    "fo-har-codex"
-                },
-                lbl,
-                on,
-                t,
-                move |ui: &mut UiState| ui.app.fanout.toggle_harness(id),
-            ));
-        }
-    } else {
-        for (idx, h) in harnesses.iter().enumerate() {
-            if h.kind == "terminal" {
-                continue;
-            }
-            let hid = h.id.clone();
-            let on = draft.selected_harnesses.contains(&hid);
-            let title = if h.title.is_empty() {
-                h.name.clone()
-            } else {
-                h.title.clone()
-            };
-            har_row = har_row.child(
-                el().key(format!("fo-har-{idx}"))
-                    .role("button")
-                    .label(title.clone())
-                    .px(8.0)
-                    .py(4.0)
-                    .radius(5.0)
-                    .fill(if on { t.accent.alpha(0.24) } else { t.surface })
-                    .hover(t.hover)
-                    .cursor(Cursor::Pointer)
-                    .on_press(move |ui: &mut UiState| ui.app.fanout.toggle_harness(&hid))
-                    .child(
-                        text(if on { format!("✓ {title}") } else { title })
-                            .font(TextStyle::new(11.0, 550.0))
-                            .color(if on { t.text_primary } else { t.text_secondary }),
-                    ),
-            );
-        }
-    }
-
-    let toolbar = markdown_toolbar::<UiState>(
-        "fanout",
-        draft.markdown_preview,
-        t,
-        |ui, fmt| ui.format_fanout_prompt(fmt),
-        |ui| ui.app.fanout.markdown_preview = !ui.app.fanout.markdown_preview,
-    );
-
-    let prompt_box = if draft.markdown_preview {
-        el().w_full()
-            .min_h(120.0)
-            .padding(10.0)
-            .radius(6.0)
-            .fill(t.window_bg)
-            .border(1.0, t.border_subtle)
-            .child(render_markdown(&draft.prompt, t))
-    } else {
-        let inp = text_input(
-            &state.fanout_prompt_edit,
-            TextStyle::new(12.0, 400.0).family(Family::Mono),
-        )
-        .key("fo-prompt-input")
-        .label("Fan-out prompt")
-        .w_full()
-        .min_h(120.0)
-        .return_inserts_newline(true)
-        .placeholder(
-            "Shared prompt sent to every selected harness…",
-            t.text_muted,
-        )
-        .color(t.text_primary)
-        .caret(t.accent, t.selected)
-        .on_edit(|ui: &mut UiState| &mut ui.fanout_prompt_edit)
-        .on_input_change(|ui: &mut UiState, _| {
-            ui.app.fanout.prompt = ui.fanout_prompt_edit.text.clone();
-        });
-        el().w_full()
-            .px(10.0)
-            .py(8.0)
-            .radius(6.0)
-            .fill(t.window_bg)
-            .border(1.0, t.border)
-            .child(inp)
-    };
-
-    let dir_input = text_input(
-        &state.fanout_dir_edit,
-        TextStyle::new(11.5, 450.0).family(Family::Mono),
-    )
-    .key("fo-dir-input")
-    .label("Fan-out folder")
-    .w_full()
-    .single_line()
-    .placeholder("/path/to/repository", t.text_muted)
-    .color(t.text_primary)
-    .caret(t.accent, t.selected)
-    .on_edit(|ui: &mut UiState| &mut ui.fanout_dir_edit)
-    .on_input_change(|ui: &mut UiState, _| {
-        ui.app.fanout.dir = ui.fanout_dir_edit.text.clone();
-    });
-
-    let body = col()
-        .w_full()
-        .padding(14.0)
-        .gap(10.0)
-        .child(section_label("Title", t))
-        .child(
-            el().w_full()
-                .px(9.0)
-                .py(6.0)
-                .radius(6.0)
-                .fill(t.window_bg)
-                .border(1.0, t.border)
-                .child(name_input),
-        )
-        .child(section_label("Folder", t))
-        .child(
-            el().w_full()
-                .px(9.0)
-                .py(6.0)
-                .radius(6.0)
-                .fill(t.window_bg)
-                .border(1.0, t.border)
-                .child(dir_input),
-        )
-        .child(section_label("Harnesses", t))
-        .child(har_row)
-        .child(section_label("Prompt", t))
-        .child(toolbar)
-        .child(prompt_box)
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .gap(8.0)
-                .child(pill(
-                    "fo-worktree",
-                    if draft.worktree {
-                        "✓ Separate worktrees"
-                    } else {
-                        "Separate worktrees"
-                    },
-                    draft.worktree,
-                    t,
-                    |ui: &mut UiState| ui.app.fanout.worktree = !ui.app.fanout.worktree,
-                ))
-                .child(spacer())
-                .child(pill("fo-cancel", "Cancel", false, t, |ui: &mut UiState| {
-                    ui.close_overlay()
-                }))
-                .child(
-                    el().key("fo-launch")
-                        .role("button")
-                        .label("Launch Fan-out")
-                        .px(12.0)
-                        .py(5.0)
-                        .radius(6.0)
-                        .fill(t.accent.alpha(0.28))
-                        .hover(t.accent.alpha(0.40))
-                        .cursor(Cursor::Pointer)
-                        .on_press(|ui: &mut UiState| ui.submit_fanout())
-                        .child(
-                            text("Launch Fan-out")
-                                .font(TextStyle::new(11.5, 650.0))
-                                .color(t.text_primary),
-                        ),
-                ),
-        );
-
-    modal_shell("fanout-overlay", "New Fan-out", 600.0, t, body)
-}
 
 /// Builds the cross-host Resume Browser modal (search, live-agent warning, raw UUID, Take Over).
 #[must_use]
@@ -544,6 +337,21 @@ pub fn build_confirm_dialog(state: &UiState, dlg: &ConfirmDialog) -> El {
             "Resume Anyway",
             true,
         ),
+        ConfirmDialog::RemoveHarness { prompt, .. } => {
+            ("Remove Harness", prompt_body(prompt, t), "Remove", true)
+        }
+        ConfirmDialog::DiscardJobEdits(_) => (
+            "Unsaved Changes",
+            prompt_body(
+                &acmd_core::Prompt {
+                    title: "This job has changes you haven't saved".to_string(),
+                    note: "Going to another job loses them.".to_string(),
+                },
+                t,
+            ),
+            "Discard",
+            true,
+        ),
         ConfirmDialog::DeleteJob { name, .. } => (
             "Delete Scheduled Job",
             text(format!(
@@ -628,7 +436,7 @@ pub fn modal_shell(
         .key(format!("{key}-card"))
         .role("dialog")
         .label(title)
-        .w(width)
+        .w_full()
         .radius(10.0)
         .fill(t.sidebar_bg)
         .border(1.0, t.border)
@@ -656,10 +464,16 @@ pub fn modal_shell(
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .fill(t.scrim)
         .pt(56.0)
+        .px(10.0)
         .items_start()
         .justify_center()
         .on_press(|ui: &mut UiState| ui.close_overlay())
-        .child(el().on_press(|_ui: &mut UiState| {}).child(card))
+        .child(
+            el().w_full()
+                .max_w(width)
+                .on_press(|_ui: &mut UiState| {})
+                .child(card),
+        )
 }
 
 pub fn section_label(lbl: &'static str, t: crate::theme::UiTheme) -> El {

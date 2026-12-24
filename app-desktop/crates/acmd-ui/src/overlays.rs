@@ -1,9 +1,11 @@
 //! Centered modal overlays: Command Palette, Theme Picker, Full-Window Inbox, and Reply Popup.
 
-use acmd_core::{ActiveOverlay, ConfirmDialog, PaletteCommand, PaletteSection};
+use acmd_core::{ActiveOverlay, ConfirmDialog, FanOutMode, PaletteCommand, PaletteSection};
 use rune::tok::{Family, TextStyle};
 use rune::{Cursor, El, ScrollSpec, col, el, row, spacer, text, text_input};
 
+use crate::context_menu::build_context_menu;
+use crate::fanout::{build_fanout_modal, build_fanout_prompt};
 use crate::inbox_view::build_inbox_view;
 use crate::marks::session_mark;
 use crate::remote_browser_view::build_remote_browser_view;
@@ -13,7 +15,7 @@ use crate::settings_view::build_settings_view;
 use crate::state::UiState;
 use crate::transcript_view::build_transcript_view;
 use crate::upkeep_views::{build_onboarding_modal, build_release_notes_modal, build_report_modal};
-use crate::workflows_view::{build_confirm_dialog, build_fanout_modal, build_resume_browser};
+use crate::workflows_view::{build_confirm_dialog, build_resume_browser};
 
 /// Builds the currently active modal overlay (if any), pinned full-bleed over the window.
 #[must_use]
@@ -30,11 +32,15 @@ pub fn build_overlay(state: &UiState, window: (f32, f32)) -> Option<El> {
             | ActiveOverlay::TakeOver(_)
             | ActiveOverlay::UnarchiveInto(_)
             | ActiveOverlay::Confirm(ConfirmDialog::UnarchiveAs(_))
-            | ActiveOverlay::FanOut
             | ActiveOverlay::ResumeBrowser
             | ActiveOverlay::Report
             | ActiveOverlay::Confirm(ConfirmDialog::RenameSessions { .. })
     );
+    // With a prompt that's already written, there's nothing to type.
+    let types_first = types_first
+        || matches!(state.app.overlay, ActiveOverlay::FanOut)
+            && !matches!(state.app.fanout.mode, FanOutMode::Add(_))
+            && !state.app.fanout.markdown_preview;
     let overlay = if types_first {
         overlay
     } else {
@@ -50,7 +56,10 @@ pub fn build_overlay(state: &UiState, window: (f32, f32)) -> Option<El> {
     if matches!(state.app.overlay, ActiveOverlay::Inbox) {
         return Some(overlay);
     }
-    Some(as_modal(overlay))
+    let menu = matches!(state.app.overlay, ActiveOverlay::Scheduled)
+        .then(|| build_context_menu(state, window))
+        .flatten();
+    Some(as_modal(overlay.children(menu)))
 }
 
 /// Keeps the keyboard inside an overlay. The window's own key handler hears
@@ -84,6 +93,7 @@ fn overlay_content(state: &UiState, window: (f32, f32)) -> Option<El> {
         }
         ActiveOverlay::Move(dialog) => Some(crate::move_dialog::build_move_dialog(state, dialog)),
         ActiveOverlay::FanOut => Some(build_fanout_modal(state)),
+        ActiveOverlay::FanOutPrompt(key) => Some(build_fanout_prompt(state, key)),
         ActiveOverlay::ResumeBrowser => Some(build_resume_browser(state)),
         ActiveOverlay::Settings => Some(build_settings_view(state)),
         ActiveOverlay::RemoteBrowser => Some(build_remote_browser_view(state)),

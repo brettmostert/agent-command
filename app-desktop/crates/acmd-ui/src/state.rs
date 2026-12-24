@@ -1,7 +1,7 @@
 //! Top-level UI state, shortcut dispatch, daemon actions, attention flows,
 //! Changes/Transcript/Scheduled/Workflow controllers, and demo seeding.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -33,6 +33,9 @@ use serde_json::json;
 
 use crate::context_menu::{ContextMenuState, ContextMenuTarget};
 use crate::entity_form::{CrudModal, LinkEdit};
+use crate::fanout::FanOutForm;
+use crate::harness_form::HarnessForm;
+use crate::harness_settings::SettingsEditor;
 use crate::markdown_view::{MarkdownFormat, apply_markdown_format};
 use crate::platform_bridge::DesktopBridge;
 use crate::popup::PopupWindow;
@@ -80,9 +83,7 @@ pub struct UiState {
     pub picker_branch_edit: TextEdit,
     pub picker_group_edit: TextEdit,
     pub picker_mkdir_edit: TextEdit,
-    pub fanout_name_edit: TextEdit,
-    pub fanout_dir_edit: TextEdit,
-    pub fanout_prompt_edit: TextEdit,
+    pub fanout_form: FanOutForm,
     pub resume_search_edit: TextEdit,
     pub resume_uuid_edit: TextEdit,
     pub rename_edit: TextEdit,
@@ -92,13 +93,10 @@ pub struct UiState {
     pub settings_host_listen_edit: TextEdit,
     pub settings_host_port_edit: TextEdit,
     pub settings_web_port_edit: TextEdit,
-    pub harness_name_edit: TextEdit,
-    pub harness_cmd_edit: TextEdit,
-    pub harness_args_edit: TextEdit,
-    pub harness_config_edit: TextEdit,
-    pub harness_kind: String,
-    pub editing_harness_id: Option<String>,
-    pub harness_form_open: bool,
+    pub harness_form: Option<HarnessForm>,
+    /// Each kind of harness's settings, as the daemon lists them.
+    pub harness_specs: BTreeMap<String, Vec<acmd_wire::Setting>>,
+    pub job_settings: SettingsEditor,
     pub remote_host_name_edit: TextEdit,
     pub remote_host_addr_edit: TextEdit,
     pub remote_host_fp_edit: TextEdit,
@@ -108,6 +106,8 @@ pub struct UiState {
     pub report_desc_edit: TextEdit,
     pub onboarding_wake_requested: bool,
     pub pending_open_session: Option<String>,
+    /// A new fan-out's sessions, to show once a snapshot has them all.
+    pub pending_side_by_side: Vec<String>,
     pub status_warnings_open: bool,
     /// Whether the pointer is on "N needs you", or on the list it opens.
     pub needs_you_hover: (bool, bool),
@@ -146,6 +146,8 @@ pub struct UiState {
     pub term_selection: Option<(String, TerminalSelection)>,
     pub context_menu: Option<ContextMenuState>,
     pub crud_modal: Option<CrudModal>,
+    /// The group being made is for the job in the Scheduled form.
+    pub crud_for_job: bool,
     /// What to move into the group the open form makes.
     pub crud_moving: Picked,
     /// What comes back into the workspace being made.
@@ -222,9 +224,7 @@ impl UiState {
             picker_branch_edit: TextEdit::default(),
             picker_group_edit: TextEdit::default(),
             picker_mkdir_edit: TextEdit::default(),
-            fanout_name_edit: TextEdit::default(),
-            fanout_dir_edit: TextEdit::default(),
-            fanout_prompt_edit: TextEdit::default(),
+            fanout_form: FanOutForm::default(),
             resume_search_edit: TextEdit::default(),
             resume_uuid_edit: TextEdit::default(),
             rename_edit: TextEdit::default(),
@@ -234,13 +234,9 @@ impl UiState {
             settings_host_listen_edit: TextEdit::default(),
             settings_host_port_edit: TextEdit::default(),
             settings_web_port_edit: TextEdit::default(),
-            harness_name_edit: TextEdit::default(),
-            harness_cmd_edit: TextEdit::default(),
-            harness_args_edit: TextEdit::default(),
-            harness_config_edit: TextEdit::default(),
-            harness_kind: "claude".to_string(),
-            editing_harness_id: None,
-            harness_form_open: false,
+            harness_form: None,
+            harness_specs: BTreeMap::new(),
+            job_settings: SettingsEditor::default(),
             remote_host_name_edit: TextEdit::default(),
             remote_host_addr_edit: TextEdit::default(),
             remote_host_fp_edit: TextEdit::default(),
@@ -250,6 +246,7 @@ impl UiState {
             report_desc_edit: TextEdit::default(),
             onboarding_wake_requested: false,
             pending_open_session: None,
+            pending_side_by_side: Vec::new(),
             status_warnings_open: false,
             needs_you_hover: (false, false),
             status_popup_menu_open: false,
@@ -276,6 +273,7 @@ impl UiState {
             term_selection: None,
             context_menu: None,
             crud_modal: None,
+            crud_for_job: false,
             crud_moving: Picked::default(),
             crud_unarchiving: None,
             #[cfg(test)]
@@ -522,7 +520,14 @@ impl UiState {
             self.apply_theme(&orig, false);
         }
         self.pending_split_dir = None;
-        self.app.overlay = ActiveOverlay::None;
+        // These are asked over a view that's still there to go back to.
+        self.app.overlay = match &self.app.overlay {
+            ActiveOverlay::Confirm(ConfirmDialog::RemoveHarness { .. }) => ActiveOverlay::Settings,
+            ActiveOverlay::Confirm(
+                ConfirmDialog::DeleteJob { .. } | ConfirmDialog::DiscardJobEdits(_),
+            ) => ActiveOverlay::Scheduled,
+            _ => ActiveOverlay::None,
+        };
     }
 
     /// Commits the currently previewed theme and closes the Theme Picker.
@@ -575,6 +580,7 @@ impl UiState {
     /// keeps the keyboard if it has it.
     pub fn show_session(&mut self, session_id: &str) {
         self.pending_open_session = None;
+        self.pending_side_by_side.clear();
         let was_unseen = self
             .session(session_id)
             .is_some_and(|s| s.unseen.unwrap_or(false));
@@ -649,6 +655,7 @@ impl UiState {
 
         self.popup_items_arrived();
         self.open_pending_session();
+        self.refresh_job_draft();
 
         let live_ids: Vec<String> = self
             .app
@@ -669,6 +676,11 @@ impl UiState {
         {
             self.pending_open_session = None;
             self.select_session(&pending);
+        }
+        let here = |id: &String| self.session(id).is_some();
+        if !self.pending_side_by_side.is_empty() && self.pending_side_by_side.iter().all(here) {
+            let ids = std::mem::take(&mut self.pending_side_by_side);
+            self.show_side_by_side(&ids);
         }
     }
 
@@ -1863,95 +1875,6 @@ impl UiState {
         });
     }
 
-    /// Opens the Harness form prefilled to edit an existing custom harness.
-    pub fn open_edit_harness(&mut self, h: &Harness) {
-        self.editing_harness_id = Some(h.id.clone());
-        self.harness_kind = if h.kind.is_empty() {
-            "claude".to_string()
-        } else {
-            h.kind.clone()
-        };
-        self.harness_name_edit = TextEdit::new(&h.name);
-        self.harness_cmd_edit = TextEdit::new(h.command.as_deref().unwrap_or(""));
-        let args_str = h
-            .args
-            .as_deref()
-            .map(acmd_core::join_shell_words)
-            .unwrap_or_default();
-        self.harness_args_edit = TextEdit::new(&args_str);
-        self.harness_config_edit = TextEdit::new(h.config_dir.as_deref().unwrap_or(""));
-        self.harness_form_open = true;
-    }
-
-    /// The daemon changes only its own harnesses. True, with a note, while
-    /// Settings shows a Remote host.
-    fn harnesses_are_remote(&mut self) -> bool {
-        let Some(host) = self.app.settings.target_host.clone() else {
-            return false;
-        };
-        self.toast = Some(format!("Change {host}'s harnesses on {host}"));
-        true
-    }
-
-    /// Saves a new or edited custom harness via `harness.add` / `harness.update`.
-    pub fn save_harness_form(&mut self) {
-        if self.harnesses_are_remote() {
-            return;
-        }
-        let name = self.harness_name_edit.text.trim().to_string();
-        let command = self.harness_cmd_edit.text.trim().to_string();
-        if name.is_empty() || command.is_empty() {
-            self.toast = Some("Enter both a harness name and command".to_string());
-            return;
-        }
-        let args = acmd_core::split_shell_words(&self.harness_args_edit.text);
-        let config_dir = self.harness_config_edit.text.trim().to_string();
-        let kind = if self.harness_kind.trim().is_empty() {
-            "claude".to_string()
-        } else {
-            self.harness_kind.clone()
-        };
-        if let Some(id) = self.editing_harness_id.clone() {
-            self.send_daemon_op(
-                "harness.update",
-                json!({
-                    "id": id,
-                    "kind": kind,
-                    "name": name,
-                    "command": command,
-                    "args": args,
-                    "config_dir": (!config_dir.is_empty()).then_some(config_dir),
-                }),
-            );
-        } else {
-            self.send_daemon_op(
-                "harness.add",
-                json!({
-                    "kind": kind,
-                    "name": name,
-                    "command": command,
-                    "args": args,
-                    "config_dir": (!config_dir.is_empty()).then_some(config_dir),
-                }),
-            );
-        }
-        self.harness_form_open = false;
-        self.editing_harness_id = None;
-        self.harness_kind = "claude".to_string();
-        self.harness_name_edit = TextEdit::default();
-        self.harness_cmd_edit = TextEdit::default();
-        self.harness_args_edit = TextEdit::default();
-        self.harness_config_edit = TextEdit::default();
-    }
-
-    /// Removes a custom harness via `harness.remove`.
-    pub fn remove_harness(&mut self, id: &str) {
-        if self.harnesses_are_remote() {
-            return;
-        }
-        self.send_daemon_op("harness.remove", json!({ "id": id }));
-    }
-
     /// Opens the external URL in the system browser.
     pub fn open_url(&mut self, url: &str) {
         if let Err(e) = open_external_url(url) {
@@ -2331,6 +2254,7 @@ impl UiState {
     /// Opens the Scheduled Jobs overlay, selecting the first job if none is active.
     pub fn open_scheduled_jobs(&mut self) {
         self.app.overlay = ActiveOverlay::Scheduled;
+        self.load_harness_specs();
         if self.app.scheduled.draft.is_none()
             && let Some(first) = self
                 .app
@@ -2385,7 +2309,7 @@ impl UiState {
         if let Some(id) = jobs.get(next).map(|j| j.id.clone())
             && selected != Some(id.as_str())
         {
-            self.select_scheduled_job(&id);
+            self.go_to_job(acmd_core::JobStep::Open(id));
         }
     }
 
@@ -2402,9 +2326,10 @@ impl UiState {
 
     /// Duplicates the active scheduled job draft.
     pub fn duplicate_scheduled_job(&mut self) {
-        if let Some(d) = self.app.scheduled.draft.as_ref() {
+        if let Some(d) = self.job_draft() {
             self.app.scheduled.draft = Some(d.duplicate());
             self.app.scheduled.selected_job_id = None;
+            self.app.scheduled.runs.clear();
             self.sync_job_editors_from_draft();
         }
     }
@@ -2419,7 +2344,7 @@ impl UiState {
 
     /// Validates the active scheduled job draft via `job.check`.
     pub fn check_scheduled_draft(&mut self) {
-        let Some(req) = self.app.scheduled.draft.as_ref().map(|d| d.to_request()) else {
+        let Some(req) = self.job_draft().map(|d| d.to_request()) else {
             return;
         };
         if self.demo_mode || rune::is_headless() {
@@ -2457,12 +2382,20 @@ impl UiState {
 
     /// Saves the active scheduled job draft via `job.save`.
     pub fn save_scheduled_draft(&mut self) {
-        let Some(req) = self.app.scheduled.draft.as_ref().map(|d| d.to_request()) else {
+        let Some(req) = self.job_draft().map(|d| d.to_request()) else {
             return;
         };
         let val = serde_json::to_value(req).unwrap_or_else(|_| json!({}));
-        self.send_daemon_op("job.save", val);
-        self.toast = Some("Saved scheduled job".to_string());
+        self.app.scheduled.save_error = None;
+        self.send_daemon_op_answer("job.save", val, |ui, answer| {
+            let saved = answer.and_then(|v| {
+                serde_json::from_value::<acmd_wire::Job>(v).map_err(|e| e.to_string())
+            });
+            match saved {
+                Ok(job) => ui.job_saved(job),
+                Err(why) => ui.app.scheduled.save_error = Some(why),
+            }
+        });
     }
 
     /// Triggers an immediate run of job `id` via `job.run`.
@@ -2474,7 +2407,9 @@ impl UiState {
     /// Pauses or resumes job `id` via `job.pause`.
     pub fn pause_scheduled_job(&mut self, id: &str, paused: bool) {
         self.send_daemon_op("job.pause", json!({ "id": id, "paused": paused }));
-        if let Some(d) = &mut self.app.scheduled.draft {
+        if let Some(d) = &mut self.app.scheduled.draft
+            && d.id == id
+        {
             d.paused = paused;
         }
     }
@@ -2482,8 +2417,10 @@ impl UiState {
     /// Deletes job `id` via `job.delete`.
     pub fn delete_scheduled_job(&mut self, id: &str) {
         self.send_daemon_op("job.delete", json!({ "id": id }));
-        self.app.scheduled.draft = None;
-        self.app.scheduled.selected_job_id = None;
+        if self.app.scheduled.selected_job_id.as_deref() == Some(id) {
+            self.app.scheduled.draft = None;
+            self.app.scheduled.selected_job_id = None;
+        }
     }
 
     /// Toggles macOS scheduled Wake via `wake.allow`.
@@ -2578,8 +2515,9 @@ impl UiState {
         self.toast = Some("Saved prompt file".to_string());
     }
 
-    fn sync_job_editors_from_draft(&mut self) {
+    pub fn sync_job_editors_from_draft(&mut self) {
         if let Some(d) = &self.app.scheduled.draft {
+            self.job_settings = SettingsEditor::new(&d.settings.clone().unwrap_or_default());
             self.job_name_edit = TextEdit::new(&d.name);
             self.job_desc_edit = TextEdit::new(&d.description);
             self.job_cwd_edit = TextEdit::new(&d.cwd);
@@ -2595,42 +2533,6 @@ impl UiState {
     }
 
     // ── Phase 4: Harness Picker, Remote Folder Chooser, Fan-out, Resume, Confirm ─
-
-    /// Opens the Fan-out modal with current directory and Markdown editors synced.
-    pub fn open_fanout_modal(&mut self) {
-        if self.app.fanout.dir.is_empty() {
-            self.app.fanout.dir = self.new_session_place().dir;
-        }
-        if self.app.fanout.selected_harnesses.is_empty() {
-            self.app.fanout.selected_harnesses = self
-                .app
-                .snapshot
-                .iter()
-                .flat_map(|s| s.harnesses.iter().flatten())
-                .filter(|h| h.installed && h.kind != "terminal")
-                .take(2)
-                .map(|h| h.id.clone())
-                .collect();
-        }
-        self.fanout_name_edit = TextEdit::new(&self.app.fanout.name);
-        self.fanout_dir_edit = TextEdit::new(&self.app.fanout.dir);
-        self.fanout_prompt_edit = TextEdit::new(&self.app.fanout.prompt);
-        self.app.overlay = ActiveOverlay::FanOut;
-    }
-
-    /// Formats the Fan-out prompt editor with a Markdown snippet.
-    pub fn format_fanout_prompt(&mut self, fmt: MarkdownFormat) {
-        let next = apply_markdown_format(&mut self.fanout_prompt_edit, fmt);
-        self.app.fanout.prompt = next;
-    }
-
-    /// Launches a Fan-out run via `fanout.new`.
-    pub fn submit_fanout(&mut self) {
-        let req = self.app.fanout.to_new_request();
-        let val = serde_json::to_value(req).unwrap_or_else(|_| json!({}));
-        self.send_daemon_op("fanout.new", val);
-        self.close_overlay();
-    }
 
     /// Opens the cross-host Resume Browser modal and queries daemon resumable sessions.
     pub fn open_resume_browser(&mut self) {
@@ -2838,6 +2740,13 @@ impl UiState {
                 self.resume_session(&id, host);
                 return;
             }
+            ConfirmDialog::RemoveHarness { id, .. } => {
+                self.send_daemon_op("harness.remove", json!({ "id": id }));
+                if self.harness_form.as_ref().is_some_and(|f| f.id == id) {
+                    self.harness_form = None;
+                }
+            }
+            ConfirmDialog::DiscardJobEdits(step) => self.leave_job(step),
             ConfirmDialog::DeleteJob { id, .. } => {
                 self.delete_scheduled_job(&id);
                 self.app.overlay = ActiveOverlay::Scheduled;
@@ -3541,7 +3450,10 @@ impl UiState {
             PaletteCommand::OpenNewSession => self.open_new_session(),
             PaletteCommand::OpenResume => self.open_resume_browser(),
             PaletteCommand::OpenTakeOver => self.ask_take_over(None),
-            PaletteCommand::OpenFanOut => self.open_fanout_modal(),
+            PaletteCommand::OpenFanOut => self.open_new_fanout(),
+            PaletteCommand::FanOutSessions(ids) => self.fan_out_sessions(&ids),
+            PaletteCommand::FanOutAgain(key) => self.fan_out_again(&key),
+            PaletteCommand::ShowFanOutPrompt(key) => self.show_fanout_prompt(&key),
             PaletteCommand::Rename(picked) => self.ask_rename(picked),
             PaletteCommand::Archive(picked) => self.ask_archive(picked),
             PaletteCommand::ToggleMute(picked) => self.toggle_mute(&picked),
@@ -3718,7 +3630,7 @@ impl UiState {
             KeyAction::OpenShortcuts => self.open_settings(SettingsSection::Keyboard),
             KeyAction::ToggleMute => self.toggle_mute(&self.action_targets()),
             KeyAction::NewSessionPick => self.open_new_session(),
-            KeyAction::NewFanOut => self.open_fanout_modal(),
+            KeyAction::NewFanOut => self.open_fanout(),
             KeyAction::ResumeSession => self.open_resume_browser(),
             KeyAction::TakeOver => self.ask_take_over(None),
             KeyAction::Rename => self.ask_rename(self.action_targets()),
@@ -3891,8 +3803,7 @@ impl UiState {
                 }
             }
             ActiveOverlay::FanOut => {
-                crate::markdown_view::apply_markdown_format(&mut self.fanout_prompt_edit, fmt);
-                self.app.fanout.prompt = self.fanout_prompt_edit.text.clone();
+                self.format_fanout_prompt(fmt);
             }
             _ => {}
         }
@@ -4145,6 +4056,7 @@ impl UiState {
     /// UI verification across all Phase 1–4 scenes.
     pub fn seed_demo_state(&mut self) {
         self.demo_mode = true;
+        self.harness_specs = crate::harness_settings::demo_specs();
         self.app.connection = ConnectionState::Connected {
             daemon_version: "0.28.0-demo".to_string(),
         };
@@ -4776,9 +4688,9 @@ mod tests {
         ui.check_scheduled_draft();
         assert!(ui.app.scheduled.check.is_some());
 
-        ui.open_fanout_modal();
+        ui.open_new_fanout();
         assert_eq!(ui.app.overlay, ActiveOverlay::FanOut);
-        assert_eq!(ui.app.fanout.selected_harnesses.len(), 2);
+        assert_eq!(ui.fanout_form.rows.len(), 2);
 
         ui.open_new_session();
         assert_eq!(ui.app.overlay, ActiveOverlay::HarnessPicker);

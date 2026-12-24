@@ -3,6 +3,8 @@
 pub mod activity;
 pub mod archive;
 pub mod changes;
+pub mod fanout;
+pub mod harness_settings;
 pub mod inbox;
 pub mod keymap;
 pub mod moves;
@@ -32,6 +34,8 @@ pub use changes::{
     ChangeCount, ChangesRow, ChangesState, diff_since, diff_status_badge, diff_summary,
     diff_why_empty, diff_worktree_label,
 };
+pub use fanout::{FanOutDraft, FanOutMode, WorktreePlace};
+pub use harness_settings::SettingValues;
 pub use inbox::{
     InboxEntry, InboxFilter, InboxLayout, InboxState, is_item_answerable, is_item_open,
     next_inbox_selection, visible_inbox_items, visible_inbox_items_with_history,
@@ -54,7 +58,7 @@ pub use remote::{
     remote_scope_label, short_fingerprint,
 };
 pub use reply_popup::{PopupOpens, PopupStyle, ReplyPopupState};
-pub use scheduled::{JobDraft, PromptSource, ScheduleKind, ScheduledState};
+pub use scheduled::{JobDraft, JobStep, PromptSource, ScheduleKind, ScheduledState};
 pub use settings::{
     AcmdSettingsValues, RefusedSettingWrite, SettingsSection, SettingsState,
     format_clear_after_days, join_shell_words, parse_go_duration_seconds, split_shell_words,
@@ -79,9 +83,7 @@ pub use upkeep::{
     ReleaseChange, ReleaseEntry, ReleaseNotesState, ReportDraft, ReportKind, compare_semver,
     is_release_version, visible_health_warnings,
 };
-pub use workflows::{
-    ConfirmDialog, FanOutDraft, ResumableEntry, ResumeBrowserState, filter_resumable_sessions,
-};
+pub use workflows::{ConfirmDialog, ResumableEntry, ResumeBrowserState, filter_resumable_sessions};
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -127,6 +129,8 @@ pub enum ActiveOverlay {
     TakeOver(TakeOverDialog),
     UnarchiveInto(UnarchiveDialog),
     FanOut,
+    /// A fan-out's prompt, by its group's key.
+    FanOutPrompt(String),
     ResumeBrowser,
     Settings,
     RemoteBrowser,

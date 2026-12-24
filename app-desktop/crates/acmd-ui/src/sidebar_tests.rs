@@ -554,7 +554,11 @@ fn scheduled_keys_work_on_the_list_and_not_while_typing() {
     w.press(Key::Escape, Mods::NONE);
     assert_eq!(w.rt.state.app.overlay, ActiveOverlay::Scheduled);
 
-    w.keys("kr");
+    // What was typed isn't saved, so it asks before it leaves the job.
+    w.keys("k");
+    assert!(matches!(w.rt.state.app.overlay, ActiveOverlay::Confirm(_)));
+    w.press(Key::Enter, Mods::NONE);
+    w.keys("r");
     assert_eq!(w.sent(), [("job.run", json!({ "id": "one" }))]);
     w.press(Key::Backspace, Mods::NONE);
     assert!(w.sent().is_empty(), "deleting asks first");

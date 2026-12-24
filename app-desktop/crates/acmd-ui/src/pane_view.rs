@@ -785,6 +785,9 @@ fn render_terminal_surface(
         .px(8.0)
         .py(6.0)
         .fill(t.terminal_bg)
+        // A terminal is never narrower than a few columns, so in a very narrow
+        // pane it would draw over the next.
+        .clip_rounded(0.0)
         .cursor(Cursor::Text)
         .focusable(true)
         .ime_purpose(ImePurpose::Terminal)

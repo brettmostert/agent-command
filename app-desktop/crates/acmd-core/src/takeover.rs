@@ -102,12 +102,7 @@ impl TakeOverDialog {
             .filter(|h| h.installed && h.kind != "terminal")
             .map(|h| TakeOverRow {
                 id: h.id.clone(),
-                title: if h.title.is_empty() {
-                    &h.name
-                } else {
-                    &h.title
-                }
-                .clone(),
+                title: h.name.clone(),
                 note: String::new(),
             });
         self.harnesses = Some(rows.collect());

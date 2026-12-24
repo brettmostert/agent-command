@@ -691,8 +691,13 @@ impl UiState {
             );
             return;
         }
-        let focused = self.focused_session_id().map(str::to_string);
-        self.app.panes.show_side_by_side(ids, focused.as_deref());
+        // The one you were in keeps the keyboard, if it's shown.
+        let focused = self
+            .focused_session_id()
+            .filter(|id| ids.iter().any(|i| i == id));
+        let focused = focused.unwrap_or(&ids[0]).to_string();
+        self.app.panes.show_side_by_side(ids, Some(&focused));
+        self.app.selected_session = Some(focused);
         self.leave_sidebar();
         self.ensure_visible_terminals_attached();
     }

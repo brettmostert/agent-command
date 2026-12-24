@@ -135,7 +135,7 @@ impl Default for JobDraft {
             cwd: String::new(),
             where_mode: "folder".to_string(),
             auto_archive: false,
-            run_missed: true,
+            run_missed: false,
             wake: false,
             paused: false,
             version: None,
@@ -204,7 +204,7 @@ impl JobDraft {
                 job.r#where.clone()
             },
             auto_archive: job.auto_archive.unwrap_or(false),
-            run_missed: job.run_missed.unwrap_or(true),
+            run_missed: job.run_missed.unwrap_or(false),
             wake: job.wake.unwrap_or(false),
             paused: job.paused.unwrap_or(false),
             version: job.version.clone(),
@@ -323,7 +323,19 @@ pub struct ScheduledState {
     pub draft: Option<JobDraft>,
     pub check: Option<JobCheck>,
     pub runs: Vec<JobRun>,
-    pub conflict_error: Option<String>,
+    /// Why the last save was refused.
+    pub save_error: Option<String>,
+    /// The draft as it was before any edits.
+    pub before: Option<JobDraft>,
+}
+
+/// Where to go from the job in the form.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JobStep {
+    Open(String),
+    /// A copy of a job.
+    Duplicate(String),
+    New,
 }
 
 impl ScheduledState {
@@ -331,27 +343,62 @@ impl ScheduledState {
     pub fn select_job(&mut self, job: &Job) {
         self.selected_job_id = Some(job.id.clone());
         self.draft = Some(JobDraft::from_job(job));
+        self.before.clone_from(&self.draft);
         self.check = None;
-        self.conflict_error = None;
+        self.save_error = None;
+    }
+
+    /// Whether a draft has changes to what a save sends.
+    #[must_use]
+    pub fn is_edited(&self, draft: &JobDraft) -> bool {
+        let sent = |d: &JobDraft| {
+            let mut d = d.clone();
+            d.markdown_preview = false;
+            d.paused = false;
+            d.settings = d.settings.filter(|s| !s.is_empty());
+            d
+        };
+        self.before.as_ref().map(sent) != Some(sent(draft))
     }
 
     /// Starts creating a new scheduled job.
     pub fn start_new(&mut self, default_cwd: String) {
         self.selected_job_id = None;
         self.draft = Some(JobDraft {
-            name: "Daily Brief".to_string(),
             cwd: default_cwd,
             ..JobDraft::default()
         });
+        self.before.clone_from(&self.draft);
         self.check = None;
         self.runs.clear();
-        self.conflict_error = None;
+        self.save_error = None;
     }
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_edits_that_are_saved_count() {
+        let mut state = ScheduledState::default();
+        let job = Job {
+            id: "j".to_string(),
+            settings: Some(std::collections::BTreeMap::new()),
+            ..Job::default()
+        };
+        state.select_job(&job);
+        let mut draft = state.draft.clone().expect("a draft");
+        // The daemon leaves out what's off.
+        assert!(!draft.run_missed);
+        draft.settings = None;
+        draft.markdown_preview = true;
+        draft.paused = true;
+        assert!(!state.is_edited(&draft));
+        draft.prompt = "Go".to_string();
+        assert!(state.is_edited(&draft));
+    }
 
     #[test]
     fn job_draft_round_trips_and_generates_wire_check_request() {
