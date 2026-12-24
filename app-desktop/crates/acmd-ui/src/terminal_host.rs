@@ -31,6 +31,27 @@ enum TerminalCmd {
     Detach,
 }
 
+/// What's typed in a test's terminal.
+#[cfg(test)]
+pub struct TypedInput(mpsc::Receiver<TerminalCmd>);
+
+#[cfg(test)]
+impl TypedInput {
+    /// What was typed since the last call.
+    pub fn take(&self) -> String {
+        let bytes = self
+            .0
+            .try_iter()
+            .filter_map(|cmd| match cmd {
+                TerminalCmd::Input(bytes) => Some(bytes),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        String::from_utf8(bytes).unwrap_or_default()
+    }
+}
+
 /// State held on the UI thread for one attached session terminal.
 pub struct LiveTerminal {
     tx: Option<mpsc::Sender<TerminalCmd>>,
@@ -209,6 +230,15 @@ impl TerminalManager {
                 }
             }
         }
+    }
+
+    /// Attaches a session to nothing, for a test to read what's typed in it.
+    #[cfg(test)]
+    pub fn attach_for_test(&mut self, session_id: &str) -> TypedInput {
+        let (tx, rx) = mpsc::channel();
+        self.sessions
+            .insert(session_id.to_string(), LiveTerminal::connecting(80, 24, tx));
+        TypedInput(rx)
     }
 
     /// Sends keyboard/paste input to `session_id` if attached.

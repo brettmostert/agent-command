@@ -4,6 +4,7 @@ pub mod archive;
 pub mod changes;
 pub mod inbox;
 pub mod keymap;
+pub mod moves;
 pub mod mute;
 pub mod palette;
 pub mod pane_sets;
@@ -20,8 +21,8 @@ pub mod upkeep;
 pub mod workflows;
 
 pub use archive::{
-    Clearable, Prompt, archive_group_prompt, archive_workspace_prompt, clear_archive_prompt,
-    clearable, sessions_in_group,
+    Clearable, Prompt, archive_group_prompt, archive_picked_prompt, archive_workspace_prompt,
+    clear_archive_prompt, clearable, delete_group_prompt, sessions_in_group,
 };
 pub use changes::{
     ChangesRow, ChangesState, diff_since, diff_status_badge, diff_summary, diff_why_empty,
@@ -32,6 +33,10 @@ pub use inbox::{
     next_inbox_selection, visible_inbox_items, visible_inbox_items_with_history,
 };
 pub use keymap::{KeyAction, KeyCombo, KeySection, Keymap, ShortcutClash, ShortcutsEditorState};
+pub use moves::{
+    Destination, MoveDialog, MoveRow, MoveTo, Op, Picked, SidebarDrop, destinations, drop_on,
+    home_of, leaving_fan_out, move_ops, session_title, step_group, step_workspace,
+};
 pub use mute::{is_group_muted, is_session_muted, toggle_mute_id};
 pub use palette::{PaletteCommand, PaletteContext, PaletteItem, filter_palette};
 pub use pane_sets::PaneSets;
@@ -51,7 +56,8 @@ pub use settings::{
 };
 pub use sidebar::{
     HostFilter, SetLink, SidebarOptions, SidebarRow, SidebarSort, SidebarViewMode, StripBucket,
-    build_sidebar_rows, build_strip_buckets,
+    attention_ids, build_sidebar_rows, build_strip_buckets, cursor_group_key, cursor_ids,
+    entity_key, group_cursor_id, listed_session_ids,
 };
 pub use speech::SpeechController;
 pub use status::{
@@ -109,6 +115,7 @@ pub enum ActiveOverlay {
     Transcript,
     Scheduled,
     HarnessPicker,
+    Move(MoveDialog),
     FanOut,
     ResumeBrowser,
     Settings,
@@ -471,25 +478,18 @@ impl AppState {
         self.panes.select(id);
     }
 
-    /// Jumps to the next active session needing attention (`waiting`, `error`, or `unseen`).
-    pub fn select_next_needs_attention(&mut self) -> Option<String> {
-        let snap = self.snapshot.as_ref()?;
-        let mut candidates: Vec<&acmd_wire::Session> = snap
-            .sessions
-            .iter()
-            .filter(|s| {
-                s.archived_at.is_none()
-                    && (s.status == "waiting" || s.status == "error" || s.unseen.unwrap_or(false))
-            })
-            .collect();
-        candidates.sort_by_key(|s| status_urgency(&s.status));
-        let pick = candidates
-            .iter()
-            .find(|s| Some(s.id.as_str()) != self.selected_session.as_deref())
-            .or_else(|| candidates.first())?;
-        let id = pick.id.clone();
-        self.select_session(&id);
-        Some(id)
+    /// The next session that needs you after the selected one, going round.
+    #[must_use]
+    pub fn next_needs_attention(&self) -> Option<String> {
+        let ids = attention_ids(self.snapshot.as_ref()?);
+        let at = self
+            .selected_session
+            .as_ref()
+            .and_then(|sel| ids.iter().position(|id| id == sel));
+        match at {
+            Some(i) => ids.get((i + 1) % ids.len()).cloned(),
+            None => ids.first().cloned(),
+        }
     }
 
     /// Number of active (non-archived) sessions currently known.
@@ -559,6 +559,10 @@ mod tests {
                     id: "s2".to_string(),
                     name: "needs you".to_string(),
                     status: "waiting".to_string(),
+                    attention: Some(acmd_wire::Attention {
+                        rank: 1,
+                        ..Default::default()
+                    }),
                     ..Default::default()
                 },
                 Session {
@@ -574,8 +578,7 @@ mod tests {
         assert_eq!(state.selected_session.as_deref(), Some("s1"));
         assert_eq!(state.active_session_count(), 2);
 
-        assert_eq!(state.select_next_needs_attention().as_deref(), Some("s2"));
-        assert_eq!(state.panes.shown().focused_session(), Some("s2"));
+        assert_eq!(state.next_needs_attention().as_deref(), Some("s2"));
     }
 
     #[test]

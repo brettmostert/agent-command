@@ -8,13 +8,16 @@
 //! - Draggable right-edge resize handle + `.help(...)` tooltips on every control
 
 use acmd_core::{
-    ConfirmDialog, HostFilter, KeyAction, SetLink, SidebarRow, SidebarSort, SidebarViewMode,
-    build_sidebar_rows, build_strip_buckets,
+    ConfirmDialog, HostFilter, KeyAction, MoveTo, SetLink, SidebarRow, SidebarSort,
+    SidebarViewMode, build_sidebar_rows, build_strip_buckets, entity_key, group_cursor_id,
+    moves::session_group_key,
 };
 use rune::tok::{Family, TextStyle};
-use rune::{Color, Cursor, Drag, El, Phase, ScrollSpec, col, el, row, spacer, text};
+use rune::{Color, Cursor, Drag, El, Mods, Phase, ScrollSpec, col, el, row, spacer, text};
 
+use crate::context_menu::ContextMenuTarget;
 use crate::marks::{abbreviate_home_path, session_mark};
+use crate::sidebar_actions::row_key;
 use crate::state::UiState;
 
 const COLLAPSED_STRIP_WIDTH: f32 = 48.0;
@@ -357,8 +360,8 @@ fn build_expanded_sidebar(state: &UiState) -> El {
             t.text_primary,
             t.text_secondary,
             |ui: &mut UiState| {
-                let ws_id = ui.selected_workspace_id.clone();
-                ui.open_group_crud_modal(None, None, ws_id, false, "", "", "blue");
+                let (host, workspace) = ui.new_group_home();
+                ui.open_group_crud_modal(None, host, workspace, false, "", "", "blue");
             },
         ))
         .child(header_chip(
@@ -460,7 +463,11 @@ fn build_expanded_sidebar(state: &UiState) -> El {
         panel = panel.child(ws_bar);
     }
 
-    panel = panel.child(controls).child(list).child(sidebar_footer);
+    panel = panel
+        .child(controls)
+        .child(list)
+        .children(build_marks_bar(state))
+        .child(sidebar_footer);
 
     // 5. Draggable resize handle on the right edge of the sidebar
     let resize_handle = el()
@@ -644,6 +651,125 @@ fn header_chip(
         )
 }
 
+/// A sidebar row being dragged: its cursor id.
+#[derive(Clone)]
+struct DraggedRow(String);
+
+/// What a drag says it moves: every marked row, if this one is marked.
+fn drag_label(state: &UiState, cursor_id: &str, name: &str) -> String {
+    let n = state.sidebar_marked.len();
+    if n > 1 && state.sidebar_marked.contains(cursor_id) {
+        format!("{n} items")
+    } else {
+        name.to_string()
+    }
+}
+
+/// Lets rows be dropped on this one, to go to a place.
+fn drop_target(state: &UiState, line: El, key: String, to: MoveTo) -> El {
+    let t = state.ui_theme;
+    let line = if state.drop_over.as_ref() == Some(&key) {
+        line.fill(t.accent.alpha(0.24))
+    } else {
+        line
+    };
+    let accepts = to.clone();
+    line.on_payload_drop_as(move |ui: &mut UiState, row: &DraggedRow, _, _| {
+        ui.drop_row(&row.0, &to);
+    })
+    .accepts_payload(move |ui: &UiState, payload| {
+        payload
+            .downcast_ref::<DraggedRow>()
+            .is_some_and(|row| ui.can_drop(&row.0, &accepts))
+    })
+    .on_payload_hover(move |ui: &mut UiState, hover, _| {
+        if !hover.left() {
+            ui.drop_over = Some(key.clone());
+        } else if ui.drop_over.as_ref() == Some(&key) {
+            ui.drop_over = None;
+        }
+    })
+}
+
+/// The sidebar cursor's outline. The others have a clear one, so rows don't
+/// shift as it moves.
+fn cursor_border(is_cursor: bool, t: crate::theme::UiTheme) -> Color {
+    if is_cursor {
+        t.accent
+    } else {
+        Color::TRANSPARENT
+    }
+}
+
+/// What's marked, and what can be done with it.
+fn build_marks_bar(state: &UiState) -> Option<El> {
+    if state.sidebar_marked.is_empty() {
+        return None;
+    }
+    let t = state.ui_theme;
+    let chip = |key, label, tip, run| {
+        header_chip(
+            key,
+            label,
+            tip,
+            false,
+            t.accent,
+            t.surface,
+            t.hover,
+            t.text_primary,
+            t.text_primary,
+            run,
+        )
+    };
+    Some(
+        row()
+            .key("sidebar-marks")
+            .w_full()
+            .px(10.0)
+            .py(5.0)
+            .gap(5.0)
+            .flex_wrap()
+            .center_y()
+            .border_sides([1.0, 0.0, 0.0, 0.0], t.border_subtle)
+            .child(
+                text(format!("{} marked", state.sidebar_marked.len()))
+                    .font(TextStyle::new(11.0, 600.0))
+                    .color(t.accent),
+            )
+            .child(spacer())
+            .child(chip("marks-move", "Move…", "Move what's marked", |ui| {
+                ui.ask_move(ui.action_targets());
+            }))
+            .child(chip(
+                "marks-rename",
+                "Rename…",
+                "Rename what's marked",
+                |ui| {
+                    ui.ask_rename(ui.action_targets());
+                },
+            ))
+            .child(chip(
+                "marks-side",
+                "Side by Side",
+                "Show the marked sessions side by side",
+                |ui| {
+                    ui.show_side_by_side(&ui.side_by_side_ids());
+                },
+            ))
+            .child(chip(
+                "marks-archive",
+                "Archive…",
+                "Archive what's marked",
+                |ui| {
+                    ui.ask_archive(ui.action_targets());
+                },
+            ))
+            .child(chip("marks-clear", "×", "Clear marks", |ui| {
+                ui.sidebar_marked.clear();
+            })),
+    )
+}
+
 fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id: &str) -> El {
     let t = state.ui_theme;
     match item {
@@ -680,21 +806,7 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
                 None => format!("Workspace {title} — click to collapse or expand"),
             };
             let ws_key = key.clone();
-            let ws_ctx_id = key
-                .split_once('/')
-                .map_or_else(|| key.clone(), |(_, id)| id.to_string());
-            let ws_ctx_host = (!host.is_empty()).then_some(host.clone());
-            let ws_ctx_name = name.clone();
-            let ws_ctx_path = path.clone();
-            let ws_ctx_desc = description.clone();
-            let ws_is_default = state
-                .app
-                .snapshot
-                .as_ref()
-                .and_then(|s| s.workspaces.as_ref())
-                .and_then(|list| list.iter().find(|w| w.id == ws_ctx_id))
-                .and_then(|w| w.default)
-                .unwrap_or(false);
+            let ws_menu = key.clone();
             let mut top = row()
                 .w_full()
                 .center_y()
@@ -735,7 +847,7 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
             );
 
             let mut ws_col = col()
-                .key(format!("ws-{idx}-{key}"))
+                .key(format!("ws-{key}"))
                 .role("button")
                 .label(format!("Workspace {title}"))
                 .help(tip)
@@ -748,24 +860,12 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
                 .hover(t.hover)
                 .cursor(Cursor::Pointer)
                 .on_press(move |ui: &mut UiState| {
-                    ui.selected_workspace_id = Some(ws_key.clone());
-                    if !ui.app.sidebar.collapsed_workspaces.remove(&ws_key) {
-                        ui.app.sidebar.collapsed_workspaces.insert(ws_key.clone());
-                    }
+                    ui.selected_workspace = Some(ws_key.clone());
+                    ui.toggle_workspace_collapsed(&ws_key);
                 })
                 .on_secondary_press(move |ui: &mut UiState, p, _| {
-                    ui.open_context_menu(
-                        crate::context_menu::ContextMenuTarget::Workspace {
-                            id: ws_ctx_id.clone(),
-                            name: ws_ctx_name.clone(),
-                            host: ws_ctx_host.clone(),
-                            path: ws_ctx_path.clone(),
-                            description: ws_ctx_desc.clone(),
-                            is_default: ws_is_default,
-                        },
-                        p.x,
-                        p.y,
-                    );
+                    let target = ContextMenuTarget::Workspace(ws_menu.clone());
+                    ui.open_context_menu(target, p.x, p.y);
                 })
                 .child(top);
             if let Some(sub) = sub_line {
@@ -777,7 +877,7 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
                         .shrink(),
                 );
             }
-            ws_col
+            drop_target(state, ws_col, format!("ws-{key}"), MoveTo::Workspace(key))
         }
         SidebarRow::GroupHeader {
             key,
@@ -805,14 +905,14 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
             };
             let group_tint = group_color_from_name(color.as_deref());
             let indent = 10.0 + f32::from(depth) * LEVEL_INDENT;
-            let gkey = key.clone();
-            let gid_sel = id.clone();
-            let grp_ctx_id = id.clone();
-            let grp_ctx_name = name.clone();
-            let grp_ctx_host = key.split_once('/').map(|(h, _)| h.to_string());
-            let grp_ctx_is_folder = kind == "folder";
-            let grp_ctx_path = path.clone();
-            let grp_ctx_color = color.clone();
+            let cursor_id = group_cursor_id(&key);
+            let is_cursor =
+                state.sidebar_focused && state.sidebar_cursor.as_ref() == Some(&cursor_id);
+            let is_marked = state.sidebar_marked.contains(&cursor_id);
+            let is_selected = state.selected_group.as_deref() == Some(key.as_str());
+            let (key_arrow, key_press, key_double, key_menu) =
+                (key.clone(), key.clone(), key.clone(), key.clone());
+            let mark_id = cursor_id.clone();
             let group_muted = state.app.prefs.muted_groups.contains(&id);
 
             let mut top = row()
@@ -820,9 +920,27 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
                 .center_y()
                 .gap(5.0)
                 .child(
-                    text(chevron)
-                        .font(TextStyle::new(10.0, 600.0))
-                        .color(t.text_muted),
+                    el().key(format!("grp-arrow-{key}"))
+                        .role("button")
+                        .label(if collapsed {
+                            format!("Expand {name}")
+                        } else {
+                            format!("Collapse {name}")
+                        })
+                        .px(3.0)
+                        .py(2.0)
+                        .radius(3.0)
+                        .hover(t.hover)
+                        .cursor(Cursor::Pointer)
+                        .on_press(move |ui: &mut UiState| ui.toggle_group_collapsed(&key_arrow))
+                        .child(
+                            text(chevron)
+                                .font(TextStyle::new(10.0, 600.0))
+                                .color(t.text_muted),
+                        ),
+                )
+                .children(
+                    is_marked.then(|| text("✓").font(TextStyle::new(10.0, 700.0)).color(t.accent)),
                 )
                 .child(
                     text(kind_icon)
@@ -884,43 +1002,37 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
             );
 
             let mut grp = col()
-                .key(format!("grp-{idx}-{key}"))
+                .key(row_key(&cursor_id))
                 .role("button")
                 .label(format!("Group {name}"))
-                .help(format!("{kind_tip} — click to collapse or expand"))
+                .help(format!("{kind_tip} — double-click to collapse or expand"))
                 .w_full()
                 .pl(indent)
                 .pr(10.0)
                 .py(4.0)
                 .radius(5.0)
                 .gap(1.0)
-                .fill(if focused {
+                .border(1.0, cursor_border(is_cursor, t))
+                .fill(if is_selected {
+                    t.selected
+                } else if focused {
                     t.accent.alpha(0.14)
                 } else {
                     Color::TRANSPARENT
                 })
                 .hover(t.hover)
                 .cursor(Cursor::Pointer)
-                .on_press(move |ui: &mut UiState| {
-                    ui.selected_group_id = Some(gid_sel.clone());
-                    if !ui.app.sidebar.collapsed_groups.remove(&gkey) {
-                        ui.app.sidebar.collapsed_groups.insert(gkey.clone());
-                    }
+                .on_press(move |ui: &mut UiState| ui.click_group(&key_press))
+                .on_double_press(move |ui: &mut UiState| ui.toggle_group_collapsed(&key_double))
+                .on_press_with(Mods::CMD, move |ui: &mut UiState| {
+                    ui.toggle_sidebar_mark(&mark_id);
                 })
                 .on_secondary_press(move |ui: &mut UiState, p, _| {
-                    ui.open_context_menu(
-                        crate::context_menu::ContextMenuTarget::Group {
-                            id: grp_ctx_id.clone(),
-                            name: grp_ctx_name.clone(),
-                            host: grp_ctx_host.clone(),
-                            is_folder: grp_ctx_is_folder,
-                            path: grp_ctx_path.clone(),
-                            color: grp_ctx_color.clone(),
-                        },
-                        p.x,
-                        p.y,
-                    );
+                    let target = ContextMenuTarget::Group(key_menu.clone());
+                    ui.open_context_menu(target, p.x, p.y);
                 })
+                .drag_payload(DraggedRow(cursor_id.clone()))
+                .drag_preview_label(drag_label(state, &cursor_id, &name))
                 .child(top);
             if kind == "folder"
                 && let Some(p) = path.as_deref().filter(|p| !p.is_empty())
@@ -933,29 +1045,33 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
                         .shrink(),
                 );
             }
-            grp
+            drop_target(state, grp, row_key(&cursor_id), MoveTo::Group(key))
         }
         SidebarRow::NoGroupHeader {
             workspace_key,
             count,
-        } => row()
-            .key(format!("nogrp-{idx}-{workspace_key}"))
-            .w_full()
-            .pl(26.0)
-            .pr(10.0)
-            .py(3.0)
-            .center_y()
-            .child(
-                text("No group")
-                    .font(TextStyle::new(10.5, 500.0))
-                    .color(t.text_muted),
-            )
-            .child(spacer())
-            .child(
-                text(count.to_string())
-                    .font(TextStyle::new(10.0, 500.0))
-                    .color(t.text_muted),
-            ),
+        } => {
+            let row_id = format!("nogrp-{workspace_key}");
+            let line = row()
+                .key(row_id.clone())
+                .w_full()
+                .pl(26.0)
+                .pr(10.0)
+                .py(3.0)
+                .center_y()
+                .child(
+                    text("No group")
+                        .font(TextStyle::new(10.5, 500.0))
+                        .color(t.text_muted),
+                )
+                .child(spacer())
+                .child(
+                    text(count.to_string())
+                        .font(TextStyle::new(10.0, 500.0))
+                        .color(t.text_muted),
+                );
+            drop_target(state, line, row_id, MoveTo::Workspace(workspace_key))
+        }
         SidebarRow::SetHeader {
             set_id,
             first_session_id,
@@ -1043,6 +1159,7 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
             let is_visible_pane = state.app.panes.shown().visible_sessions().contains(&id);
             let is_hidden_in_set = state.app.panes.closed_sessions().contains(&id);
             let is_marked = state.sidebar_marked.contains(&id);
+            let is_cursor = state.sidebar_focused && state.sidebar_cursor.as_ref() == Some(&id);
             let is_closed = matches!(status.as_str(), "finished" | "stopped" | "exited");
             let indent = 10.0 + f32::from(depth) * LEVEL_INDENT;
             let status_color = t.status_color(&status);
@@ -1225,10 +1342,7 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
                             .hover(t.hover)
                             .cursor(Cursor::Pointer)
                             .on_press(move |ui: &mut UiState| {
-                                ui.send_daemon_op(
-                                    "session.unarchive",
-                                    serde_json::json!({ "id": sid_unarch }),
-                                );
+                                ui.unarchive_session(&sid_unarch);
                             })
                             .child(
                                 text("↺")
@@ -1295,14 +1409,9 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
             // Subtle vertical nesting rail when indented under a group/workspace
             let inner = col().grow(1.0).min_w(0.0).gap(2.0).child(top).child(bottom);
 
-            let ctx_sid = id.clone();
-            let ctx_sname = name.clone();
-            let ctx_scwd = cwd.clone();
-            let ctx_shost = host.clone();
-            let ctx_in_set = set_link.is_some();
-            let ctx_is_agent = !harness_kind.eq_ignore_ascii_case("terminal");
+            let (sid_double, sid_mark, sid_menu) = (id.clone(), id.clone(), id.clone());
             let mut card = row()
-                .key(format!("sess-{idx}-{id}"))
+                .key(row_key(&id))
                 .role("button")
                 .label(format!("Session {name} ({status})"))
                 .help(row_tip)
@@ -1312,6 +1421,7 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
                 .py(5.0)
                 .radius(6.0)
                 .gap(6.0)
+                .border(1.0, cursor_border(is_cursor, t))
                 .fill(if is_selected {
                     t.selected
                 } else if is_visible_pane {
@@ -1323,20 +1433,18 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
                 .cursor(Cursor::Pointer)
                 .on_press(move |ui: &mut UiState| ui.select_session(&sid))
                 .on_secondary_press(move |ui: &mut UiState, p, _| {
-                    ui.open_context_menu(
-                        crate::context_menu::ContextMenuTarget::Session {
-                            id: ctx_sid.clone(),
-                            name: ctx_sname.clone(),
-                            cwd: ctx_scwd.clone(),
-                            host: ctx_shost.clone(),
-                            archived,
-                            in_set: ctx_in_set,
-                            is_agent: ctx_is_agent,
-                        },
-                        p.x,
-                        p.y,
-                    );
+                    let target = ContextMenuTarget::Session(sid_menu.clone());
+                    ui.open_context_menu(target, p.x, p.y);
                 });
+            if !archived {
+                card = card
+                    .on_double_press(move |ui: &mut UiState| ui.open_session_row(&sid_double))
+                    .on_press_with(Mods::CMD, move |ui: &mut UiState| {
+                        ui.toggle_sidebar_mark(&sid_mark);
+                    })
+                    .drag_payload(DraggedRow(id.clone()))
+                    .drag_preview_label(drag_label(state, &id, &name));
+            }
 
             if let Some(link) = set_link {
                 let link_glyph = match link {
@@ -1375,7 +1483,17 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
             } else {
                 card = card.child(inner);
             }
-            card
+            // A session dropped on another goes where that one is.
+            let place = state.session(&id).filter(|_| !archived).and_then(|s| {
+                session_group_key(s).map(MoveTo::Group).or_else(|| {
+                    let ws = s.workspace_id.as_deref().filter(|w| !w.is_empty())?;
+                    Some(MoveTo::Workspace(entity_key(s.host.as_deref(), ws)))
+                })
+            });
+            match place {
+                Some(to) => drop_target(state, card, row_key(&id), to),
+                None => card,
+            }
         }
         SidebarRow::Subagent {
             session_id,

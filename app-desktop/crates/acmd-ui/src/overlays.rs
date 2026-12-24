@@ -1,6 +1,6 @@
 //! Centered modal overlays: Command Palette, Theme Picker, Full-Window Inbox, and Reply Popup.
 
-use acmd_core::{ActiveOverlay, PaletteCommand};
+use acmd_core::{ActiveOverlay, ConfirmDialog, PaletteCommand};
 use rune::tok::{Family, TextStyle};
 use rune::{Cursor, El, ScrollSpec, col, el, row, spacer, text, text_input};
 
@@ -20,6 +20,52 @@ use crate::workflows_view::{
 /// Builds the currently active modal overlay (if any), pinned full-bleed over the window.
 #[must_use]
 pub fn build_overlay(state: &UiState) -> Option<El> {
+    let overlay = overlay_content(state)?;
+    // A modal gives the keyboard to its autofocus control, and gives it back
+    // when it closes. One that's a list to go through has no field to type in
+    // first.
+    let types_first = matches!(
+        &state.app.overlay,
+        ActiveOverlay::CommandPalette { .. }
+            | ActiveOverlay::ThemePicker { .. }
+            | ActiveOverlay::ReplyPopup
+            | ActiveOverlay::HarnessPicker
+            | ActiveOverlay::Move(_)
+            | ActiveOverlay::FanOut
+            | ActiveOverlay::ResumeBrowser
+            | ActiveOverlay::Report
+            | ActiveOverlay::Confirm(ConfirmDialog::RenameSessions { .. })
+    );
+    let overlay = if types_first {
+        overlay
+    } else {
+        overlay.child(
+            el().key(OVERLAY_FOCUS)
+                .pin(Some(0.0), Some(0.0), None, None)
+                .size(1.0, 1.0)
+                .focusable(true)
+                .autofocus(),
+        )
+    };
+    // The status bar under the Inbox has its layout buttons, so it isn't one.
+    if matches!(state.app.overlay, ActiveOverlay::Inbox) {
+        return Some(overlay);
+    }
+    Some(as_modal(overlay))
+}
+
+/// Keeps the keyboard inside an overlay. The window's own key handler hears
+/// nothing from in there, so the overlay has it too.
+pub fn as_modal(overlay: El) -> El {
+    overlay
+        .modal_trap()
+        .on_key_preview(crate::handle_key_preview)
+}
+
+/// What has the keyboard in an overlay until a field of it is clicked.
+pub const OVERLAY_FOCUS: &str = "overlay-focus";
+
+fn overlay_content(state: &UiState) -> Option<El> {
     match &state.app.overlay {
         ActiveOverlay::None => None,
         ActiveOverlay::CommandPalette { query, selected } => {
@@ -31,6 +77,7 @@ pub fn build_overlay(state: &UiState) -> Option<El> {
         ActiveOverlay::Transcript => Some(build_transcript_view(state)),
         ActiveOverlay::Scheduled => Some(build_scheduled_view(state)),
         ActiveOverlay::HarnessPicker => Some(build_harness_picker(state)),
+        ActiveOverlay::Move(dialog) => Some(crate::move_dialog::build_move_dialog(state, dialog)),
         ActiveOverlay::FanOut => Some(build_fanout_modal(state)),
         ActiveOverlay::ResumeBrowser => Some(build_resume_browser(state)),
         ActiveOverlay::Settings => Some(build_settings_view(state)),
@@ -362,7 +409,7 @@ fn build_theme_picker(state: &UiState, selected: usize) -> El {
     overlay_backdrop("theme-overlay", t.scrim, card)
 }
 
-fn overlay_backdrop(key: &'static str, scrim: rune::Color, card: El) -> El {
+pub fn overlay_backdrop(key: &'static str, scrim: rune::Color, card: El) -> El {
     el().key(key)
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .fill(scrim)

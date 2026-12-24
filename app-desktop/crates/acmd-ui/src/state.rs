@@ -9,10 +9,10 @@ use std::time::{Duration, Instant};
 use acmd_core::{
     AcmdUpgradeState, ActiveOverlay, AppState, ConfirmDialog, ConnectionState, DesktopPrefs,
     FocusDirection, HEALTH_ACMD_OLDER, HEALTH_SETUP_REFRESH, HostFilter, InboxFilter, KeyAction,
-    KeyCombo, PaletteCommand, PaletteContext, PaletteItem, PopupOpens, PopupStyle, ReleaseChange,
-    ReleaseEntry, ReportDraft, ReportKind, SettingsSection, SidebarSort, SidebarViewMode,
-    SplitDirection, TranscriptState, filter_palette, is_agent_session, next_inbox_selection,
-    visible_inbox_items,
+    KeyCombo, PaletteCommand, PaletteContext, PaletteItem, Picked, PopupOpens, PopupStyle,
+    ReleaseChange, ReleaseEntry, ReportDraft, ReportKind, SettingsSection, SidebarSort,
+    SidebarViewMode, SplitDirection, TranscriptState, filter_palette, is_agent_session,
+    next_inbox_selection, visible_inbox_items,
 };
 use acmd_ipc::{DaemonClient, Paths};
 use acmd_platform::{
@@ -102,8 +102,16 @@ pub struct UiState {
     pub status_popup_menu_open: bool,
     pub sidebar_focused: bool,
     pub sidebar_marked: BTreeSet<String>,
-    pub selected_group_id: Option<String>,
-    pub selected_workspace_id: Option<String>,
+    /// The row the sidebar's keyboard cursor is on: a session's id, or a
+    /// group's cursor id.
+    pub sidebar_cursor: Option<String>,
+    /// The key of the group you selected, if it's a group.
+    pub selected_group: Option<String>,
+    /// The key of the workspace you last clicked.
+    pub selected_workspace: Option<String>,
+    /// The row a drag is over.
+    pub drop_over: Option<String>,
+    pub move_edit: TextEdit,
     pub copied_tag: Option<(String, Instant)>,
     pub doctor_output: Option<String>,
     pub doctor_running: bool,
@@ -114,6 +122,8 @@ pub struct UiState {
     pub term_selection: Option<(String, TerminalSelection)>,
     pub context_menu: Option<ContextMenuState>,
     pub crud_modal: Option<CrudModal>,
+    /// What to move into the group the open form makes.
+    pub crud_moving: Picked,
     /// The daemon ops sent, for tests to check.
     #[cfg(test)]
     pub sent_ops: Vec<(&'static str, serde_json::Value)>,
@@ -211,8 +221,11 @@ impl UiState {
             status_popup_menu_open: false,
             sidebar_focused: false,
             sidebar_marked: BTreeSet::new(),
-            selected_group_id: None,
-            selected_workspace_id: None,
+            sidebar_cursor: None,
+            selected_group: None,
+            selected_workspace: None,
+            drop_over: None,
+            move_edit: TextEdit::default(),
             copied_tag: None,
             doctor_output: None,
             doctor_running: false,
@@ -223,6 +236,7 @@ impl UiState {
             term_selection: None,
             context_menu: None,
             crud_modal: None,
+            crud_moving: Picked::default(),
             #[cfg(test)]
             sent_ops: Vec::new(),
             crud_name_edit: TextEdit::default(),
@@ -360,6 +374,7 @@ impl UiState {
         path: &str,
         color: &str,
     ) {
+        self.crud_moving = Picked::default();
         self.crud_name_edit = TextEdit::new(name);
         self.crud_path_edit = TextEdit::new(path);
         self.crud_desc_edit = TextEdit::default();
@@ -407,6 +422,14 @@ impl UiState {
         match modal {
             CrudModal::Group {
                 id: None,
+                is_folder: true,
+                ..
+            } if path.is_empty() => {
+                self.toast = Some("Enter the folder's path first".to_string());
+                return;
+            }
+            CrudModal::Group {
+                id: None,
                 host,
                 workspace_id,
                 color,
@@ -422,7 +445,13 @@ impl UiState {
                 if let Some(h) = host.as_deref().filter(|s| !s.is_empty()) {
                     body["host"] = json!(h);
                 }
-                self.send_daemon_op("group.create", body);
+                let moving = std::mem::take(&mut self.crud_moving);
+                self.send_daemon_op_then("group.create", body, move |ui, made| {
+                    if let Ok(mut group) = serde_json::from_value::<Group>(made) {
+                        group.host = host;
+                        ui.move_into_new_group(moving, group);
+                    }
+                });
             }
             CrudModal::Group {
                 id: Some(gid),
@@ -662,20 +691,29 @@ impl UiState {
         }
     }
 
-    /// Selects a session in the active pane tree, marks it seen, updates presence,
-    /// refreshes Changes if open, and attaches its terminal socket.
+    /// Shows a session and gives its terminal the keyboard.
     pub fn select_session(&mut self, session_id: &str) {
+        self.leave_sidebar();
+        self.show_session(session_id);
+    }
+
+    /// Shows a session in the active pane tree, marks it seen, updates presence,
+    /// refreshes Changes if open, and attaches its terminal socket. The sidebar
+    /// keeps the keyboard if it has it.
+    pub fn show_session(&mut self, session_id: &str) {
         let was_unseen = self
             .session(session_id)
             .is_some_and(|s| s.unseen.unwrap_or(false));
-        let host = self.session(session_id).and_then(|s| s.host.clone());
         self.app.select_session(session_id);
-        self.sidebar_focused = false;
+        self.selected_group = None;
+        if self.sidebar_focused {
+            self.sidebar_cursor = Some(session_id.to_string());
+        }
         self.presence
             .set_focused_session(Some(session_id.to_string()));
         self.flush_presence_if_due();
-        if was_unseen && !self.demo_mode && !rune::is_headless() {
-            self.send_daemon_op("session.seen", json!({ "id": session_id, "host": host }));
+        if was_unseen && !self.demo_mode {
+            self.mark_session_seen(session_id);
         }
         self.ensure_visible_terminals_attached();
         if self.app.changes.open {
@@ -697,13 +735,7 @@ impl UiState {
 
         let visible_ids = self.app.panes.shown().visible_sessions();
         for sid in visible_ids {
-            let is_stopped = self.session(&sid).is_some_and(|s| {
-                matches!(
-                    s.status.as_str(),
-                    "finished" | "stopped" | "exited" | "paused"
-                )
-            });
-            if is_stopped {
+            if self.session_is_stopped(&sid) {
                 continue;
             }
 
@@ -1537,7 +1569,7 @@ impl UiState {
             let res: Result<InitResult, _> = client.call("init", Some(&json!({})), None);
             if res.as_ref().is_ok_and(|o| o.done) && want_wake {
                 let _wake: Result<serde_json::Value, _> =
-                    client.call("wake.allow", Some(&json!({ "allow": true })), None);
+                    client.call("wake.allow", Some(&json!({ "on": true })), None);
             }
             handle.update(move |ui, _| {
                 ui.app.onboarding.running = false;
@@ -1813,8 +1845,7 @@ impl UiState {
             && let Some(sid) = self.focused_session_id().map(str::to_string)
             && self.session(&sid).and_then(|s| s.unseen).unwrap_or(false)
         {
-            let host = self.session(&sid).and_then(|s| s.host.clone());
-            self.send_daemon_op("session.seen", json!({ "id": sid, "host": host }));
+            self.mark_session_seen(&sid);
         }
     }
 
@@ -1836,8 +1867,21 @@ impl UiState {
 
     /// Sends an asynchronous one-shot RPC (or wrapped mutation) to the daemon.
     pub fn send_daemon_op(&mut self, op: &'static str, args: serde_json::Value) {
+        self.send_daemon_op_then(op, args, |_, _| {});
+    }
+
+    /// Sends an op, and runs `then` with what the daemon answers if it works.
+    pub fn send_daemon_op_then(
+        &mut self,
+        op: &'static str,
+        args: serde_json::Value,
+        then: impl FnOnce(&mut Self, serde_json::Value) + Send + 'static,
+    ) {
         #[cfg(test)]
-        self.sent_ops.push((op, args.clone()));
+        {
+            crate::op_check::check(op, &args);
+            self.sent_ops.push((op, args.clone()));
+        }
         if self.demo_mode {
             self.toast = Some(format!("Demo: {op}"));
             return;
@@ -1859,12 +1903,10 @@ impl UiState {
         };
         thread::spawn(move || {
             let res: Result<serde_json::Value, _> = client.call(wire_op, Some(&payload), None);
-            if let Some(h) = handle
-                && let Err(e) = res
-            {
-                let msg = format!("{op} failed: {e}");
-                h.update(move |ui, _| {
-                    ui.toast = Some(msg);
+            if let Some(h) = handle {
+                h.update(move |ui, _| match res {
+                    Ok(answer) => then(ui, answer),
+                    Err(e) => ui.toast = Some(format!("{op} failed: {e}")),
                 });
             }
         });
@@ -1970,8 +2012,21 @@ impl UiState {
         self.harness_form_open = true;
     }
 
+    /// The daemon changes only its own harnesses. True, with a note, while
+    /// Settings shows a Remote host.
+    fn harnesses_are_remote(&mut self) -> bool {
+        let Some(host) = self.app.settings.target_host.clone() else {
+            return false;
+        };
+        self.toast = Some(format!("Change {host}'s harnesses on {host}"));
+        true
+    }
+
     /// Saves a new or edited custom harness via `harness.add` / `harness.update`.
     pub fn save_harness_form(&mut self) {
+        if self.harnesses_are_remote() {
+            return;
+        }
         let name = self.harness_name_edit.text.trim().to_string();
         let command = self.harness_cmd_edit.text.trim().to_string();
         if name.is_empty() || command.is_empty() {
@@ -1985,7 +2040,6 @@ impl UiState {
         } else {
             self.harness_kind.clone()
         };
-        let host = self.app.settings.target_host.clone();
         if let Some(id) = self.editing_harness_id.clone() {
             self.send_daemon_op(
                 "harness.update",
@@ -1996,7 +2050,6 @@ impl UiState {
                     "command": command,
                     "args": args,
                     "config_dir": (!config_dir.is_empty()).then_some(config_dir),
-                    "host": host,
                 }),
             );
         } else {
@@ -2008,7 +2061,6 @@ impl UiState {
                     "command": command,
                     "args": args,
                     "config_dir": (!config_dir.is_empty()).then_some(config_dir),
-                    "host": host,
                 }),
             );
         }
@@ -2023,8 +2075,10 @@ impl UiState {
 
     /// Removes a custom harness via `harness.remove`.
     pub fn remove_harness(&mut self, id: &str) {
-        let host = self.app.settings.target_host.clone();
-        self.send_daemon_op("harness.remove", json!({ "id": id, "host": host }));
+        if self.harnesses_are_remote() {
+            return;
+        }
+        self.send_daemon_op("harness.remove", json!({ "id": id }));
     }
 
     /// Opens the external URL in the system browser.
@@ -2438,6 +2492,33 @@ impl UiState {
             self.app.scheduled.select_job(&job);
             self.sync_job_editors_from_draft();
             self.fetch_job_runs(id);
+        }
+    }
+
+    /// The saved job that's selected. A new one being written isn't saved yet.
+    pub fn selected_job(&self) -> Option<&acmd_wire::Job> {
+        let id = self.app.scheduled.selected_job_id.as_deref()?;
+        let jobs = self.app.snapshot.as_ref()?.jobs.as_deref()?;
+        jobs.iter().find(|j| j.id == id)
+    }
+
+    /// Selects the job `delta` rows away, stopping at each end.
+    pub fn step_scheduled_job(&mut self, delta: isize) {
+        let jobs = self
+            .app
+            .snapshot
+            .as_ref()
+            .and_then(|s| s.jobs.as_deref())
+            .unwrap_or_default();
+        let selected = self.app.scheduled.selected_job_id.as_deref();
+        let next = match jobs.iter().position(|j| Some(j.id.as_str()) == selected) {
+            Some(i) => i.saturating_add_signed(delta).min(jobs.len() - 1),
+            None => 0,
+        };
+        if let Some(id) = jobs.get(next).map(|j| j.id.clone())
+            && selected != Some(id.as_str())
+        {
+            self.select_scheduled_job(&id);
         }
     }
 
@@ -2906,24 +2987,10 @@ impl UiState {
 
     /// Opens a confirmation or Rename dialog.
     pub fn open_confirm_dialog(&mut self, dlg: ConfirmDialog) {
-        if let ConfirmDialog::RenameSession { current_name, .. } = &dlg {
+        if let ConfirmDialog::RenameSessions { current_name, .. } = &dlg {
             self.rename_edit = TextEdit::new(current_name);
         }
         self.app.overlay = ActiveOverlay::Confirm(dlg);
-    }
-
-    /// Asks before archiving a group with its sessions.
-    pub fn ask_archive_group(&mut self, id: &str, host: Option<String>, name: &str) {
-        let Some(snap) = self.app.snapshot.as_ref() else {
-            return;
-        };
-        let host = host.filter(|h| !h.is_empty());
-        let prompt = acmd_core::archive_group_prompt(snap, host.as_deref(), id, name);
-        self.open_confirm_dialog(ConfirmDialog::ArchiveGroup {
-            id: id.to_string(),
-            host,
-            prompt,
-        });
     }
 
     /// Asks before archiving a workspace with its groups and sessions.
@@ -2979,7 +3046,7 @@ impl UiState {
     }
 
     /// Builds a `{ "id": id, "host": host }` target object for daemon session mutations.
-    fn session_target_json(&self, id: &str) -> serde_json::Value {
+    pub fn session_target_json(&self, id: &str) -> serde_json::Value {
         let mut t = json!({ "id": id });
         if let Some(h) = self
             .session(id)
@@ -2998,27 +3065,25 @@ impl UiState {
             _ => return,
         };
         match dlg {
-            ConfirmDialog::RenameSession { id, .. } => {
+            ConfirmDialog::RenameSessions { ids, .. } => {
                 let name = self.rename_edit.text.trim().to_string();
                 if !name.is_empty() {
-                    let target = self.session_target_json(&id);
+                    let targets = self.session_targets(&ids);
                     self.send_daemon_op(
                         "session.rename",
-                        json!({ "targets": [target], "text": name }),
+                        json!({ "targets": targets, "text": name }),
                     );
                 }
             }
-            ConfirmDialog::ArchiveSession { id, .. } => {
-                let target = self.session_target_json(&id);
-                self.send_daemon_op("session.archive", json!({ "targets": [target] }));
-            }
+            ConfirmDialog::ArchivePicked { picked, .. } => self.archive_now(&picked),
+            ConfirmDialog::LeaveFanOut { picked, to, .. } => self.move_now(&picked, &to),
             ConfirmDialog::PurgeSession { id, .. } => {
                 let target = self.session_target_json(&id);
                 self.send_daemon_op("session.purge", json!({ "targets": [target] }));
             }
             ConfirmDialog::ClearArchive { .. } => self.clear_archive(),
-            ConfirmDialog::ArchiveGroup { id, host, .. } => {
-                self.send_daemon_op("group.archive", json!({ "group_id": id, "host": host }));
+            ConfirmDialog::DeleteGroup { id, host, .. } => {
+                self.send_daemon_op("group.delete", json!({ "group_id": id, "host": host }));
             }
             ConfirmDialog::ArchiveWorkspace { id, host, .. } => {
                 self.send_daemon_op(
@@ -3202,6 +3267,60 @@ impl UiState {
             .find(|e| e.item.id == id)
             .is_some_and(|e| e.item.read);
         self.toggle_inbox_read(id, !currently_read);
+    }
+
+    fn inbox_entry(&self, id: i64) -> Option<InboxItem> {
+        acmd_core::visible_inbox_items_with_history(
+            self.app.snapshot.as_ref(),
+            &self.inbox_history,
+            &self.app.inbox,
+            &self.app.prefs.muted_sessions,
+            &self.app.prefs.muted_groups,
+        )
+        .into_iter()
+        .find(|e| e.item.id == id)
+        .map(|e| e.item)
+    }
+
+    /// Selects the next unread Inbox item after the selected one, going round.
+    pub fn select_next_unread(&mut self) {
+        let entries = acmd_core::visible_inbox_items_with_history(
+            self.app.snapshot.as_ref(),
+            &self.inbox_history,
+            &self.app.inbox,
+            &self.app.prefs.muted_sessions,
+            &self.app.prefs.muted_groups,
+        );
+        let at = entries
+            .iter()
+            .position(|e| Some(e.item.id) == self.app.inbox.selected_id)
+            .map_or(0, |i| i + 1);
+        let next = entries
+            .iter()
+            .cycle()
+            .skip(at)
+            .take(entries.len())
+            .find(|e| !e.item.read)
+            .map(|e| e.item.id);
+        if let Some(id) = next {
+            self.select_inbox_item(id);
+        }
+    }
+
+    /// How many quick answers an Inbox item has.
+    #[must_use]
+    pub fn inbox_options(&self, id: i64) -> usize {
+        self.inbox_entry(id)
+            .and_then(|i| i.options)
+            .map_or(0, |o| o.len())
+    }
+
+    /// Leaves the Inbox for an item's session.
+    pub fn go_to_inbox_session(&mut self, id: i64) {
+        if let Some(item) = self.inbox_entry(id) {
+            self.close_overlay();
+            self.select_session(&item.session_id);
+        }
     }
 
     /// Moves the Inbox selection forward (`delta > 0`) or backward (`delta < 0`).
@@ -3682,37 +3801,15 @@ impl UiState {
             PaletteCommand::OpenResume => self.open_resume_browser(),
             PaletteCommand::OpenTakeOver => self.execute_action(KeyAction::TakeOver),
             PaletteCommand::OpenFanOut => self.open_fanout_modal(),
-            PaletteCommand::RenameSession(id) => {
-                let current_name = self
-                    .session(&id)
-                    .map_or_else(|| id.clone(), |s| s.name.clone());
-                self.open_confirm_dialog(ConfirmDialog::RenameSession { id, current_name });
-            }
-            PaletteCommand::ArchiveSession(id) => {
-                let name = self
-                    .session(&id)
-                    .map_or_else(|| id.clone(), |s| s.name.clone());
-                self.open_confirm_dialog(ConfirmDialog::ArchiveSession { id, name });
-            }
+            PaletteCommand::RenameSession(id) => self.ask_rename(Picked::session(&id)),
+            PaletteCommand::ArchiveSession(id) => self.ask_archive(Picked::session(&id)),
             PaletteCommand::ToggleSessionMute(id) => self.toggle_session_mute(&id),
             PaletteCommand::SetSessionRemote { id, on } => {
                 let target = self.session_target_json(&id);
                 self.send_daemon_op("session.remote", json!({ "targets": [target], "flag": on }));
             }
-            PaletteCommand::MoveSessionToGroup { id, group_id } => {
-                let target = self.session_target_json(&id);
-                self.send_daemon_op(
-                    "session.move",
-                    json!({ "targets": [target], "group_id": group_id.unwrap_or_default() }),
-                );
-            }
-            PaletteCommand::MoveSessionToWorkspace { id, workspace_id } => {
-                let target = self.session_target_json(&id);
-                self.send_daemon_op(
-                    "session.move",
-                    json!({ "targets": [target], "workspace_id": workspace_id }),
-                );
-            }
+            PaletteCommand::OpenMove(id) => self.ask_move(Picked::session(&id)),
+            PaletteCommand::MoveSession { id, to } => self.move_picked(Picked::session(&id), to),
             PaletteCommand::OpenInEditor(id) => {
                 let host = self.session(&id).and_then(|s| s.host.clone());
                 self.send_daemon_op("editor.open", json!({ "id": id, "host": host }));
@@ -3756,21 +3853,10 @@ impl UiState {
                     .map_or_else(|| (id.clone(), None), |s| (s.name.clone(), s.host.clone()));
                 self.open_confirm_dialog(ConfirmDialog::TakeOver { id, name, host });
             }
-            PaletteCommand::FocusGroup(group_id) => {
-                let all_keys: Vec<String> = self
-                    .app
-                    .snapshot
-                    .as_ref()
-                    .map(|s| s.groups.iter().map(|g| g.id.clone()).collect())
-                    .unwrap_or_default();
-                match group_id {
-                    Some(gid) => self.app.sidebar.toggle_focus_group(&gid, &all_keys),
-                    None => {
-                        if let Some(cur) = self.app.sidebar.focused_group.clone() {
-                            self.app.sidebar.toggle_focus_group(&cur, &all_keys);
-                        }
-                    }
-                }
+            PaletteCommand::FocusGroup(Some(key)) => self.toggle_group_focus(&key),
+            PaletteCommand::FocusGroup(None) => {
+                self.app.sidebar.leave_focus();
+                self.save_prefs();
             }
             PaletteCommand::ToggleGroupMute(gid) => {
                 let muted = self.app.toggle_group_mute(&gid);
@@ -3812,10 +3898,7 @@ impl UiState {
             PaletteCommand::OpenInbox => self.open_inbox(),
             PaletteCommand::ToggleReplyPopup => self.toggle_reply_popup(),
             PaletteCommand::TogglePopupEnabled => self.toggle_popup_enabled(),
-            PaletteCommand::FocusSidebar => {
-                self.sidebar_focused = true;
-                self.app.prefs.sidebar_collapsed = false;
-            }
+            PaletteCommand::FocusSidebar => self.enter_sidebar(),
             PaletteCommand::SetPopupStyle(style) => {
                 self.app.popup.style = style;
                 self.app.prefs.popup_style = style;
@@ -3892,11 +3975,7 @@ impl UiState {
             KeyAction::OpenRemoteHosts => self.open_remote_browser(None),
             KeyAction::OpenSettings => self.open_settings(SettingsSection::General),
             KeyAction::OpenShortcuts => self.open_settings(SettingsSection::Keyboard),
-            KeyAction::ToggleMute => {
-                if let Some(sid) = self.focused_session_id().map(str::to_string) {
-                    self.toggle_session_mute(&sid);
-                }
-            }
+            KeyAction::ToggleMute => self.toggle_mute(&self.action_targets()),
             KeyAction::NewSessionPick => self.open_harness_picker(),
             KeyAction::NewFanOut => self.open_fanout_modal(),
             KeyAction::ResumeSession => self.open_resume_browser(),
@@ -3912,25 +3991,8 @@ impl UiState {
                     });
                 }
             }
-            KeyAction::Rename => {
-                if let Some(sid) = self.focused_session_id().map(str::to_string) {
-                    let current_name = self
-                        .session(&sid)
-                        .map_or_else(|| sid.clone(), |s| s.name.clone());
-                    self.open_confirm_dialog(ConfirmDialog::RenameSession {
-                        id: sid,
-                        current_name,
-                    });
-                }
-            }
-            KeyAction::Archive => {
-                if let Some(sid) = self.focused_session_id().map(str::to_string) {
-                    let name = self
-                        .session(&sid)
-                        .map_or_else(|| sid.clone(), |s| s.name.clone());
-                    self.open_confirm_dialog(ConfirmDialog::ArchiveSession { id: sid, name });
-                }
-            }
+            KeyAction::Rename => self.ask_rename(self.action_targets()),
+            KeyAction::Archive => self.ask_archive(self.action_targets()),
             KeyAction::ToggleReplyPopup | KeyAction::GlobalReplyPopup => {
                 self.toggle_reply_popup();
             }
@@ -3942,12 +4004,8 @@ impl UiState {
                 self.save_prefs();
             }
             KeyAction::NextNeedsYou => {
-                if let Some(id) = self.app.select_next_needs_attention() {
-                    self.toast = Some(format!("Focused {id}"));
-                    self.ensure_visible_terminals_attached();
-                } else {
-                    self.toast = Some("No sessions need attention".to_string());
-                }
+                self.leave_sidebar();
+                self.show_next_attention();
             }
             KeyAction::SplitRight => self.split_active_pane(SplitDirection::Horizontal),
             KeyAction::SplitDown => self.split_active_pane(SplitDirection::Vertical),
@@ -3985,16 +4043,7 @@ impl UiState {
                     self.app.panes.leave_side_by_side();
                     self.toast = Some("Restored previous layout".to_string());
                 } else {
-                    let ids = self.side_by_side_candidate_ids();
-                    if ids.len() >= 2 {
-                        let focused = self.focused_session_id().map(str::to_string);
-                        self.app.panes.show_side_by_side(&ids, focused.as_deref());
-                        self.ensure_visible_terminals_attached();
-                        self.toast = Some("Side-by-Side view".to_string());
-                    } else {
-                        self.toast =
-                            Some("Select or open at least 2 sessions for Side-by-Side".to_string());
-                    }
+                    self.show_side_by_side(&self.side_by_side_ids());
                 }
             }
             KeyAction::NewSession => {
@@ -4033,75 +4082,40 @@ impl UiState {
                     KeyAction::Session8 => 7,
                     _ => 8,
                 };
-                if let Some(id) = self
-                    .app
-                    .snapshot
-                    .as_ref()
-                    .and_then(|s| {
-                        s.sessions
-                            .iter()
-                            .filter(|sess| sess.archived_at.is_none())
-                            .nth(idx)
-                    })
-                    .map(|s| s.id.clone())
-                {
-                    self.select_session(&id);
-                }
+                self.leave_sidebar();
+                self.show_numbered_session(idx + 1);
             }
             KeyAction::FocusSidebar => {
-                self.sidebar_focused = true;
-                self.app.prefs.sidebar_collapsed = false;
-                self.save_prefs();
+                if self.sidebar_focused {
+                    self.leave_sidebar();
+                } else {
+                    self.enter_sidebar();
+                }
             }
             KeyAction::GlobalActivateApp => {
                 self.window_focused = true;
                 self.presence.set_window_focused(true, Instant::now());
             }
-            KeyAction::ListToggleFocus => {
-                if let Some(gid) = self.selected_group_id.clone() {
-                    let all_keys: Vec<String> = self
-                        .app
-                        .snapshot
-                        .as_ref()
-                        .map(|s| s.groups.iter().map(|g| g.id.clone()).collect())
-                        .unwrap_or_default();
-                    self.app.sidebar.toggle_focus_group(&gid, &all_keys);
-                    self.save_prefs();
-                }
-            }
-            KeyAction::ListMarkSession => {
-                if let Some(sid) = self.focused_session_id().map(str::to_string)
-                    && !self.sidebar_marked.remove(&sid)
-                {
-                    self.sidebar_marked.insert(sid);
-                }
-            }
-            KeyAction::ListClearMarks => {
-                self.sidebar_marked.clear();
-            }
-            KeyAction::InboxNext => self.step_inbox_selection(1),
-            KeyAction::InboxPrev => self.step_inbox_selection(-1),
-            KeyAction::InboxDismiss => {
-                if let Some(id) = self.app.inbox.selected_id {
-                    self.dismiss_inbox_item(id);
-                }
-            }
-            KeyAction::InboxToggleRead => {
-                if let Some(id) = self.app.inbox.selected_id {
-                    self.toggle_inbox_item_read(id);
-                }
-            }
-            KeyAction::ScheduledNewJob => {
-                if !matches!(self.app.overlay, ActiveOverlay::Scheduled) {
-                    self.open_scheduled_jobs();
-                }
-                self.start_new_scheduled_job();
-            }
-            KeyAction::ScheduledRunNow => {
-                if let Some(id) = self.app.scheduled.selected_job_id.clone() {
-                    self.run_scheduled_job(&id);
-                }
-            }
+            // Lists answer their own keys.
+            KeyAction::ListUp
+            | KeyAction::ListDown
+            | KeyAction::ListCollapse
+            | KeyAction::ListExpand
+            | KeyAction::ListOpen
+            | KeyAction::ListBack
+            | KeyAction::ListMark
+            | KeyAction::ListMove
+            | KeyAction::ListNext
+            | KeyAction::ListGo
+            | KeyAction::ListRemove
+            | KeyAction::ListToggleFocus
+            | KeyAction::InboxReply
+            | KeyAction::InboxDismiss
+            | KeyAction::InboxToggleRead
+            | KeyAction::ScheduledNewJob
+            | KeyAction::ScheduledEditJob
+            | KeyAction::ScheduledRunNow
+            | KeyAction::ScheduledPause => {}
             KeyAction::EditBold => {
                 self.apply_active_markdown_format(crate::markdown_view::MarkdownFormat::Bold);
             }
@@ -4126,6 +4140,8 @@ impl UiState {
 
     /// Focuses a pane by ID, syncing `selected_session`, presence, `session.seen`, and Changes.
     pub fn focus_pane_by_id(&mut self, pane_id: &str) {
+        self.leave_sidebar();
+        self.selected_group = None;
         self.app.panes.edit_shown(|tree| {
             tree.focus(pane_id);
         });
@@ -4133,8 +4149,7 @@ impl UiState {
             let changed = self.app.selected_session.as_deref() != Some(sid.as_str());
             self.app.selected_session = Some(sid.clone());
             if self.session(&sid).and_then(|s| s.unseen).unwrap_or(false) {
-                let host = self.session(&sid).and_then(|s| s.host.clone());
-                self.send_daemon_op("session.seen", json!({ "id": sid, "host": host }));
+                self.mark_session_seen(&sid);
             }
             if changed && self.app.changes.open {
                 self.refresh_changes();
@@ -4185,43 +4200,6 @@ impl UiState {
         self.focused_session_id()
             .and_then(|id| self.session(id))
             .is_some_and(is_agent_session)
-    }
-
-    fn side_by_side_candidate_ids(&self) -> Vec<String> {
-        if self.sidebar_marked.len() >= 2 {
-            return self.sidebar_marked.iter().cloned().collect();
-        }
-        if let Some(snap) = &self.app.snapshot {
-            let group_id = self
-                .selected_group_id
-                .as_deref()
-                .or(self.app.sidebar.focused_group.as_deref())
-                .or_else(|| {
-                    self.focused_session_id()
-                        .and_then(|id| self.session(id))
-                        .and_then(|s| s.group_id.as_deref())
-                });
-            if let Some(gid) = group_id {
-                let in_group: Vec<String> = snap
-                    .sessions
-                    .iter()
-                    .filter(|s| s.archived_at.is_none() && s.group_id.as_deref() == Some(gid))
-                    .take(4)
-                    .map(|s| s.id.clone())
-                    .collect();
-                if in_group.len() >= 2 {
-                    return in_group;
-                }
-            }
-            return snap
-                .sessions
-                .iter()
-                .filter(|sess| sess.archived_at.is_none())
-                .take(3)
-                .map(|sess| sess.id.clone())
-                .collect();
-        }
-        Vec::new()
     }
 
     fn cycle_workspace(&mut self, delta: isize) {
@@ -4473,30 +4451,6 @@ impl UiState {
             SidebarSort::Status => SidebarSort::Folder,
             SidebarSort::Folder => SidebarSort::Created,
         };
-    }
-
-    /// Toggles Focus mode on the currently focused group (or leaves Focus mode).
-    pub fn toggle_focus_mode(&mut self) {
-        let all_group_keys: Vec<String> = self
-            .app
-            .snapshot
-            .as_ref()
-            .map(|s| s.groups.iter().map(|g| g.id.clone()).collect())
-            .unwrap_or_default();
-        if let Some(active) = self.app.sidebar.focused_group.clone() {
-            self.app
-                .sidebar
-                .toggle_focus_group(&active, &all_group_keys);
-            return;
-        }
-        let target = self
-            .focused_session_id()
-            .and_then(|id| self.session(id))
-            .and_then(|s| s.group_id.clone())
-            .or_else(|| all_group_keys.first().cloned());
-        if let Some(g) = target {
-            self.app.sidebar.toggle_focus_group(&g, &all_group_keys);
-        }
     }
 
     /// Runs the Command Palette search and executes the highlighted row.
@@ -5238,14 +5192,21 @@ mod tests {
 
     #[test]
     fn archiving_a_group_or_workspace_waits_for_a_yes() {
-        let mut ui = ui_with(acmd_wire::Snapshot::default());
+        let mut ui = ui_with(acmd_wire::Snapshot {
+            groups: vec![Group {
+                id: "g1".to_string(),
+                host: Some("studio".to_string()),
+                ..Group::default()
+            }],
+            ..Default::default()
+        });
 
-        ui.ask_archive_group("g1", Some("studio".to_string()), "API");
+        ui.ask_archive(Picked::group("studio/g1"));
         assert!(ui.sent_ops.is_empty());
         ui.close_overlay();
         assert!(ui.sent_ops.is_empty());
 
-        ui.ask_archive_group("g1", Some("studio".to_string()), "API");
+        ui.ask_archive(Picked::group("studio/g1"));
         ui.confirm_active_dialog();
         ui.ask_archive_workspace("w1", Some(String::new()), "Work");
         ui.confirm_active_dialog();

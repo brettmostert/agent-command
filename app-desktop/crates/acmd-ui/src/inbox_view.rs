@@ -168,7 +168,7 @@ pub fn build_inbox_view(state: &UiState) -> El {
         .key("inbox-overlay")
         .role("dialog")
         .label("Inbox")
-        .pin(Some(0.0), Some(0.0), Some(24.0), Some(0.0))
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(24.0))
         .fill(t.window_bg)
         .child(topbar)
         .child(content)

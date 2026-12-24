@@ -793,7 +793,7 @@ pub fn build_resume_browser(state: &UiState) -> El {
 pub fn build_confirm_dialog(state: &UiState, dlg: &ConfirmDialog) -> El {
     let t = state.ui_theme;
     let (title, body_el, confirm_lbl, destructive) = match dlg {
-        ConfirmDialog::RenameSession { current_name, .. } => {
+        ConfirmDialog::RenameSessions { ids, current_name } => {
             let inp = text_input(&state.rename_edit, TextStyle::new(13.0, 450.0))
                 .key("confirm-rename-input")
                 .label("New session name")
@@ -806,7 +806,11 @@ pub fn build_confirm_dialog(state: &UiState, dlg: &ConfirmDialog) -> El {
                 .on_edit(|ui: &mut UiState| &mut ui.rename_edit)
                 .on_submit(|ui: &mut UiState, _| ui.confirm_active_dialog());
             (
-                "Rename Session",
+                if ids.len() > 1 {
+                    "Rename Sessions (numbered in order)"
+                } else {
+                    "Rename Session"
+                },
                 el().w_full()
                     .px(10.0)
                     .py(7.0)
@@ -818,17 +822,15 @@ pub fn build_confirm_dialog(state: &UiState, dlg: &ConfirmDialog) -> El {
                 false,
             )
         }
-        ConfirmDialog::ArchiveSession { name, .. } => (
-            "Archive Session",
-            text(format!(
-                "Archive \"{name}\"? You can unarchive or resume it later."
-            ))
-            .font(TextStyle::new(12.5, 400.0))
-            .color(t.text_secondary)
-            .wrap(),
-            "Archive",
-            false,
-        ),
+        ConfirmDialog::ArchivePicked { prompt, .. } => {
+            ("Archive", prompt_body(prompt, t), "Archive", true)
+        }
+        ConfirmDialog::DeleteGroup { prompt, .. } => {
+            ("Delete Group", prompt_body(prompt, t), "Delete", true)
+        }
+        ConfirmDialog::LeaveFanOut { prompt, .. } => {
+            ("Move Out of Fan-Out", prompt_body(prompt, t), "Move", false)
+        }
         ConfirmDialog::PurgeSession { name, .. } => (
             "Purge Session",
             text(format!(
@@ -842,9 +844,6 @@ pub fn build_confirm_dialog(state: &UiState, dlg: &ConfirmDialog) -> El {
         ),
         ConfirmDialog::ClearArchive { prompt } => {
             ("Clear Archive", prompt_body(prompt, t), "Delete", true)
-        }
-        ConfirmDialog::ArchiveGroup { prompt, .. } => {
-            ("Archive Group", prompt_body(prompt, t), "Archive", true)
         }
         ConfirmDialog::ArchiveWorkspace { prompt, .. } => {
             ("Archive Workspace", prompt_body(prompt, t), "Archive", true)

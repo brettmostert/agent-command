@@ -2,7 +2,7 @@
 
 use acmd_core::{PaneNode, SplitDirection};
 use rune::tok::{Family, TextStyle};
-use rune::{Cursor, Drag, El, ImePurpose, Key, Phase, col, el, row, spacer, text};
+use rune::{Cursor, Drag, El, ImePurpose, Key, KeyEvent, Phase, Tx, col, el, row, spacer, text};
 
 use crate::marks::{abbreviate_home_path, session_mark};
 use crate::state::UiState;
@@ -829,67 +829,85 @@ fn render_terminal_surface(
                 ui.terminals.resize(&sid_layout, cols, rows);
             }
         })
-        .on_key(move |ui: &mut UiState, ev, tx| {
-            if !matches!(ui.app.overlay, acmd_core::ActiveOverlay::None) {
-                return false;
-            }
-            let is_copy = (ev.mods.cmd && matches!(&ev.key, Key::Command('c' | 'C')))
-                || (ev.mods.ctrl
-                    && ev.mods.shift
-                    && matches!(&ev.key, Key::Text(s) if s.eq_ignore_ascii_case("c")));
-            if is_copy && ui.copy_terminal_selection(&sid_key) {
-                return true;
-            }
-            let is_select_all = (ev.mods.cmd && matches!(&ev.key, Key::Command('a' | 'A')))
-                || (ev.mods.ctrl
-                    && ev.mods.shift
-                    && matches!(&ev.key, Key::Text(s) if s.eq_ignore_ascii_case("a")));
-            if is_select_all {
-                ui.select_all_terminal(&sid_key);
-                return true;
-            }
-            let is_paste = (ev.mods.cmd
-                && matches!(&ev.key, Key::Command('v' | 'V') | Key::Text(_)))
-                && matches!(&ev.key, Key::Command('v' | 'V'))
-                || (ev.mods.ctrl
-                    && ev.mods.shift
-                    && matches!(&ev.key, Key::Text(s) if s.eq_ignore_ascii_case("v")));
-            if is_paste {
-                let sid = sid_key.clone();
-                tx.read_clipboard(move |ui: &mut UiState, clip, _| {
-                    ui.terminals.paste(&sid, clip.text().to_string());
-                });
-                return true;
-            }
-            if ev.mods.shift && matches!(ev.key, Key::PageUp) {
-                ui.scroll_terminal_delta(&sid_key, -12);
-                return true;
-            }
-            if ev.mods.shift && matches!(ev.key, Key::PageDown) {
-                ui.scroll_terminal_delta(&sid_key, 12);
-                return true;
-            }
-            if (ev.mods.shift || ev.mods.cmd) && matches!(ev.key, Key::Home) {
-                ui.terminals.scroll_top(&sid_key);
-                return true;
-            }
-            if (ev.mods.shift || ev.mods.cmd) && matches!(ev.key, Key::End) {
-                ui.terminals.scroll_bottom(&sid_key);
-                return true;
-            }
-            let is_clear = ev.mods.cmd && matches!(&ev.key, Key::Command('k' | 'K'));
-            if is_clear {
-                ui.terminals.send_input(&sid_key, vec![0x0c]);
-                return true;
-            }
-            if let Some(bytes) = encode_rune_key_for_terminal(ev) {
-                ui.term_selection = None;
-                ui.terminals.send_input(&sid_key, bytes);
-                return true;
-            }
-            false
-        })
+        .on_key(move |ui: &mut UiState, ev, tx| terminal_key(ui, &sid_key, ev, tx))
         .child(content)
+}
+
+/// Types into a session's terminal, or copies, pastes or scrolls it.
+fn terminal_key(ui: &mut UiState, session_id: &str, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if !matches!(ui.app.overlay, acmd_core::ActiveOverlay::None) {
+        return false;
+    }
+    let is_copy = (ev.mods.cmd && matches!(&ev.key, Key::Command('c' | 'C')))
+        || (ev.mods.ctrl
+            && ev.mods.shift
+            && matches!(&ev.key, Key::Text(s) if s.eq_ignore_ascii_case("c")));
+    if is_copy && ui.copy_terminal_selection(session_id) {
+        return true;
+    }
+    let is_select_all = (ev.mods.cmd && matches!(&ev.key, Key::Command('a' | 'A')))
+        || (ev.mods.ctrl
+            && ev.mods.shift
+            && matches!(&ev.key, Key::Text(s) if s.eq_ignore_ascii_case("a")));
+    if is_select_all {
+        ui.select_all_terminal(session_id);
+        return true;
+    }
+    let is_paste = (ev.mods.cmd && matches!(&ev.key, Key::Command('v' | 'V') | Key::Text(_)))
+        && matches!(&ev.key, Key::Command('v' | 'V'))
+        || (ev.mods.ctrl
+            && ev.mods.shift
+            && matches!(&ev.key, Key::Text(s) if s.eq_ignore_ascii_case("v")));
+    if is_paste {
+        let sid = session_id.to_string();
+        tx.read_clipboard(move |ui: &mut UiState, clip, _| {
+            ui.terminals.paste(&sid, clip.text().to_string());
+        });
+        return true;
+    }
+    if ev.mods.shift && matches!(ev.key, Key::PageUp) {
+        ui.scroll_terminal_delta(session_id, -12);
+        return true;
+    }
+    if ev.mods.shift && matches!(ev.key, Key::PageDown) {
+        ui.scroll_terminal_delta(session_id, 12);
+        return true;
+    }
+    if (ev.mods.shift || ev.mods.cmd) && matches!(ev.key, Key::Home) {
+        ui.terminals.scroll_top(session_id);
+        return true;
+    }
+    if (ev.mods.shift || ev.mods.cmd) && matches!(ev.key, Key::End) {
+        ui.terminals.scroll_bottom(session_id);
+        return true;
+    }
+    let is_clear = ev.mods.cmd && matches!(&ev.key, Key::Command('k' | 'K'));
+    if is_clear {
+        ui.terminals.send_input(session_id, vec![0x0c]);
+        return true;
+    }
+    if let Some(bytes) = encode_rune_key_for_terminal(ev) {
+        ui.term_selection = None;
+        ui.terminals.send_input(session_id, bytes);
+        return true;
+    }
+    false
+}
+
+/// Types into the terminal of the session you're in, and gives it the keyboard:
+/// a click elsewhere in the window takes the keyboard from it.
+pub fn type_in_focused_terminal(ui: &mut UiState, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if ui.sidebar_focused || ui.crud_modal.is_some() || ui.context_menu.is_some() {
+        return false;
+    }
+    let shown = ui.app.panes.shown();
+    let Some(sid) = shown.focused_session().map(str::to_string) else {
+        return false;
+    };
+    if let Some(pane) = Some(&shown.focused) {
+        tx.focus(format!("term-box-{pane}"), false);
+    }
+    terminal_key(ui, &sid, ev, tx)
 }
 
 fn short_id(id: &str) -> String {

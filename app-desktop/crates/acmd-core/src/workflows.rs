@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use acmd_wire::{FanOutNewRequest, FanOutRun, Session, Snapshot};
 
 use crate::archive::Prompt;
+use crate::moves::{MoveTo, Picked};
 
 /// Harness Picker + Remote Folder Chooser modal state.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -228,13 +229,15 @@ fn to_resumable(s: &Session) -> ResumableEntry {
 /// Confirmation or single-field prompt dialog state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfirmDialog {
-    RenameSession {
-        id: String,
+    /// Renames sessions. The daemon numbers several, in order.
+    RenameSessions {
+        ids: Vec<String>,
         current_name: String,
     },
-    ArchiveSession {
-        id: String,
-        name: String,
+    /// Archives sessions and groups.
+    ArchivePicked {
+        picked: Picked,
+        prompt: Prompt,
     },
     PurgeSession {
         id: String,
@@ -243,9 +246,15 @@ pub enum ConfirmDialog {
     ClearArchive {
         prompt: Prompt,
     },
-    ArchiveGroup {
+    DeleteGroup {
         id: String,
         host: Option<String>,
+        prompt: Prompt,
+    },
+    /// Moves sessions out of a fan-out, which they can't go back into.
+    LeaveFanOut {
+        picked: Picked,
+        to: MoveTo,
         prompt: Prompt,
     },
     ArchiveWorkspace {

@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use acmd_wire::{Group, Session, Snapshot, Workspace};
 
+use crate::moves::{Picked, group};
 use crate::status::is_agent_session;
 
 /// A question asked before something that can't be taken back easily.
@@ -40,7 +41,7 @@ fn same_host(a: Option<&str>, b: Option<&str>) -> bool {
     a.unwrap_or_default() == b.unwrap_or_default()
 }
 
-fn counted(n: usize, one: &str) -> String {
+pub(crate) fn counted(n: usize, one: &str) -> String {
     if n == 1 {
         format!("1 {one}")
     } else {
@@ -230,6 +231,61 @@ pub fn archive_group_prompt(
             )
         },
         note: notes.join(" "),
+    }
+}
+
+/// The question asked before sessions and groups are archived.
+#[must_use]
+pub fn archive_picked_prompt(snap: &Snapshot, picked: &Picked) -> Prompt {
+    if let ([], [key]) = (picked.sessions.as_slice(), picked.groups.as_slice())
+        && let Some(g) = group(snap, key)
+    {
+        return archive_group_prompt(snap, g.host.as_deref(), &g.id, &g.name);
+    }
+    let mut sessions: Vec<&Session> = snap
+        .sessions
+        .iter()
+        .filter(|s| picked.sessions.contains(&s.id))
+        .collect();
+    for g in picked.groups.iter().filter_map(|k| group(snap, k)) {
+        for s in sessions_in_group(snap, g.host.as_deref(), &g.id) {
+            if !sessions.iter().any(|have| have.id == s.id) {
+                sessions.push(s);
+            }
+        }
+    }
+    let mut notes = archive_notes(&sessions);
+    if sessions.iter().any(|s| is_agent_session(s)) {
+        notes.push("Agents' conversations are kept, so you can continue them later.".to_string());
+    }
+    Prompt {
+        title: format!("Archive {}?", picked.describe(snap)),
+        note: notes.join(" "),
+    }
+}
+
+/// The question asked before a group is deleted, which archives its sessions.
+#[must_use]
+pub fn delete_group_prompt(
+    snap: &Snapshot,
+    host: Option<&str>,
+    group_id: &str,
+    name: &str,
+) -> Prompt {
+    let sessions = sessions_in_group(snap, host, group_id);
+    if sessions.is_empty() {
+        return Prompt {
+            title: format!("Delete {name}?"),
+            note: "It has no sessions.".to_string(),
+        };
+    }
+    let archive = archive_group_prompt(snap, host, group_id, name);
+    Prompt {
+        title: format!(
+            "Delete {name}, and archive its {}?",
+            counted(sessions.len(), "session")
+        ),
+        note: format!("To keep a session, move it out first. {}", archive.note),
     }
 }
 

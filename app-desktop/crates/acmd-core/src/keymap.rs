@@ -41,7 +41,7 @@ impl KeySection {
             Self::App => "App",
             Self::Panes => "Panes",
             Self::GoTo => "Go to",
-            Self::Lists => "Lists",
+            Self::Lists => "Lists: the sidebar, Inbox and Scheduled",
             Self::Inbox => "Inbox",
             Self::Scheduled => "Scheduled jobs",
             Self::Editing => "Markdown editor",
@@ -107,18 +107,28 @@ pub enum KeyAction {
     Session7,
     Session8,
     Session9,
-    // Lists
+    // Lists: the sidebar, Inbox and Scheduled
+    ListUp,
+    ListDown,
+    ListCollapse,
+    ListExpand,
+    ListOpen,
+    ListBack,
+    ListMark,
+    ListMove,
+    ListNext,
+    ListGo,
+    ListRemove,
     ListToggleFocus,
-    ListMarkSession,
-    ListClearMarks,
     // Inbox
-    InboxNext,
-    InboxPrev,
+    InboxReply,
     InboxDismiss,
     InboxToggleRead,
     // Scheduled
     ScheduledNewJob,
+    ScheduledEditJob,
     ScheduledRunNow,
+    ScheduledPause,
     // Editing
     EditBold,
     EditItalic,
@@ -182,15 +192,25 @@ impl KeyAction {
             Self::Session7,
             Self::Session8,
             Self::Session9,
+            Self::ListUp,
+            Self::ListDown,
+            Self::ListCollapse,
+            Self::ListExpand,
+            Self::ListOpen,
+            Self::ListBack,
+            Self::ListMark,
+            Self::ListMove,
+            Self::ListNext,
+            Self::ListGo,
+            Self::ListRemove,
             Self::ListToggleFocus,
-            Self::ListMarkSession,
-            Self::ListClearMarks,
-            Self::InboxNext,
-            Self::InboxPrev,
+            Self::InboxReply,
             Self::InboxDismiss,
             Self::InboxToggleRead,
             Self::ScheduledNewJob,
+            Self::ScheduledEditJob,
             Self::ScheduledRunNow,
+            Self::ScheduledPause,
             Self::EditBold,
             Self::EditItalic,
             Self::EditCode,
@@ -259,15 +279,25 @@ impl KeyAction {
             Self::Session7 => "goto.7",
             Self::Session8 => "goto.8",
             Self::Session9 => "goto.9",
+            Self::ListUp => "list.up",
+            Self::ListDown => "list.down",
+            Self::ListCollapse => "list.left",
+            Self::ListExpand => "list.right",
+            Self::ListOpen => "list.open",
+            Self::ListBack => "list.back",
+            Self::ListMark => "list.mark",
+            Self::ListMove => "list.move",
+            Self::ListNext => "list.next",
+            Self::ListGo => "list.go",
+            Self::ListRemove => "list.remove",
             Self::ListToggleFocus => "list.focus_mode",
-            Self::ListMarkSession => "list.mark",
-            Self::ListClearMarks => "list.clear_marks",
-            Self::InboxNext => "inbox.next",
-            Self::InboxPrev => "inbox.prev",
+            Self::InboxReply => "inbox.reply",
             Self::InboxDismiss => "inbox.dismiss",
             Self::InboxToggleRead => "inbox.read",
             Self::ScheduledNewJob => "scheduled.new",
+            Self::ScheduledEditJob => "scheduled.edit",
             Self::ScheduledRunNow => "scheduled.run",
+            Self::ScheduledPause => "scheduled.pause",
             Self::EditBold => "edit.bold",
             Self::EditItalic => "edit.italic",
             Self::EditCode => "edit.code",
@@ -329,15 +359,25 @@ impl KeyAction {
             Self::Session7 => "Go to Session 7",
             Self::Session8 => "Go to Session 8",
             Self::Session9 => "Go to Session 9",
+            Self::ListUp => "Move Up",
+            Self::ListDown => "Move Down",
+            Self::ListCollapse => "Collapse",
+            Self::ListExpand => "Expand",
+            Self::ListOpen => "Open",
+            Self::ListBack => "Back",
+            Self::ListMark => "Mark or Unmark",
+            Self::ListMove => "Move…",
+            Self::ListNext => "Next Needing Attention",
+            Self::ListGo => "Go to the Session",
+            Self::ListRemove => "Dismiss or Delete",
             Self::ListToggleFocus => "Toggle Focus Mode",
-            Self::ListMarkSession => "Mark or Unmark Session",
-            Self::ListClearMarks => "Clear Marked Sessions",
-            Self::InboxNext => "Next Inbox Item",
-            Self::InboxPrev => "Previous Inbox Item",
+            Self::InboxReply => "Reply",
             Self::InboxDismiss => "Dismiss Inbox Item",
-            Self::InboxToggleRead => "Toggle Read",
+            Self::InboxToggleRead => "Mark Read or Unread",
             Self::ScheduledNewJob => "New Scheduled Job",
-            Self::ScheduledRunNow => "Run Selected Job Now",
+            Self::ScheduledEditJob => "Edit the Job",
+            Self::ScheduledRunNow => "Run the Job Now",
+            Self::ScheduledPause => "Pause or Resume the Job",
             Self::EditBold => "Bold",
             Self::EditItalic => "Italic",
             Self::EditCode => "Inline Code",
@@ -374,13 +414,23 @@ impl KeyAction {
             | Self::Session7
             | Self::Session8
             | Self::Session9 => KeySection::GoTo,
-            Self::ListToggleFocus | Self::ListMarkSession | Self::ListClearMarks => {
-                KeySection::Lists
-            }
-            Self::InboxNext | Self::InboxPrev | Self::InboxDismiss | Self::InboxToggleRead => {
-                KeySection::Inbox
-            }
-            Self::ScheduledNewJob | Self::ScheduledRunNow => KeySection::Scheduled,
+            Self::ListUp
+            | Self::ListDown
+            | Self::ListCollapse
+            | Self::ListExpand
+            | Self::ListOpen
+            | Self::ListBack
+            | Self::ListMark
+            | Self::ListMove
+            | Self::ListNext
+            | Self::ListGo
+            | Self::ListRemove
+            | Self::ListToggleFocus => KeySection::Lists,
+            Self::InboxReply | Self::InboxDismiss | Self::InboxToggleRead => KeySection::Inbox,
+            Self::ScheduledNewJob
+            | Self::ScheduledEditJob
+            | Self::ScheduledRunNow
+            | Self::ScheduledPause => KeySection::Scheduled,
             Self::EditBold | Self::EditItalic | Self::EditCode | Self::EditTogglePreview => {
                 KeySection::Editing
             }
@@ -517,6 +567,29 @@ impl KeyCombo {
         }
     }
 }
+
+/// The keys that work in a list. They're the same on every system.
+const LIST_KEYS: &[(KeyAction, &str)] = &[
+    (KeyAction::ListUp, "up,ctrl+k,k"),
+    (KeyAction::ListDown, "down,ctrl+j,j"),
+    (KeyAction::ListCollapse, "left,ctrl+h,h"),
+    (KeyAction::ListExpand, "right,ctrl+l,l"),
+    (KeyAction::ListOpen, "enter"),
+    (KeyAction::ListBack, "escape"),
+    (KeyAction::ListMark, "x"),
+    (KeyAction::ListMove, "m"),
+    (KeyAction::ListNext, "tab"),
+    (KeyAction::ListGo, "g"),
+    (KeyAction::ListRemove, "backspace"),
+    (KeyAction::ListToggleFocus, "f"),
+    (KeyAction::InboxReply, "r"),
+    (KeyAction::InboxDismiss, "d"),
+    (KeyAction::InboxToggleRead, "u"),
+    (KeyAction::ScheduledNewJob, "n"),
+    (KeyAction::ScheduledEditJob, "e"),
+    (KeyAction::ScheduledRunNow, "r"),
+    (KeyAction::ScheduledPause, "p"),
+];
 
 /// Complete keymap with defaults and user overrides.
 #[derive(Debug, Clone)]
@@ -843,6 +916,12 @@ impl Keymap {
             KeyAction::EditTogglePreview,
             vec![KeyCombo::primary_shift("v", macos)],
         );
+        for (action, keys) in LIST_KEYS {
+            b.insert(
+                *action,
+                keys.split(',').filter_map(KeyCombo::parse_wire).collect(),
+            );
+        }
         Self { macos, bindings: b }
     }
 
@@ -875,6 +954,19 @@ impl Keymap {
             })
             .find(|(_, combos)| combos.iter().any(|c| normalize(c) == norm))
             .map(|(&action, _)| action)
+    }
+
+    /// Resolves a key pressed in a list, trying each section in turn.
+    #[must_use]
+    pub fn lookup_in(&self, sections: &[KeySection], combo: &KeyCombo) -> Option<KeyAction> {
+        let norm = normalize(combo);
+        sections.iter().find_map(|&section| {
+            self.bindings
+                .iter()
+                .filter(|(action, _)| action.section() == section)
+                .find(|(_, combos)| combos.iter().any(|c| normalize(c) == norm))
+                .map(|(&action, _)| action)
+        })
     }
 
     /// Returns the display string for `action`'s primary shortcut, if bound.
