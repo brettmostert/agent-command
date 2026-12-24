@@ -8,11 +8,11 @@ use std::time::{Duration, Instant};
 
 use acmd_core::{
     AcmdUpgradeState, ActiveOverlay, AppState, ConfirmDialog, ConnectionState, DesktopPrefs,
-    FocusDirection, HEALTH_ACMD_OLDER, HEALTH_SETUP_REFRESH, HostFilter, InboxFilter, KeyAction,
-    KeyCombo, PaletteCommand, PaletteContext, PaletteItem, PaletteSection, Picked, PopupOpens,
-    PopupStyle, ReleaseChange, ReleaseEntry, ReportDraft, ReportKind, Runs, SettingsSection,
-    SidebarSort, SidebarViewMode, SplitDirection, TranscriptState, filter_palette,
-    is_agent_session, next_inbox_selection, visible_inbox_items,
+    FocusDirection, HEALTH_ACMD_OLDER, HEALTH_SETUP_REFRESH, InboxFilter, KeyAction, KeyCombo,
+    PaletteCommand, PaletteContext, PaletteItem, PaletteSection, Picked, PopupOpens, PopupStyle,
+    ReleaseChange, ReleaseEntry, ReportDraft, ReportKind, Runs, SettingsSection, SidebarViewMode,
+    SplitDirection, TranscriptState, filter_palette, is_agent_session, next_inbox_selection,
+    visible_inbox_items,
 };
 use acmd_ipc::{DaemonClient, Paths};
 use acmd_platform::{
@@ -31,7 +31,8 @@ use acmd_wire::{
 use rune::{AppHandle, TextEdit};
 use serde_json::json;
 
-use crate::context_menu::{ContextMenuState, ContextMenuTarget, CrudModal};
+use crate::context_menu::{ContextMenuState, ContextMenuTarget};
+use crate::entity_form::{CrudModal, LinkEdit};
 use crate::markdown_view::{MarkdownFormat, apply_markdown_format};
 use crate::platform_bridge::DesktopBridge;
 use crate::popup::PopupWindow;
@@ -147,12 +148,16 @@ pub struct UiState {
     pub crud_modal: Option<CrudModal>,
     /// What to move into the group the open form makes.
     pub crud_moving: Picked,
+    /// What comes back into the workspace being made.
+    pub crud_unarchiving: Option<acmd_core::Archived>,
     /// The daemon ops sent, for tests to check.
     #[cfg(test)]
     pub sent_ops: Vec<(&'static str, serde_json::Value)>,
     pub crud_name_edit: TextEdit,
     pub crud_path_edit: TextEdit,
     pub crud_desc_edit: TextEdit,
+    pub crud_setup_edit: TextEdit,
+    pub crud_links: Vec<LinkEdit>,
     pub socket_display: String,
     pub toast: Option<String>,
     pub demo_mode: bool,
@@ -272,11 +277,14 @@ impl UiState {
             context_menu: None,
             crud_modal: None,
             crud_moving: Picked::default(),
+            crud_unarchiving: None,
             #[cfg(test)]
             sent_ops: Vec::new(),
             crud_name_edit: TextEdit::default(),
             crud_path_edit: TextEdit::default(),
             crud_desc_edit: TextEdit::default(),
+            crud_setup_edit: TextEdit::default(),
+            crud_links: Vec::new(),
             socket_display,
             toast: None,
             demo_mode: false,
@@ -389,50 +397,6 @@ impl UiState {
         self.context_menu = Some(ContextMenuState { target, x, y });
     }
 
-    /// Opens the Group / Folder create or edit modal dialog.
-    #[allow(clippy::too_many_arguments)]
-    pub fn open_group_crud_modal(
-        &mut self,
-        id: Option<String>,
-        host: Option<String>,
-        workspace_id: Option<String>,
-        is_folder: bool,
-        name: &str,
-        path: &str,
-        color: &str,
-    ) {
-        self.crud_moving = Picked::default();
-        self.crud_name_edit = TextEdit::new(name);
-        self.crud_path_edit = TextEdit::new(path);
-        self.crud_desc_edit = TextEdit::default();
-        self.crud_modal = Some(CrudModal::Group {
-            id,
-            host,
-            workspace_id,
-            is_folder,
-            color: if color.is_empty() {
-                "blue".to_string()
-            } else {
-                color.to_string()
-            },
-        });
-    }
-
-    /// Opens the Workspace create or edit modal dialog.
-    pub fn open_workspace_crud_modal(
-        &mut self,
-        id: Option<String>,
-        host: Option<String>,
-        name: &str,
-        path: &str,
-        description: &str,
-    ) {
-        self.crud_name_edit = TextEdit::new(name);
-        self.crud_path_edit = TextEdit::new(path);
-        self.crud_desc_edit = TextEdit::new(description);
-        self.crud_modal = Some(CrudModal::Workspace { id, host });
-    }
-
     /// Looks up a workspace by its key: `host/id`, or `id` on this machine.
     #[must_use]
     pub fn workspace_by_key(&self, key: &str) -> Option<&Workspace> {
@@ -441,131 +405,6 @@ impl UiState {
             .iter()
             .flatten()
             .find(|w| acmd_core::entity_key(w.host.as_deref(), &w.id) == key)
-    }
-
-    /// Opens the form for a workspace's details.
-    pub fn edit_workspace(&mut self, key: &str) {
-        let Some(w) = self.workspace_by_key(key).cloned() else {
-            return;
-        };
-        self.open_workspace_crud_modal(
-            Some(w.id),
-            w.host.filter(|h| !h.is_empty()),
-            &w.name,
-            w.path.as_deref().unwrap_or(""),
-            w.description.as_deref().unwrap_or(""),
-        );
-    }
-
-    /// Submits the active Group / Folder / Workspace CRUD dialog to the daemon.
-    pub fn submit_crud_modal(&mut self) {
-        let Some(modal) = self.crud_modal.clone() else {
-            return;
-        };
-        let name = self.crud_name_edit.text.trim().to_string();
-        if name.is_empty() {
-            self.toast = Some("Enter a name first".to_string());
-            return;
-        }
-        let path = self.crud_path_edit.text.trim().to_string();
-        let desc = self.crud_desc_edit.text.trim().to_string();
-
-        match modal {
-            CrudModal::Group {
-                id: None,
-                is_folder: true,
-                ..
-            } if path.is_empty() => {
-                self.toast = Some("Enter the folder's path first".to_string());
-                return;
-            }
-            CrudModal::Group {
-                id: None,
-                host,
-                workspace_id,
-                color,
-                ..
-            } => {
-                let mut body = json!({ "text": name, "color": color });
-                if !path.is_empty() {
-                    body["path"] = json!(path);
-                }
-                if let Some(ws) = workspace_id.as_deref().filter(|s| !s.is_empty()) {
-                    body["workspace_id"] = json!(ws);
-                }
-                if let Some(h) = host.as_deref().filter(|s| !s.is_empty()) {
-                    body["host"] = json!(h);
-                }
-                let moving = std::mem::take(&mut self.crud_moving);
-                self.send_daemon_op_then("group.create", body, move |ui, made| {
-                    if let Ok(mut group) = serde_json::from_value::<Group>(made) {
-                        group.host = host;
-                        ui.move_into_new_group(moving, group);
-                    }
-                });
-            }
-            CrudModal::Group {
-                id: Some(gid),
-                host,
-                color,
-                ..
-            } => {
-                let with_host = |mut body: serde_json::Value| {
-                    if let Some(h) = host.as_deref().filter(|s| !s.is_empty()) {
-                        body["host"] = json!(h);
-                    }
-                    body
-                };
-                self.send_daemon_op(
-                    "group.rename",
-                    with_host(json!({ "group_id": gid, "text": name })),
-                );
-                self.send_daemon_op(
-                    "group.color",
-                    with_host(json!({ "group_id": gid, "color": color })),
-                );
-                self.send_daemon_op(
-                    "group.path",
-                    with_host(json!({ "group_id": gid, "path": path })),
-                );
-            }
-            CrudModal::Workspace { id: None, host } => {
-                let mut body = json!({ "text": name });
-                if !desc.is_empty() {
-                    body["description"] = json!(desc);
-                }
-                if !path.is_empty() {
-                    body["path"] = json!(path);
-                }
-                if let Some(h) = host.as_deref().filter(|s| !s.is_empty()) {
-                    body["host"] = json!(h);
-                }
-                self.send_daemon_op("workspace.create", body);
-            }
-            CrudModal::Workspace {
-                id: Some(ws_id),
-                host,
-            } => {
-                // The daemon saves all of a workspace's details at once, so an edit
-                // that left its links out would erase them.
-                let links = self
-                    .workspace(&ws_id, host.as_deref())
-                    .and_then(|w| w.links.clone())
-                    .unwrap_or_default();
-                let mut body = json!({
-                    "workspace_id": ws_id,
-                    "text": name,
-                    "description": desc,
-                    "path": path,
-                    "links": links,
-                });
-                if let Some(h) = host.as_deref().filter(|s| !s.is_empty()) {
-                    body["host"] = json!(h);
-                }
-                self.send_daemon_op("workspace.edit", body);
-            }
-        }
-        self.crud_modal = None;
     }
 
     /// Looks up a workspace by its host (`None` or `""` is this machine) and ID.
@@ -2881,6 +2720,9 @@ impl UiState {
         if let ConfirmDialog::RenameSessions { current_name, .. } = &dlg {
             self.rename_edit = TextEdit::new(current_name);
         }
+        if let ConfirmDialog::UnarchiveAs(back) = &dlg {
+            self.rename_edit = TextEdit::new(back.name.as_deref().unwrap_or_default());
+        }
         self.app.overlay = ActiveOverlay::Confirm(dlg);
     }
 
@@ -2965,6 +2807,16 @@ impl UiState {
                         json!({ "targets": targets, "text": name }),
                     );
                 }
+            }
+            ConfirmDialog::UnarchiveAs(mut back) => {
+                let name = self.rename_edit.text.trim().to_string();
+                if name.is_empty() {
+                    return;
+                }
+                back.name = Some(name);
+                self.close_overlay();
+                self.bring_back(back);
+                return;
             }
             ConfirmDialog::ArchivePicked { picked, .. } => self.archive_now(&picked),
             ConfirmDialog::LeaveFanOut { picked, to, .. } => self.move_now(&picked, &to),
@@ -4098,22 +3950,6 @@ impl UiState {
         self.app.sidebar.workspace = keys[next].clone();
     }
 
-    /// Cycles the sidebar host filter (`All` -> `Local` -> `Remote` -> each host).
-    pub fn cycle_sidebar_host_filter(&mut self) {
-        let mut hosts: Vec<HostFilter> =
-            vec![HostFilter::All, HostFilter::Local, HostFilter::Remote];
-        if let Some(snap) = &self.app.snapshot {
-            for h in snap.remote_hosts.as_deref().unwrap_or(&[]) {
-                hosts.push(HostFilter::Host(h.name.clone()));
-            }
-        }
-        let idx = hosts
-            .iter()
-            .position(|f| f == &self.app.sidebar.host_filter)
-            .unwrap_or(0);
-        self.app.sidebar.host_filter = hosts[(idx + 1) % hosts.len()].clone();
-    }
-
     /// Shows the session set containing `first_session_id`, unhiding all panes if all were closed.
     pub fn show_session_set(&mut self, first_session_id: &str) {
         self.app.panes.show_set(first_session_id);
@@ -4291,17 +4127,7 @@ impl UiState {
             SidebarViewMode::Groups => SidebarViewMode::List,
             SidebarViewMode::List => SidebarViewMode::Groups,
         };
-    }
-
-    /// Cycles sidebar sort mode.
-    pub fn cycle_sidebar_sort(&mut self) {
-        self.app.sidebar.sort = match self.app.sidebar.sort {
-            SidebarSort::Created => SidebarSort::Name,
-            SidebarSort::Name => SidebarSort::Activity,
-            SidebarSort::Activity => SidebarSort::Status,
-            SidebarSort::Status => SidebarSort::Folder,
-            SidebarSort::Folder => SidebarSort::Created,
-        };
+        self.save_prefs();
     }
 
     /// Runs the Command Palette search and executes the highlighted row.

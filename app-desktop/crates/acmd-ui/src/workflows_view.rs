@@ -463,40 +463,50 @@ pub fn build_resume_browser(state: &UiState) -> El {
     modal_shell("resume-browser-overlay", "Resume Session", 580.0, t, body)
 }
 
+/// The one field of a dialog that asks for a name.
+fn name_field(state: &UiState, label: &str, was: &str) -> El {
+    let t = state.ui_theme;
+    let input = text_input(&state.rename_edit, TextStyle::new(13.0, 450.0))
+        .key("confirm-rename-input")
+        .label(label.to_string())
+        .w_full()
+        .single_line()
+        .placeholder(was.to_string(), t.text_muted)
+        .color(t.text_primary)
+        .caret(t.accent, t.selected)
+        .autofocus()
+        .on_edit(|ui: &mut UiState| &mut ui.rename_edit)
+        .on_submit(|ui: &mut UiState, _| ui.confirm_active_dialog());
+    el().w_full()
+        .px(10.0)
+        .py(7.0)
+        .radius(6.0)
+        .fill(t.window_bg)
+        .border(1.0, t.border)
+        .child(input)
+}
+
 /// Builds confirmation and single-field Rename dialogs.
 #[must_use]
 pub fn build_confirm_dialog(state: &UiState, dlg: &ConfirmDialog) -> El {
     let t = state.ui_theme;
     let (title, body_el, confirm_lbl, destructive) = match dlg {
-        ConfirmDialog::RenameSessions { ids, current_name } => {
-            let inp = text_input(&state.rename_edit, TextStyle::new(13.0, 450.0))
-                .key("confirm-rename-input")
-                .label("New session name")
-                .w_full()
-                .single_line()
-                .placeholder(current_name.clone(), t.text_muted)
-                .color(t.text_primary)
-                .caret(t.accent, t.selected)
-                .autofocus()
-                .on_edit(|ui: &mut UiState| &mut ui.rename_edit)
-                .on_submit(|ui: &mut UiState, _| ui.confirm_active_dialog());
-            (
-                if ids.len() > 1 {
-                    "Rename Sessions (numbered in order)"
-                } else {
-                    "Rename Session"
-                },
-                el().w_full()
-                    .px(10.0)
-                    .py(7.0)
-                    .radius(6.0)
-                    .fill(t.window_bg)
-                    .border(1.0, t.border)
-                    .child(inp),
-                "Rename",
-                false,
-            )
-        }
+        ConfirmDialog::RenameSessions { ids, current_name } => (
+            if ids.len() > 1 {
+                "Rename Sessions (numbered in order)"
+            } else {
+                "Rename Session"
+            },
+            name_field(state, "New session name", current_name),
+            "Rename",
+            false,
+        ),
+        ConfirmDialog::UnarchiveAs(back) => (
+            "That Name Is Taken: Unarchive It As",
+            name_field(state, "New name", back.name.as_deref().unwrap_or_default()),
+            "Unarchive",
+            false,
+        ),
         ConfirmDialog::ArchivePicked { prompt, .. } => {
             ("Archive", prompt_body(prompt, t), "Archive", true)
         }

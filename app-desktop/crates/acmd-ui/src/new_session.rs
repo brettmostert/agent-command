@@ -12,6 +12,7 @@ use rune::{
 };
 use serde_json::{Value, json};
 
+use crate::choosers::folder_button;
 use crate::overlays::OVERLAY_FOCUS;
 use crate::state::UiState;
 use crate::workflows_view::{modal_shell, pill, section_label};
@@ -809,6 +810,14 @@ fn folder_section(state: &UiState) -> Vec<El> {
     .on_input_change(|ui: &mut UiState, _| {
         ui.app.new_session.cwd = ui.picker_cwd_edit.text.clone();
     });
+    // The system's chooser sees only this machine's folders.
+    let local = draft.host.as_deref().unwrap_or_default().is_empty();
+    let chooser = local.then(|| {
+        folder_button(state, "hp-choose-btn", &draft.cwd, |ui, path| {
+            ui.app.new_session.cwd = path;
+            ui.sync_new_session_cwd();
+        })
+    });
     let mut out = vec![
         section_label("Folder", t),
         row()
@@ -816,6 +825,7 @@ fn folder_section(state: &UiState) -> Vec<El> {
             .center_y()
             .gap(6.0)
             .child(el().grow(1.0).min_w(0.0).child(field(state, input)))
+            .children(chooser)
             .child(pill(
                 "hp-browse-btn",
                 if draft.folder_browser_open {

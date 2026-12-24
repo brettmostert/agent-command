@@ -585,12 +585,6 @@ impl UiState {
         self.open_confirm_dialog(ConfirmDialog::DeleteGroup { id, host, prompt });
     }
 
-    /// Brings an archived session back.
-    pub fn unarchive_session(&mut self, id: &str) {
-        let target = self.session_target_json(id);
-        self.send_daemon_op("session.unarchive", json!({ "targets": [target] }));
-    }
-
     /// Tells the daemon you've looked at a session.
     pub fn mark_session_seen(&mut self, id: &str) {
         let target = self.session_target_json(id);

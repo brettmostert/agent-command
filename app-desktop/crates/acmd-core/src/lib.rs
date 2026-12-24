@@ -20,6 +20,7 @@ pub mod speech;
 pub mod status;
 pub mod takeover;
 pub mod transcript;
+pub mod unarchive;
 pub mod upkeep;
 pub mod workflows;
 
@@ -72,6 +73,7 @@ pub use takeover::{TakeOverDialog, TakeOverRow, can_be_taken_over};
 pub use transcript::{
     TRANSCRIPT_FOLD_LINES, ToolCallEntry, TranscriptState, TranscriptTurn, fold_transcript_output,
 };
+pub use unarchive::{Archived, Unarchive, UnarchiveDialog};
 pub use upkeep::{
     AcmdUpgradeState, HEALTH_ACMD_OLDER, HEALTH_SETUP_OFFER, HEALTH_SETUP_REFRESH, OnboardingState,
     ReleaseChange, ReleaseEntry, ReleaseNotesState, ReportDraft, ReportKind, compare_semver,
@@ -123,6 +125,7 @@ pub enum ActiveOverlay {
     HarnessPicker,
     Move(MoveDialog),
     TakeOver(TakeOverDialog),
+    UnarchiveInto(UnarchiveDialog),
     FanOut,
     ResumeBrowser,
     Settings,
