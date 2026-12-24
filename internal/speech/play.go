@@ -28,12 +28,12 @@ func (e *Engine) Say(ctx context.Context, markdown string) error {
 		return nil
 	}
 	if err := e.Start(ctx); err != nil {
-		return err
+		return stopped(ctx, err)
 	}
 	var d net.Dialer
 	c, err := d.DialContext(ctx, "unix", e.Socket())
 	if err != nil {
-		return err
+		return stopped(ctx, err)
 	}
 	defer c.Close()
 	// One line per chunk: the engine speaks each line in turn.
