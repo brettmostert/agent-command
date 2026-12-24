@@ -1,4 +1,4 @@
-//! Agent workflow models: Harness Picker, Remote Folder Chooser, Fan-out, Resume Browser,
+//! Agent workflow models: Fan-out, Resume Browser,
 //! Take Over, Rename, and Archive/Purge confirmation dialogs.
 
 use std::collections::BTreeSet;
@@ -7,66 +7,6 @@ use acmd_wire::{FanOutNewRequest, FanOutRun, Session, Snapshot};
 
 use crate::archive::Prompt;
 use crate::moves::{MoveTo, Picked};
-
-/// Harness Picker + Remote Folder Chooser modal state.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct HarnessPickerState {
-    /// `None` = local machine; `Some(name)` = Remote host name.
-    pub host: Option<String>,
-    pub workspace_id: Option<String>,
-    pub group_id: Option<String>,
-    pub harness_id: Option<String>,
-    pub cwd: String,
-    pub worktree: bool,
-    pub branch: String,
-    pub folder_browser_open: bool,
-    pub folder_entries: Vec<String>,
-    pub recent_folders: Vec<String>,
-    pub show_hidden: bool,
-    pub mkdir_name: String,
-}
-
-impl HarnessPickerState {
-    /// Navigates `cwd` up one directory (`..`), supporting Unix and Windows separators.
-    pub fn navigate_parent(&mut self) {
-        let trimmed = self.cwd.trim_end_matches(['/', '\\']);
-        if trimmed.is_empty() || trimmed == "/" {
-            self.cwd = "/".to_string();
-            return;
-        }
-        if let Some(pos) = trimmed.rfind(['/', '\\']) {
-            if pos == 0 {
-                self.cwd = "/".to_string();
-            } else {
-                self.cwd = trimmed[..pos].to_string();
-            }
-        }
-    }
-
-    /// Joins a child folder name onto `cwd`.
-    pub fn enter_folder(&mut self, child: &str) {
-        if child.starts_with('/') || child.contains(":\\") {
-            self.cwd = child.to_string();
-            return;
-        }
-        let base = self.cwd.trim_end_matches(['/', '\\']);
-        self.cwd = if base.is_empty() {
-            format!("/{child}")
-        } else {
-            format!("{base}/{child}")
-        };
-    }
-
-    /// Returns folder entries filtered by `show_hidden`.
-    #[must_use]
-    pub fn visible_folders(&self) -> Vec<&str> {
-        self.folder_entries
-            .iter()
-            .map(String::as_str)
-            .filter(|name| self.show_hidden || !name.starts_with('.'))
-            .collect()
-    }
-}
 
 /// Fan-out workflow state (New Fan-out, Add Another Harness, or Show Prompt).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -281,23 +221,6 @@ pub enum ConfirmDialog {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn harness_picker_navigates_and_filters_hidden_folders() {
-        let mut picker = HarnessPickerState {
-            cwd: "/Users/dev/project/src".to_string(),
-            folder_entries: vec![".git".to_string(), "crates".to_string(), "docs".to_string()],
-            ..HarnessPickerState::default()
-        };
-        assert_eq!(picker.visible_folders(), vec!["crates", "docs"]);
-        picker.show_hidden = true;
-        assert_eq!(picker.visible_folders(), vec![".git", "crates", "docs"]);
-
-        picker.navigate_parent();
-        assert_eq!(picker.cwd, "/Users/dev/project");
-        picker.enter_folder("app-desktop");
-        assert_eq!(picker.cwd, "/Users/dev/project/app-desktop");
-    }
 
     #[test]
     fn fanout_and_resume_browser_produce_wire_requests_and_live_warnings() {

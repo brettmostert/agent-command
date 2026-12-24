@@ -556,3 +556,111 @@ fn scheduled_keys_work_on_the_list_and_not_while_typing() {
     w.press(Key::Enter, Mods::NONE);
     assert_eq!(w.sent(), [("job.delete", json!({ "id": "one" }))]);
 }
+
+fn new_session_snapshot() -> Snapshot {
+    let mut snap = snapshot();
+    let harness = |id: &str| acmd_wire::Harness {
+        id: id.to_string(),
+        name: id.to_string(),
+        kind: "claude".to_string(),
+        installed: true,
+        ..acmd_wire::Harness::default()
+    };
+    snap.harnesses = Some(vec![harness("one"), harness("two")]);
+    for s in &mut snap.sessions {
+        s.cwd = format!("/code/{}", s.id);
+    }
+    snap
+}
+
+#[test]
+fn a_new_session_starts_where_you_are_and_is_shown() {
+    let mut w = Window::new(new_session_snapshot());
+    w.shortcut(KeyAction::NewSession);
+    assert_eq!(
+        w.sent(),
+        [("new", json!({ "cwd": "/code/a", "group_id": "api" }))]
+    );
+
+    w.click("grp-web");
+    w.shortcut(KeyAction::NewSession);
+    assert_eq!(
+        w.sent(),
+        [("new", json!({ "cwd": "/code/ccc", "group_id": "web" }))]
+    );
+
+    w.rt.state
+        .show_new_session(json!({ "id": "made", "status": "running" }), None, true);
+    w.frame();
+    assert_eq!(w.rt.state.focused_session_id(), Some("made"));
+    assert!(!w.rt.state.sidebar_focused);
+    assert!(
+        w.rt.state
+            .app
+            .prefs
+            .muted_sessions
+            .contains(&"made".to_string())
+    );
+}
+
+#[test]
+fn new_session_asks_for_a_folder_when_there_is_none() {
+    let mut w = Window::new(snapshot());
+    w.shortcut(KeyAction::NewSession);
+    assert_eq!(w.rt.state.app.overlay, ActiveOverlay::HarnessPicker);
+    assert!(w.sent().is_empty());
+}
+
+#[test]
+fn the_new_session_dialog_is_worked_from_the_keyboard() {
+    let mut w = Window::new(new_session_snapshot());
+    w.rt.state.open_new_session();
+    w.frame();
+    w.keys("2");
+    w.click("hp-mute");
+    w.click("hp-group-1");
+    w.rt.state.app.new_session.remote = true;
+    w.press(Key::Enter, Mods::NONE);
+    assert_eq!(
+        w.sent(),
+        [(
+            "new",
+            json!({
+                "cwd": "/code/ccc", "group_id": "web", "harness_id": "two", "remote": true,
+            })
+        )]
+    );
+    assert_eq!(w.rt.state.app.overlay, ActiveOverlay::None);
+
+    w.rt.state.open_new_session();
+    w.frame();
+    assert!(!w.rt.state.app.new_session.mute, "it starts afresh");
+    w.keys("3");
+    w.press(Key::Command('b'), Mods::CMD);
+    w.keys("fix1");
+    w.press(Key::Enter, Mods::NONE);
+    let (_, args) = w.sent().remove(0);
+    assert_eq!(args["harness_kind"], json!("terminal"));
+    assert_eq!(args["branch"], json!("fix1"));
+}
+
+#[test]
+fn a_new_group_is_made_before_its_session() {
+    let mut w = Window::new(new_session_snapshot());
+    w.rt.state.open_new_session();
+    w.frame();
+    w.click("hp-group-new");
+    w.press(Key::Enter, Mods::NONE);
+    assert!(w.sent().is_empty());
+    assert!(w.rt.state.app.new_session.error.is_some());
+    w.click("hp-group-name");
+    w.keys("site");
+    w.press(Key::Enter, Mods::NONE);
+    assert_eq!(
+        w.sent(),
+        [(
+            "group.create",
+            json!({ "text": "site", "workspace_id": "w1" })
+        )]
+    );
+}

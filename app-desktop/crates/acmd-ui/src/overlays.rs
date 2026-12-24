@@ -13,9 +13,7 @@ use crate::settings_view::build_settings_view;
 use crate::state::UiState;
 use crate::transcript_view::build_transcript_view;
 use crate::upkeep_views::{build_onboarding_modal, build_release_notes_modal, build_report_modal};
-use crate::workflows_view::{
-    build_confirm_dialog, build_fanout_modal, build_harness_picker, build_resume_browser,
-};
+use crate::workflows_view::{build_confirm_dialog, build_fanout_modal, build_resume_browser};
 
 /// Builds the currently active modal overlay (if any), pinned full-bleed over the window.
 #[must_use]
@@ -29,7 +27,6 @@ pub fn build_overlay(state: &UiState) -> Option<El> {
         ActiveOverlay::CommandPalette { .. }
             | ActiveOverlay::ThemePicker { .. }
             | ActiveOverlay::ReplyPopup
-            | ActiveOverlay::HarnessPicker
             | ActiveOverlay::Move(_)
             | ActiveOverlay::FanOut
             | ActiveOverlay::ResumeBrowser
@@ -76,7 +73,7 @@ fn overlay_content(state: &UiState) -> Option<El> {
         ActiveOverlay::ReplyPopup => Some(build_reply_popup(state)),
         ActiveOverlay::Transcript => Some(build_transcript_view(state)),
         ActiveOverlay::Scheduled => Some(build_scheduled_view(state)),
-        ActiveOverlay::HarnessPicker => Some(build_harness_picker(state)),
+        ActiveOverlay::HarnessPicker => Some(crate::new_session::build_new_session(state)),
         ActiveOverlay::Move(dialog) => Some(crate::move_dialog::build_move_dialog(state, dialog)),
         ActiveOverlay::FanOut => Some(build_fanout_modal(state)),
         ActiveOverlay::ResumeBrowser => Some(build_resume_browser(state)),
