@@ -460,6 +460,7 @@ fn render_pane_leaf(
     let tr_sid = session_id.to_string();
     let tr_name = display_name.clone();
     let tr_host = (!host.is_empty()).then(|| host.to_string());
+    let pid_changes = pane_id.to_string();
     let pid_split_h = pane_id.to_string();
     let pid_split_v = pane_id.to_string();
     let in_set = state.app.panes.set_id_of(session_id).is_some();
@@ -473,6 +474,18 @@ fn render_pane_leaf(
             move |ui: &mut UiState| {
                 ui.open_transcript(&tr_sid, &tr_name, None, tr_host.clone());
             },
+        ))
+        .child(pane_btn(
+            format!("pane-changes-{pane_id}"),
+            "Show or hide changes",
+            "±",
+            t.hover,
+            if focused && state.app.changes.open {
+                t.accent
+            } else {
+                t.text_secondary
+            },
+            move |ui: &mut UiState| ui.toggle_changes_of_pane(&pid_changes),
         ))
         .child(pane_btn(
             format!("pane-split-h-{pane_id}"),
@@ -897,7 +910,11 @@ fn terminal_key(ui: &mut UiState, session_id: &str, ev: &KeyEvent, tx: &mut Tx) 
 /// Types into the terminal of the session you're in, and gives it the keyboard:
 /// a click elsewhere in the window takes the keyboard from it.
 pub fn type_in_focused_terminal(ui: &mut UiState, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    if ui.sidebar_focused || ui.crud_modal.is_some() || ui.context_menu.is_some() {
+    if ui.sidebar_focused
+        || ui.changes_focused
+        || ui.crud_modal.is_some()
+        || ui.context_menu.is_some()
+    {
         return false;
     }
     let shown = ui.app.panes.shown();

@@ -66,6 +66,7 @@ pub enum KeyAction {
     ToggleSidebar,
     FocusSidebar,
     ToggleChanges,
+    FocusChanges,
     OpenTranscript,
     ThemePicker,
     OpenInbox,
@@ -153,6 +154,7 @@ impl KeyAction {
             Self::ToggleSidebar,
             Self::FocusSidebar,
             Self::ToggleChanges,
+            Self::FocusChanges,
             Self::OpenTranscript,
             Self::ThemePicker,
             Self::OpenInbox,
@@ -240,6 +242,7 @@ impl KeyAction {
             Self::ToggleSidebar => "sidebar.toggle",
             Self::FocusSidebar => "sidebar.focus",
             Self::ToggleChanges => "changes.toggle",
+            Self::FocusChanges => "changes.focus",
             Self::OpenTranscript => "transcript.open",
             Self::ThemePicker => "theme.picker",
             Self::OpenInbox => "inbox.open",
@@ -320,6 +323,7 @@ impl KeyAction {
             Self::ToggleSidebar => "Collapse or Expand Sidebar",
             Self::FocusSidebar => "Focus Sidebar",
             Self::ToggleChanges => "Show or Hide Changes",
+            Self::FocusChanges => "Focus Changes",
             Self::OpenTranscript => "Open Transcript",
             Self::ThemePicker => "Choose Theme…",
             Self::OpenInbox => "Inbox",
@@ -695,6 +699,16 @@ impl Keymap {
                 ctrl: !macos,
                 alt: false,
                 shift: true,
+            }],
+        );
+        b.insert(
+            KeyAction::FocusChanges,
+            vec![KeyCombo {
+                key: "g".to_string(),
+                cmd: macos,
+                ctrl: !macos,
+                alt: true,
+                shift: false,
             }],
         );
         b.insert(

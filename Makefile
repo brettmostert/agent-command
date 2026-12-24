@@ -263,7 +263,7 @@ desktop-coverage: ## Run the >= 80% LLVM line coverage gate for acmd-wire, acmd-
 	$(CARGO_ENV) scripts/desktop-coverage.sh
 
 .PHONY: test-desktop-ui
-test-desktop-ui: ## Audit all 19 headless Rune UI scenes for zero layout warnings
+test-desktop-ui: ## Audit every headless Rune UI scene for zero layout warnings
 	$(CARGO_ENV) scripts/test-desktop-ui.sh
 
 .PHONY: vuln-desktop

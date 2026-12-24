@@ -1,5 +1,6 @@
 //! Agent Command cross-platform desktop UI (Rune + `libghostty-vt`).
 
+mod changes_actions;
 mod changes_view;
 mod context_menu;
 mod inbox_keys;
@@ -31,6 +32,7 @@ mod terminal_view;
 mod theme;
 mod transcript_view;
 mod upkeep_views;
+mod windows;
 mod workflows_view;
 
 use std::sync::Arc;
@@ -126,7 +128,12 @@ fn view(state: &UiState, cx: &mut Cx<UiState>) -> El {
         root = root.child(popover);
     }
 
-    if let Some(menu) = build_context_menu(state, window) {
+    let menu_elsewhere = state.changes_window_open()
+        && state
+            .context_menu
+            .as_ref()
+            .is_some_and(|m| m.target.in_changes());
+    if !menu_elsewhere && let Some(menu) = build_context_menu(state, window) {
         root = root.child(menu);
     }
 
@@ -294,6 +301,10 @@ fn handle_key_preview(ui: &mut UiState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
 
+    if ui.changes_focused && !covered && !tx.text_focused() && ui.changes_key(ev, tx) {
+        return true;
+    }
+
     if let Some(combo) = keys::chord_of(ev)
         && let Some(action) = ui.app.keymap.lookup_global(&combo)
     {
@@ -367,6 +378,11 @@ fn seed_popup_scene(ui: &mut UiState) {
 fn seed_changes_scene(ui: &mut UiState) {
     ui.seed_demo_state();
     ui.app.changes.open = true;
+}
+
+fn seed_changes_strip_scene(ui: &mut UiState) {
+    seed_changes_scene(ui);
+    ui.app.prefs.changes_collapsed = true;
 }
 
 fn seed_transcript_scene(ui: &mut UiState) {
@@ -465,6 +481,7 @@ static SCENES: &[SceneEntry] = &[
     ("inbox", seed_inbox_scene),
     ("popup", seed_popup_scene),
     ("changes", seed_changes_scene),
+    ("changes-strip", seed_changes_strip_scene),
     ("transcript", seed_transcript_scene),
     ("scheduled", seed_scheduled_scene),
     ("fanout", seed_fanout_scene),
@@ -575,6 +592,9 @@ fn main() {
         ui.handle = Some(handle_init.clone());
         DesktopBridge::init_notifications(handle_init.clone());
         ui.bridge.init_tray(handle_init, tray_enabled);
+        if !demo_flag {
+            ui.sync_changes_window();
+        }
         if check_rn {
             ui.load_and_check_release_notes();
         }
