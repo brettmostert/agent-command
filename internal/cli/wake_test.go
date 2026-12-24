@@ -3,11 +3,13 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/brettmostert/agent-command/internal/wake"
 )
@@ -96,7 +98,9 @@ func TestWakeOnAndOff(t *testing.T) {
 	if out := mustRun(t, "schedule", "wake", "status"); !strings.Contains(out, "Waking the Mac is off") {
 		t.Errorf("off: %q", out)
 	}
-	out := mustRun(t, "schedule", "add", "Brief", "--cron", "0 8 * * *", "--prompt", "p", "--wake")
+	// Hours away: acmd sets no wake for a run that's due in a minute or two.
+	cron := fmt.Sprintf("0 %d * * *", time.Now().Add(12*time.Hour).Hour())
+	out := mustRun(t, "schedule", "add", "Brief", "--cron", cron, "--prompt", "p", "--wake")
 	if !strings.Contains(out, "can't wake the host yet") {
 		t.Errorf("hint: %q", out)
 	}
