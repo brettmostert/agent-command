@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.136.0](https://github.com/brettmostert/agent-command/compare/v0.135.2...v0.136.0) (2026-12-25)
+
+
+### Features
+
+* bring back archived groups and workspaces in the desktop app, edit links and setup commands, and choose folders with the system's chooser ([#368](https://github.com/brettmostert/agent-command/issues/368)) ([8bed453](https://github.com/brettmostert/agent-command/commit/8bed453320780b420a365976993522b89767c730))
+* drop files, click links and use the mouse in the desktop app's terminals, and choose what to take over from and in which harness ([#367](https://github.com/brettmostert/agent-command/issues/367)) ([19bd931](https://github.com/brettmostert/agent-command/commit/19bd9315c55a4addd6af552966f959f7b08e283f))
+* give each run of a fan-out its own settings in the desktop app, fan out marked sessions, and change every harness and job there ([#369](https://github.com/brettmostert/agent-command/issues/369)) ([7c1355e](https://github.com/brettmostert/agent-command/commit/7c1355e640d5733c2228c0561d172f34a4d2133f))
+* manage Remote clients, hosts and certs in the desktop app's settings, and sign in to Tailscale there ([#370](https://github.com/brettmostert/agent-command/issues/370)) ([1629057](https://github.com/brettmostert/agent-command/commit/1629057e7206cdd644b2061c047489e63ec893c2))
+* open a session's changes from its pane in the desktop app, collapse them to a strip of counts, or move them to their own window ([#365](https://github.com/brettmostert/agent-command/issues/365)) ([97f49c4](https://github.com/brettmostert/agent-command/commit/97f49c48ccb7a2a45d6e57e1a18de07f29a1dd18))
+* open the desktop app's reply popup in its own resizable window, and list the sessions that need you from the status bar ([#364](https://github.com/brettmostert/agent-command/issues/364)) ([67932a4](https://github.com/brettmostert/agent-command/commit/67932a430f017d84e43cf5f78662b7f1b5cad828))
+* search commands, places to go and places to move to apart in the desktop app's command popup, and grey out sessions with no activity for a day ([#366](https://github.com/brettmostert/agent-command/issues/366)) ([f72756d](https://github.com/brettmostert/agent-command/commit/f72756d14e983265113cc876c979efc1690ce1a1))
+* start new sessions in the desktop app where you are, and show them once they start ([#363](https://github.com/brettmostert/agent-command/issues/363)) ([edb5c01](https://github.com/brettmostert/agent-command/commit/edb5c01d36848fa30de33860960a74af41cfc54d))
+* transcripts in windows of their own in the desktop app, its menu bar on macOS, and one running app on Windows and Linux ([#371](https://github.com/brettmostert/agent-command/issues/371)) ([2002e4a](https://github.com/brettmostert/agent-command/commit/2002e4a7b2130e4242c6c3f9aa991c24bde26dbc))
+* work the desktop sidebar from the keyboard, mark several sessions, and move them with a dialog or by dragging ([#360](https://github.com/brettmostert/agent-command/issues/360)) ([df0fd29](https://github.com/brettmostert/agent-command/commit/df0fd2987057e574a47af8c2fb946342e64af0f4))
+
+
+### Bug Fixes
+
+* stopping speech while the engine starts no longer says speech isn't set up ([#361](https://github.com/brettmostert/agent-command/issues/361)) ([633d1fc](https://github.com/brettmostert/agent-command/commit/633d1fc394e81ae00566fd6380ed87d3c7990114))
+
 ## [0.135.2](https://github.com/brettmostert/agent-command/compare/v0.135.1...v0.135.2) (2026-12-24)
 
 
