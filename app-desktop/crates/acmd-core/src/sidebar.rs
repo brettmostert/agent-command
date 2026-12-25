@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::activity::{last_active, unix_seconds};
 use crate::inbox::is_item_open;
 use crate::status::{is_agent_session, status_urgency};
+use crate::unarchive::archived_rows;
 
 /// Maximum depth for nested child sessions (`acmd new` run inside a session).
 const MAX_CHILD_DEPTH: u8 = 4;
@@ -32,6 +33,39 @@ pub enum SidebarSort {
     Activity,
     Status,
     Folder,
+}
+
+impl SidebarSort {
+    pub const ALL: [Self; 5] = [
+        Self::Created,
+        Self::Name,
+        Self::Activity,
+        Self::Status,
+        Self::Folder,
+    ];
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Created => "Created",
+            Self::Name => "Name",
+            Self::Activity => "Activity",
+            Self::Status => "Status",
+            Self::Folder => "Folder",
+        }
+    }
+}
+
+impl HostFilter {
+    #[must_use]
+    pub fn label(&self) -> &str {
+        match self {
+            Self::All => "All",
+            Self::Local => "Local",
+            Self::Remote => "Remote",
+            Self::Host(name) => name,
+        }
+    }
 }
 
 /// Host filter in the sidebar.
@@ -291,6 +325,23 @@ pub enum SidebarRow {
         count: usize,
         expanded: bool,
     },
+    /// A workspace with something archived in it, or archived itself.
+    ArchivedWorkspace {
+        key: String,
+        name: String,
+        archived: bool,
+        count: usize,
+    },
+    /// A group with archived sessions, or archived itself.
+    ArchivedGroup {
+        key: String,
+        name: String,
+        kind: String,
+        color: Option<String>,
+        archived: bool,
+        count: usize,
+        depth: u8,
+    },
 }
 
 /// One bucket in the collapsed 48 pt sidebar icon strip.
@@ -438,17 +489,9 @@ pub fn build_sidebar_rows(snap: &Snapshot, opts: &SidebarOptions) -> Vec<Sidebar
         }
     }
 
-    if !archived.is_empty() {
-        rows.push(SidebarRow::ArchivedHeader {
-            count: archived.len(),
-            expanded: opts.archived_expanded,
-        });
-        if opts.archived_expanded {
-            let mut sorted = archived;
-            sort_sessions(&mut sorted, opts.sort, opts.sort_ascending);
-            emit_session_tree(&sorted, snap, opts, 0, &mut rows, true);
-        }
-    }
+    let mut archived = archived;
+    sort_sessions(&mut archived, opts.sort, opts.sort_ascending);
+    rows.append(&mut archived_rows(snap, opts, &archived));
 
     rows
 }
@@ -621,7 +664,7 @@ fn emit_group_subtree(
     }
 }
 
-fn emit_session_tree(
+pub(crate) fn emit_session_tree(
     sessions: &[&Session],
     snap: &Snapshot,
     opts: &SidebarOptions,
@@ -816,6 +859,19 @@ fn session_set_map(snap: &Snapshot) -> BTreeMap<&str, &str> {
         }
     }
     map
+}
+
+impl SidebarOptions {
+    /// Whether what's on a host shows under the host filter.
+    pub(crate) fn shows_host(&self, host: Option<&str>) -> bool {
+        let host = host_norm(host);
+        match &self.host_filter {
+            HostFilter::All => true,
+            HostFilter::Local => host.is_empty(),
+            HostFilter::Remote => !host.is_empty(),
+            HostFilter::Host(h) => host == h,
+        }
+    }
 }
 
 fn matches_host(s: &Session, filter: &HostFilter) -> bool {

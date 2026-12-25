@@ -21,7 +21,7 @@ rune-text.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-rune = { workspace = true, features = ["accessibility", "dbus", "metal-backend", "svg", "x11"] }
+rune = { workspace = true, features = ["accessibility", "dbus", "metal-backend", "native-file-dialog", "svg", "x11"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 rune-mac.workspace = true

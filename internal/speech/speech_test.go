@@ -53,6 +53,7 @@ func fakeEngine(t *testing.T, sock string, texts *[]string, mu *sync.Mutex, slow
 					time.Sleep(slow)
 					_, _ = c.Write([]byte(`{"ok":true,"rate":24000}` + "\n"))
 					for _, l := range strings.Split(req["text"].(string), "\n") {
+						time.Sleep(slow)
 						mu.Lock()
 						*texts = append(*texts, l)
 						mu.Unlock()

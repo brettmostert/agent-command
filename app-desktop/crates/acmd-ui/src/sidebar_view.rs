@@ -9,14 +9,13 @@
 
 use acmd_core::activity::{in_words, inactive_for, unix_now};
 use acmd_core::{
-    ConfirmDialog, HostFilter, KeyAction, MoveTo, SetLink, SidebarRow, SidebarSort,
-    SidebarViewMode, build_sidebar_rows, build_strip_buckets, entity_key, group_cursor_id,
-    moves::session_group_key,
+    Archived, ConfirmDialog, HostFilter, KeyAction, MoveTo, SetLink, SidebarRow, SidebarViewMode,
+    build_sidebar_rows, build_strip_buckets, entity_key, group_cursor_id, moves::session_group_key,
 };
 use rune::tok::{Family, TextStyle};
 use rune::{Color, Cursor, Drag, El, Mods, Phase, ScrollSpec, col, el, row, spacer, text};
 
-use crate::context_menu::ContextMenuTarget;
+use crate::context_menu::{ContextMenuState, ContextMenuTarget};
 use crate::marks::{abbreviate_home_path, session_mark};
 use crate::sidebar_actions::row_key;
 use crate::state::UiState;
@@ -249,13 +248,7 @@ fn build_expanded_sidebar(state: &UiState) -> El {
         SidebarViewMode::Groups => "Groups",
         SidebarViewMode::List => "List",
     };
-    let sort_label = match state.app.sidebar.sort {
-        SidebarSort::Created => "Created",
-        SidebarSort::Name => "Name",
-        SidebarSort::Activity => "Activity",
-        SidebarSort::Status => "Status",
-        SidebarSort::Folder => "Folder",
-    };
+    let sort_label = state.app.sidebar.sort.label();
     let sort_dir = if state.app.sidebar.sort_ascending {
         "↑"
     } else {
@@ -292,14 +285,14 @@ fn build_expanded_sidebar(state: &UiState) -> El {
         .child(header_chip(
             "btn-sort-mode",
             sort_label,
-            "Cycle session sort order (Created, Name, Activity, Status, Folder)",
+            "How sessions are sorted",
             false,
             t.accent,
             t.surface,
             t.hover,
             t.text_primary,
             t.text_secondary,
-            |ui: &mut UiState| ui.cycle_sidebar_sort(),
+            |ui: &mut UiState| ui.open_context_menu(ContextMenuTarget::Sort, 0.0, 0.0),
         ))
         .child(header_chip(
             "btn-sort-dir",
@@ -313,16 +306,12 @@ fn build_expanded_sidebar(state: &UiState) -> El {
             t.text_secondary,
             |ui: &mut UiState| {
                 ui.app.sidebar.sort_ascending = !ui.app.sidebar.sort_ascending;
+                ui.save_prefs();
             },
         ));
 
     if has_remote_hosts {
-        let host_lbl = match &state.app.sidebar.host_filter {
-            HostFilter::All => "all ▾".to_string(),
-            HostFilter::Local => "local ▾".to_string(),
-            HostFilter::Remote => "remote ▾".to_string(),
-            HostFilter::Host(h) => format!("{h} ▾"),
-        };
+        let host_lbl = format!("{} ▾", state.app.sidebar.host_filter.label());
         controls = controls.child(
             el().key("btn-host-filter")
                 .role("button")
@@ -338,7 +327,9 @@ fn build_expanded_sidebar(state: &UiState) -> El {
                 })
                 .hover(t.hover)
                 .cursor(Cursor::Pointer)
-                .on_press(|ui: &mut UiState| ui.cycle_sidebar_host_filter())
+                .on_press(|ui: &mut UiState| {
+                    ui.open_context_menu(ContextMenuTarget::Hosts, 0.0, 0.0);
+                })
                 .child(
                     text(host_lbl)
                         .font(TextStyle::new(10.5, 550.0))
@@ -1351,7 +1342,7 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
                             .hover(t.hover)
                             .cursor(Cursor::Pointer)
                             .on_press(move |ui: &mut UiState| {
-                                ui.unarchive_session(&sid_unarch);
+                                ui.unarchive(Archived::Session(sid_unarch.clone()), false);
                             })
                             .child(
                                 text("↺")
@@ -1556,6 +1547,46 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
                         .shrink(),
                 )
         }
+        SidebarRow::ArchivedWorkspace {
+            key,
+            name,
+            archived,
+            count,
+        } => {
+            let label = ArchivedLabel {
+                icon: "⌘",
+                tint: t.text_secondary,
+                name,
+                archived,
+                count,
+                depth: 0,
+            };
+            archived_header(state, ContextMenuTarget::Workspace(key), label)
+        }
+        SidebarRow::ArchivedGroup {
+            key,
+            name,
+            kind,
+            color,
+            archived,
+            count,
+            depth,
+        } => {
+            let label = ArchivedLabel {
+                icon: match kind.as_str() {
+                    "folder" => "▤",
+                    "schedule" => "◷",
+                    "fanout" => "⑂",
+                    _ => "▪",
+                },
+                tint: group_color_from_name(color.as_deref()).unwrap_or(t.text_muted),
+                name,
+                archived,
+                count,
+                depth,
+            };
+            archived_header(state, ContextMenuTarget::Group(key), label)
+        }
         SidebarRow::ArchivedHeader { count, expanded } => {
             let chevron = if expanded { "▾" } else { "▸" };
             let mut hdr = row()
@@ -1612,6 +1643,92 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
             )
         }
     }
+}
+
+struct ArchivedLabel {
+    icon: &'static str,
+    tint: Color,
+    name: String,
+    /// It's archived itself, not only something in it.
+    archived: bool,
+    count: usize,
+    depth: u8,
+}
+
+/// A workspace's or group's line in the Archived section. An archived one comes
+/// back from its menu, or its button.
+fn archived_header(state: &UiState, target: ContextMenuTarget, label: ArchivedLabel) -> El {
+    let t = state.ui_theme;
+    let (key, what) = match &target {
+        ContextMenuTarget::Workspace(k) => {
+            (format!("arch-ws-{k}"), Some(Archived::Workspace(k.clone())))
+        }
+        ContextMenuTarget::Group(k) => (format!("arch-grp-{k}"), Some(Archived::Group(k.clone()))),
+        _ => (String::new(), None),
+    };
+    let mut line = row()
+        .key(key.clone())
+        .label(format!("Archived in {}", label.name))
+        .w_full()
+        .pl(10.0 + f32::from(label.depth) * LEVEL_INDENT)
+        .pr(10.0)
+        .py(3.0)
+        .radius(5.0)
+        .center_y()
+        .gap(6.0)
+        .child(
+            text(label.icon)
+                .font(TextStyle::new(10.5, 550.0))
+                .color(label.tint),
+        )
+        .child(
+            text(label.name.clone())
+                .font(TextStyle::new(11.0, 600.0))
+                .color(t.text_secondary)
+                .truncate()
+                .shrink(),
+        );
+    if label.archived {
+        line = line.child(
+            text("archived")
+                .font(TextStyle::new(10.0, 450.0))
+                .color(t.text_muted),
+        );
+    }
+    line = line.child(spacer());
+    if let Some(what) = what.filter(|_| label.archived) {
+        line = line
+            .hover(t.hover)
+            .child(
+                el().key(format!("{key}-back"))
+                    .role("button")
+                    .label(format!("Unarchive {}", label.name))
+                    .help("Unarchive it, without its sessions")
+                    .px(5.0)
+                    .py(1.0)
+                    .radius(4.0)
+                    .hover(t.hover)
+                    .cursor(Cursor::Pointer)
+                    .on_press(move |ui: &mut UiState| ui.unarchive(what.clone(), false))
+                    .child(
+                        text("↩")
+                            .font(TextStyle::new(10.5, 600.0))
+                            .color(t.text_muted),
+                    ),
+            )
+            .on_secondary_press(move |ui: &mut UiState, p, _| {
+                ui.context_menu = Some(ContextMenuState {
+                    target: target.clone(),
+                    x: p.x,
+                    y: p.y,
+                });
+            });
+    }
+    line.child(
+        text(label.count.to_string())
+            .font(TextStyle::new(10.0, 500.0))
+            .color(t.text_muted),
+    )
 }
 
 fn group_color_from_name(name: Option<&str>) -> Option<Color> {

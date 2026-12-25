@@ -1,12 +1,12 @@
-//! Right-click sidebar context menus and Group / Folder / Workspace CRUD dialogs.
+//! Menus: right-click ones, and the sidebar's sort and host ones.
 
 use acmd_core::{
-    ConfirmDialog, KeyAction, PaletteCommand, Picked, can_move, entity_key, is_agent_session,
-    session_title, step_group, step_workspace,
+    Archived, ConfirmDialog, HostFilter, KeyAction, PaletteCommand, Picked, SidebarSort, can_move,
+    entity_key, is_agent_session, session_title, step_group, step_workspace,
 };
 use acmd_wire::{Group, Session, Workspace};
 use rune::tok::TextStyle;
-use rune::{Color, Cursor, El, ScrollSpec, col, el, row, spacer, text, text_input};
+use rune::{Align, Color, Cursor, El, ScrollSpec, Side, col, el, row, text};
 
 use crate::sidebar_actions::is_stopped;
 use crate::state::UiState;
@@ -26,6 +26,10 @@ pub enum ContextMenuTarget {
     ChangedFolder(String),
     /// A block of the selected file's diff.
     ChangedBlock(usize),
+    /// How the sidebar sorts sessions, under its button.
+    Sort,
+    /// Which hosts' sessions the sidebar lists, under its button.
+    Hosts,
 }
 
 impl ContextMenuTarget {
@@ -46,33 +50,6 @@ pub struct ContextMenuState {
     pub x: f32,
     pub y: f32,
 }
-
-/// Interactive Group / Folder / Workspace create & edit modal dialog.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CrudModal {
-    Group {
-        id: Option<String>,
-        host: Option<String>,
-        workspace_id: Option<String>,
-        is_folder: bool,
-        color: String,
-    },
-    Workspace {
-        id: Option<String>,
-        host: Option<String>,
-    },
-}
-
-const GROUP_COLOR_SWATCHES: [(&str, u8, u8, u8); 8] = [
-    ("blue", 97, 175, 239),
-    ("green", 152, 195, 121),
-    ("yellow", 229, 192, 123),
-    ("red", 224, 108, 117),
-    ("magenta", 198, 120, 221),
-    ("cyan", 86, 182, 194),
-    ("fixed-orange", 245, 169, 127),
-    ("fixed-pink", 245, 189, 230),
-];
 
 type MenuAction = Box<dyn Fn(&mut UiState)>;
 
@@ -110,6 +87,12 @@ impl Menu {
         if let Some(MenuRow::Item { danger, .. }) = self.0.last_mut() {
             *danger = true;
         }
+    }
+
+    /// One of several choices, with a tick on the one in use.
+    fn choice(&mut self, key: &str, label: &str, on: bool, run: impl Fn(&mut UiState) + 'static) {
+        let mark = if on { "✓" } else { "\u{2003}" };
+        self.item(key, format!("{mark} {label}"), run);
     }
 
     /// Runs a command of the palette.
@@ -197,6 +180,57 @@ fn copy_path_item(menu: &mut Menu, path: &str) {
     });
 }
 
+fn sort_menu(state: &UiState) -> Menu {
+    let shown = &state.app.sidebar;
+    let mut menu = Menu::default();
+    for sort in SidebarSort::ALL {
+        menu.choice(
+            &format!("sort-{}", sort.label()),
+            sort.label(),
+            shown.sort == sort,
+            move |ui| {
+                ui.app.sidebar.sort = sort;
+                ui.save_prefs();
+            },
+        );
+    }
+    menu.line();
+    for (label, ascending) in [("Ascending", true), ("Descending", false)] {
+        menu.choice(
+            &format!("sort-{label}"),
+            label,
+            shown.sort_ascending == ascending,
+            move |ui| {
+                ui.app.sidebar.sort_ascending = ascending;
+                ui.save_prefs();
+            },
+        );
+    }
+    menu
+}
+
+fn hosts_menu(state: &UiState) -> Menu {
+    let hosts = state
+        .app
+        .snapshot
+        .iter()
+        .flat_map(|s| s.remote_hosts.iter().flatten())
+        .map(|h| HostFilter::Host(h.name.clone()));
+    let mut menu = Menu::default();
+    for filter in [HostFilter::All, HostFilter::Local, HostFilter::Remote]
+        .into_iter()
+        .chain(hosts)
+    {
+        let label = filter.label().to_string();
+        let on = state.app.sidebar.host_filter == filter;
+        menu.choice(&format!("host-{label}"), &label, on, move |ui| {
+            ui.app.sidebar.host_filter = filter.clone();
+            ui.save_prefs();
+        });
+    }
+    menu
+}
+
 fn changed_file_menu(state: &UiState, path: &str) -> Menu {
     let mut menu = Menu::default();
     if state.can_explain_changes() {
@@ -246,10 +280,20 @@ fn archived_session_menu(s: &Session) -> Menu {
             PaletteCommand::OpenTranscript(s.id.clone()),
         );
     }
+    if let Some(path) = s.transcript_path.clone().filter(|p| !p.is_empty()) {
+        menu.item("transcript-path", "Copy Transcript Path", move |ui| {
+            ui.copy_text_with_tag("transcript-path", "transcript path", &path);
+        });
+    }
     if can(s, "unarchive") {
         let id = s.id.clone();
+        let what = Archived::Session(id);
+        let into = what.clone();
         menu.item("unarchive", "Unarchive", move |ui| {
-            ui.unarchive_session(&id)
+            ui.unarchive(what.clone(), false);
+        });
+        menu.item("unarchive-into", "Unarchive Into…", move |ui| {
+            ui.ask_unarchive_into(into.clone());
         });
     }
     if can(s, "purge") {
@@ -386,7 +430,33 @@ fn session_menu(state: &UiState, s: &Session) -> Menu {
     menu
 }
 
+/// The menu of an archived group or workspace.
+fn unarchive_menu(what: &Archived, noun: &str) -> Menu {
+    let mut menu = Menu::default();
+    for (key, label, sessions) in [
+        ("unarchive", format!("Unarchive {noun}"), false),
+        (
+            "unarchive-all",
+            format!("Unarchive {noun} and Sessions"),
+            true,
+        ),
+    ] {
+        let what = what.clone();
+        menu.item(key, label, move |ui| ui.unarchive(what.clone(), sessions));
+    }
+    if matches!(what, Archived::Group(_)) {
+        let what = what.clone();
+        menu.item("unarchive-into", "Unarchive Into…", move |ui| {
+            ui.ask_unarchive_into(what.clone());
+        });
+    }
+    menu
+}
+
 fn group_menu(state: &UiState, key: &str, g: &Group) -> Menu {
+    if g.archived_at.is_some() {
+        return unarchive_menu(&Archived::Group(key.to_string()), "Group");
+    }
     let picked = state.row_targets(&acmd_core::group_cursor_id(key));
     if picked.len() > 1 {
         return marked_menu(state, picked);
@@ -454,6 +524,9 @@ fn group_menu(state: &UiState, key: &str, g: &Group) -> Menu {
 }
 
 fn workspace_menu(state: &UiState, key: &str, w: &Workspace) -> Menu {
+    if w.archived_at.is_some() {
+        return unarchive_menu(&Archived::Workspace(key.to_string()), "Workspace");
+    }
     let host = w.host.clone().filter(|h| !h.is_empty());
     let mut menu = Menu::default();
     let ws_key = key.to_string();
@@ -542,6 +615,13 @@ pub fn build_context_menu(state: &UiState, window: (f32, f32)) -> Option<El> {
             menu
         }
         ContextMenuTarget::ChangedBlock(block) => changed_block_menu(state, *block)?,
+        ContextMenuTarget::Sort => sort_menu(state),
+        ContextMenuTarget::Hosts => hosts_menu(state),
+    };
+    let button = match &open.target {
+        ContextMenuTarget::Sort => Some("btn-sort-mode"),
+        ContextMenuTarget::Hosts => Some("btn-host-filter"),
+        _ => None,
     };
     let tallest = window.1 - 2.0 * MENU_MARGIN;
     let left = menu_edge(open.x, MENU_WIDTH, window.0);
@@ -610,211 +690,9 @@ pub fn build_context_menu(state: &UiState, window: (f32, f32)) -> Option<El> {
             .on_background_press(|ui: &mut UiState| {
                 ui.context_menu = None;
             })
-            .child(el().pin(Some(left), Some(top), None, None).child(card)),
+            .child(match button {
+                Some(key) => card.anchored(key, Side::Bottom, Align::Start, 4.0),
+                None => el().pin(Some(left), Some(top), None, None).child(card),
+            }),
     )
-}
-
-/// Builds the modal create/edit dialog for a Group, Folder, or Workspace.
-#[must_use]
-pub fn build_crud_modal(state: &UiState) -> Option<El> {
-    let modal = state.crud_modal.as_ref()?;
-    let t = state.ui_theme;
-
-    let (title, is_edit, show_color, show_desc) = match modal {
-        CrudModal::Group { id, is_folder, .. } => {
-            let kind = if *is_folder { "Folder" } else { "Group" };
-            (
-                if id.is_some() {
-                    format!("Edit {kind}")
-                } else {
-                    format!("New {kind}")
-                },
-                id.is_some(),
-                true,
-                false,
-            )
-        }
-        CrudModal::Workspace { id, .. } => (
-            if id.is_some() {
-                "Edit Workspace".to_string()
-            } else {
-                "New Workspace".to_string()
-            },
-            id.is_some(),
-            false,
-            true,
-        ),
-    };
-
-    let mut card = col()
-        .key("crud-modal-card")
-        .role("dialog")
-        .label(title.clone())
-        .w(420.0)
-        .padding(16.0)
-        .gap(10.0)
-        .radius(10.0)
-        .fill(t.sidebar_bg)
-        .border(1.0, t.border)
-        .shadow(16.0, 32.0, Color::srgba_u8(0, 0, 0, 170))
-        .on_press(|_ui: &mut UiState| {})
-        .child(
-            text(title)
-                .font(TextStyle::new(14.0, 700.0))
-                .color(t.text_primary),
-        )
-        .child(field_label("Name", t))
-        .child(
-            el().w_full()
-                .px(8.0)
-                .py(6.0)
-                .radius(6.0)
-                .fill(t.surface)
-                .border(1.0, t.border)
-                .child(
-                    text_input(&state.crud_name_edit, TextStyle::new(12.5, 450.0))
-                        .key("crud-name-input")
-                        .label("Name")
-                        .w_full()
-                        .single_line()
-                        .placeholder("e.g. Backend", t.text_muted)
-                        .color(t.text_primary)
-                        .caret(t.accent, t.selected)
-                        .autofocus()
-                        .on_edit(|ui: &mut UiState| &mut ui.crud_name_edit)
-                        .on_submit(|ui: &mut UiState, _| ui.submit_crud_modal()),
-                ),
-        )
-        .child(field_label("Folder path (optional)", t))
-        .child(
-            el().w_full()
-                .px(8.0)
-                .py(6.0)
-                .radius(6.0)
-                .fill(t.surface)
-                .border(1.0, t.border)
-                .child(
-                    text_input(&state.crud_path_edit, TextStyle::new(12.0, 450.0))
-                        .key("crud-path-input")
-                        .label("Folder path")
-                        .w_full()
-                        .single_line()
-                        .placeholder("/path/to/repo (leave empty for virtual)", t.text_muted)
-                        .color(t.text_primary)
-                        .caret(t.accent, t.selected)
-                        .on_edit(|ui: &mut UiState| &mut ui.crud_path_edit)
-                        .on_submit(|ui: &mut UiState, _| ui.submit_crud_modal()),
-                ),
-        );
-
-    if show_desc {
-        card = card.child(field_label("Description (optional)", t)).child(
-            el().w_full()
-                .px(8.0)
-                .py(6.0)
-                .radius(6.0)
-                .fill(t.surface)
-                .border(1.0, t.border)
-                .child(
-                    text_input(&state.crud_desc_edit, TextStyle::new(12.0, 450.0))
-                        .key("crud-desc-input")
-                        .label("Description")
-                        .w_full()
-                        .single_line()
-                        .placeholder("What this workspace is for", t.text_muted)
-                        .color(t.text_primary)
-                        .caret(t.accent, t.selected)
-                        .on_edit(|ui: &mut UiState| &mut ui.crud_desc_edit)
-                        .on_submit(|ui: &mut UiState, _| ui.submit_crud_modal()),
-                ),
-        );
-    }
-
-    if show_color && let CrudModal::Group { color, .. } = modal {
-        let mut swatches = row().w_full().gap(6.0).center_y();
-        for (name, r, g, b) in GROUP_COLOR_SWATCHES {
-            let active = color == name;
-            let cname = name.to_string();
-            swatches = swatches.child(
-                el().key(format!("crud-color-{name}"))
-                    .role("button")
-                    .label(format!("Color {name}"))
-                    .size(22.0, 22.0)
-                    .radius(11.0)
-                    .fill(Color::srgb_u8(r, g, b))
-                    .border(
-                        if active { 2.0 } else { 1.0 },
-                        if active { t.text_primary } else { t.border },
-                    )
-                    .cursor(Cursor::Pointer)
-                    .on_press(move |ui: &mut UiState| {
-                        if let Some(CrudModal::Group { color, .. }) = &mut ui.crud_modal {
-                            *color = cname.clone();
-                        }
-                    }),
-            );
-        }
-        card = card.child(field_label("Color", t)).child(swatches);
-    }
-
-    card = card.child(
-        row()
-            .w_full()
-            .pt(4.0)
-            .gap(8.0)
-            .child(spacer())
-            .child(
-                el().key("crud-cancel")
-                    .role("button")
-                    .label("Cancel")
-                    .px(12.0)
-                    .py(6.0)
-                    .radius(6.0)
-                    .fill(t.surface)
-                    .hover(t.hover)
-                    .cursor(Cursor::Pointer)
-                    .on_press(|ui: &mut UiState| {
-                        ui.crud_modal = None;
-                    })
-                    .child(
-                        text("Cancel")
-                            .font(TextStyle::new(12.0, 550.0))
-                            .color(t.text_secondary),
-                    ),
-            )
-            .child(
-                el().key("crud-submit")
-                    .role("button")
-                    .label(if is_edit { "Save" } else { "Create" })
-                    .px(14.0)
-                    .py(6.0)
-                    .radius(6.0)
-                    .fill(t.accent.alpha(0.28))
-                    .hover(t.accent.alpha(0.40))
-                    .cursor(Cursor::Pointer)
-                    .on_press(|ui: &mut UiState| ui.submit_crud_modal())
-                    .child(
-                        text(if is_edit { "Save" } else { "Create" })
-                            .font(TextStyle::new(12.0, 650.0))
-                            .color(t.text_primary),
-                    ),
-            ),
-    );
-
-    Some(crate::overlays::as_modal(
-        el().key("crud-modal-scrim")
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .fill(Color::srgba_u8(0, 0, 0, 120))
-            .center()
-            .on_press(|ui: &mut UiState| {
-                ui.crud_modal = None;
-            })
-            .child(card),
-    ))
-}
-
-fn field_label(label: &str, t: crate::theme::UiTheme) -> El {
-    text(label)
-        .font(TextStyle::new(11.0, 600.0))
-        .color(t.text_secondary)
 }

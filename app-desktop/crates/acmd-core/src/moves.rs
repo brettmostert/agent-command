@@ -131,7 +131,7 @@ pub fn group<'a>(snap: &'a Snapshot, key: &str) -> Option<&'a Group> {
     snap.groups.iter().find(|g| group_key(g) == key)
 }
 
-fn workspace<'a>(snap: &'a Snapshot, key: &str) -> Option<&'a Workspace> {
+pub(crate) fn workspace<'a>(snap: &'a Snapshot, key: &str) -> Option<&'a Workspace> {
     snap.workspaces
         .iter()
         .flatten()

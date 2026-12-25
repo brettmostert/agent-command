@@ -456,7 +456,7 @@ fn an_unseen_session_and_an_archived_one_are_sent_as_targets() {
     let mut ui = Window::new(snap).rt.state;
     ui.sent_ops.clear();
     ui.mark_session_seen("bb");
-    ui.unarchive_session("bb");
+    ui.unarchive(acmd_core::Archived::Session("bb".to_string()), false);
     let target = json!({ "targets": [{ "id": "bb", "host": "studio" }] });
     assert_eq!(
         ui.sent_ops,
@@ -999,4 +999,27 @@ fn a_session_with_no_activity_for_a_day_goes_grey_until_the_setting_says_never()
     w.click("inactive-0");
     w.press(Key::Escape, Mods::NONE);
     assert!(!grey(&w, "a"));
+}
+
+#[test]
+fn sort_and_hosts_are_chosen_from_menus() {
+    let mut snap = snapshot();
+    snap.remote_hosts = Some(vec![acmd_wire::RemoteHost {
+        name: "studio".to_string(),
+        ..acmd_wire::RemoteHost::default()
+    }]);
+    let mut w = Window::new(snap);
+    w.click("btn-sort-mode");
+    w.click("ctx-sort-Status");
+    assert_eq!(w.rt.state.app.sidebar.sort, acmd_core::SidebarSort::Status);
+    w.click("btn-sort-mode");
+    w.click("ctx-sort-Descending");
+    assert!(!w.rt.state.app.sidebar.sort_ascending);
+    w.click("btn-host-filter");
+    w.click("ctx-host-studio");
+    assert_eq!(
+        w.rt.state.app.sidebar.host_filter,
+        acmd_core::HostFilter::Host("studio".to_string())
+    );
+    assert!(w.rt.state.context_menu.is_none());
 }

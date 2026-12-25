@@ -51,6 +51,8 @@ scenes = [
     ("new-session", ["New Session", "Group", "Terminal"]),
     ("move", ["Move", "New Group"]),
     ("take-over", ["Take over from"]),
+    ("archive", ["Archived", "Old Work", "Descending"]),
+    ("workspace", ["New Workspace", "Add Link", "Choose a folder"]),
     ("sidebar", ["marked", "Archive"]),
 ]
 

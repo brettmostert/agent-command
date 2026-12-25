@@ -466,7 +466,16 @@ fn build_general_section(state: &UiState) -> El {
                         let v = ui.settings_wt_folder_edit.text.trim().to_string();
                         ui.set_daemon_setting("worktrees.folder", json!(v));
                     },
-                ))
+                )
+                .child(crate::choosers::folder_button(
+                    state,
+                    "set-wt-folder-choose",
+                    &state.settings_wt_folder_edit.text,
+                    |ui, path| {
+                        ui.settings_wt_folder_edit = rune::TextEdit::new(&path);
+                        ui.set_daemon_setting("worktrees.folder", json!(path));
+                    },
+                )))
                 .child(text_setting_row(
                     "set-wt-setup",
                     "Setup command",

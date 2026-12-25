@@ -7,6 +7,7 @@ use acmd_wire::{FanOutNewRequest, FanOutRun, Session, Snapshot};
 
 use crate::archive::Prompt;
 use crate::moves::{MoveTo, Picked};
+use crate::unarchive::Unarchive;
 
 /// Fan-out workflow state (New Fan-out, Add Another Harness, or Show Prompt).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -174,6 +175,8 @@ pub enum ConfirmDialog {
         ids: Vec<String>,
         current_name: String,
     },
+    /// Asks for a new name for something unarchived, whose own is taken.
+    UnarchiveAs(Unarchive),
     /// Archives sessions and groups.
     ArchivePicked {
         picked: Picked,

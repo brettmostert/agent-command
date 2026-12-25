@@ -2,7 +2,9 @@
 
 mod changes_actions;
 mod changes_view;
+mod choosers;
 mod context_menu;
+mod entity_form;
 mod inbox_keys;
 mod inbox_view;
 mod keys;
@@ -36,6 +38,7 @@ mod terminal_tests;
 mod terminal_view;
 mod theme;
 mod transcript_view;
+mod unarchive;
 mod upkeep_views;
 mod windows;
 mod workflows_view;
@@ -51,7 +54,8 @@ use rune::tok::TextStyle;
 use rune::{App, AppSpec, Cx, El, Key, KeyEvent, Tx, col, el, row, spacer, text};
 
 use crate::changes_view::build_changes_drawer;
-use crate::context_menu::{build_context_menu, build_crud_modal};
+use crate::context_menu::build_context_menu;
+use crate::entity_form::build_crud_modal;
 use crate::overlays::build_overlay;
 use crate::pane_view::build_pane_workspace;
 use crate::platform_bridge::{APP_ID, DesktopBridge};
@@ -292,6 +296,11 @@ fn handle_key_preview(ui: &mut UiState, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 return true;
             }
         }
+        ActiveOverlay::UnarchiveInto(_) => {
+            if unarchive::key(ui, ev, tx) {
+                return true;
+            }
+        }
         ActiveOverlay::Move(_) => {
             if move_dialog::key(ui, ev, tx) {
                 return true;
@@ -474,6 +483,45 @@ fn seed_take_over_scene(ui: &mut UiState) {
     ui.ask_take_over(None);
 }
 
+/// The Archived section open, with an archived workspace, group and session.
+fn seed_archive_scene(ui: &mut UiState) {
+    ui.seed_demo_state();
+    if let Some(snap) = &mut ui.app.snapshot {
+        let then = Some("2026-12-01T00:00:00Z".to_string());
+        let mut old = acmd_wire::Workspace {
+            id: "ws-old".to_string(),
+            name: "Old Work".to_string(),
+            order: Some(99),
+            ..acmd_wire::Workspace::default()
+        };
+        old.archived_at.clone_from(&then);
+        let spaces = snap.workspaces.get_or_insert_default();
+        spaces.push(old);
+        if let Some(s) = snap.sessions.last_mut() {
+            s.archived_at.clone_from(&then);
+        }
+        if let Some(g) = snap.groups.last_mut() {
+            g.archived_at = then;
+        }
+    }
+    ui.app.sidebar.archived_expanded = true;
+    ui.open_context_menu(context_menu::ContextMenuTarget::Sort, 0.0, 0.0);
+}
+
+/// A workspace's form, with its folder, setup command and links.
+fn seed_workspace_scene(ui: &mut UiState) {
+    ui.seed_demo_state();
+    ui.open_workspace_crud_modal(None, None, "Payments", "/src/payments", "Card payments");
+    ui.crud_setup_edit = rune::TextEdit::new("npm install");
+    ui.crud_links = vec![
+        entity_form::LinkEdit {
+            name: rune::TextEdit::new("Board"),
+            url: rune::TextEdit::new("https://example.com/board"),
+        },
+        entity_form::LinkEdit::default(),
+    ];
+}
+
 /// The sidebar with the keyboard, rows marked, and a session's menu open.
 fn seed_sidebar_scene(ui: &mut UiState) {
     if let Some(s) = ui
@@ -522,6 +570,8 @@ static SCENES: &[SceneEntry] = &[
     ("report", seed_report_scene),
     ("move", seed_move_scene),
     ("take-over", seed_take_over_scene),
+    ("archive", seed_archive_scene),
+    ("workspace", seed_workspace_scene),
     ("sidebar", seed_sidebar_scene),
 ];
 

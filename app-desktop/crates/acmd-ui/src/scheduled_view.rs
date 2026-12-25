@@ -3,8 +3,9 @@
 
 use acmd_core::{ConfirmDialog, PromptSource, ScheduleKind};
 use rune::tok::{Family, TextStyle};
-use rune::{Cursor, El, ScrollSpec, col, el, row, spacer, text, text_input};
+use rune::{Cursor, El, ScrollSpec, TextEdit, col, el, row, spacer, text, text_input};
 
+use crate::choosers::folder_button;
 use crate::markdown_view::{markdown_toolbar, render_markdown};
 use crate::state::UiState;
 
@@ -462,7 +463,28 @@ fn build_job_editor(state: &UiState, wake_supported: bool) -> El {
         .scroll(ScrollSpec::default())
         .child(field_box("Name", name_input, t))
         .child(field_box("Description", desc_input, t))
-        .child(field_box("Folder", cwd_input, t))
+        .child(
+            row()
+                .w_full()
+                .gap(6.0)
+                .items_end()
+                .child(
+                    el().grow(1.0)
+                        .min_w(0.0)
+                        .child(field_box("Folder", cwd_input, t)),
+                )
+                .child(folder_button(
+                    state,
+                    "sched-cwd-choose",
+                    &state.job_cwd_edit.text,
+                    |ui, path| {
+                        ui.job_cwd_edit = TextEdit::new(&path);
+                        if let Some(d) = &mut ui.app.scheduled.draft {
+                            d.cwd = path;
+                        }
+                    },
+                )),
+        )
         .child(
             col()
                 .w_full()
