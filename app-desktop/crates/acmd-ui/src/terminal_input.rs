@@ -7,13 +7,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use acmd_vt::{
-    FileLink, MouseAction, MouseButton, MouseEvent, MouseTracking, TerminalLink, classify_link,
+    FileLink, FoundLink, MouseAction, MouseButton, MouseEvent, MouseTracking, TerminalLink,
+    classify_link,
 };
 use rune::{ClipboardContent, Drag, El, Mods, Phase, PointerButton, PointerEvent, Tx, WheelEvent};
 use serde_json::json;
 
 use crate::state::UiState;
-use crate::terminal_view::{CellMetrics, TerminalSelection};
+use crate::terminal_view::TerminalSelection;
 
 /// The space around the terminal's cells.
 const PAD: (f32, f32) = (8.0, 6.0);
@@ -31,7 +32,7 @@ const OPENING_LINK: f32 = 1.0;
 const REPORTING: f32 = 2.0;
 
 /// The key you hold to click a link.
-const fn holds_link_key(mods: Mods) -> bool {
+pub const fn holds_link_key(mods: Mods) -> bool {
     if cfg!(target_os = "macos") {
         mods.cmd
     } else {
@@ -125,23 +126,86 @@ pub fn takes_mouse_and_files(state: &UiState, session_id: &str, pane: El) -> El 
                 }
             });
     }
-    if tracking == MouseTracking::Any {
-        let sid = session_id.to_string();
-        pane = pane.on_pointer_move_local(move |ui: &mut UiState, p: PointerEvent, tx| {
-            let cell = ui.terminal_cell((p.x, p.y));
-            if !p.pressing && ui.mouse_cell != Some(cell) {
-                ui.mouse_cell = Some(cell);
-                ui.report_mouse(&sid, MouseAction::Move, None, (p.x, p.y), tx.mods());
-            }
+    let every_move = tracking == MouseTracking::Any;
+    let (sid, left) = (session_id.to_string(), session_id.to_string());
+    pane.on_pointer_move_local(move |ui: &mut UiState, p: PointerEvent, tx| {
+        let cell = ui.terminal_cell((p.x, p.y));
+        if every_move && !p.pressing && ui.mouse_cell != Some(cell) {
+            ui.mouse_cell = Some(cell);
+            ui.report_mouse(&sid, MouseAction::Move, None, (p.x, p.y), tx.mods());
+        }
+        ui.point_in_terminal(&sid, cell);
+        tx.live_only();
+    })
+    .on_hover_change(move |ui: &mut UiState, inside, tx| {
+        if inside || !ui.leave_terminal(&left) {
             tx.live_only();
-        });
-    }
-    pane
+        }
+    })
 }
 
 impl UiState {
+    /// Follows the pointer in a terminal, for the link under it.
+    pub fn point_in_terminal(&mut self, session_id: &str, cell: (u16, u16)) {
+        let here = |on: &(String, (u16, u16))| on.0 == session_id && on.1 == cell;
+        if self.pointer_on.as_ref().is_some_and(here) {
+            return;
+        }
+        self.pointer_on = Some((session_id.to_string(), cell));
+        self.find_link_under(None);
+    }
+
+    /// The pointer left a terminal. Returns whether a link was underlined.
+    pub fn leave_terminal(&mut self, session_id: &str) -> bool {
+        // It may have gone to another terminal already.
+        if self
+            .pointer_on
+            .as_ref()
+            .is_some_and(|(on, _)| on == session_id)
+        {
+            self.pointer_on = None;
+        }
+        let in_it = |(on, _): &mut (String, FoundLink)| on == session_id;
+        self.link_under.take_if(in_it).is_some()
+    }
+
+    /// Holds or lets go of the key that opens links. Returns whether what's
+    /// drawn changed.
+    pub fn hold_link_key(&mut self, held: bool) -> bool {
+        self.link_key = held;
+        if held {
+            self.find_link_under(None);
+            return false;
+        }
+        self.link_under.take().is_some()
+    }
+
+    /// Asks the terminal under the pointer for its link there, while the key is
+    /// held. With a session, only if that's the one.
+    pub fn find_link_under(&self, only: Option<&str>) {
+        if self.link_key
+            && let Some((on, (col, row))) = &self.pointer_on
+            && only.is_none_or(|only| only == on)
+            && let Some(term) = self.terminals.get(on)
+        {
+            term.find_link(*col, *row);
+        }
+    }
+
+    /// Underlines the link a terminal found, if it's still wanted.
+    pub fn show_link_under(&mut self, session_id: &str, link: Option<FoundLink>) {
+        let wanted = self.link_key
+            && self
+                .pointer_on
+                .as_ref()
+                .is_some_and(|(on, _)| on == session_id);
+        self.link_under = link
+            .filter(|_| wanted)
+            .map(|link| (session_id.to_string(), link));
+    }
+
     fn terminal_cell(&self, at: (f32, f32)) -> (u16, u16) {
-        let m = CellMetrics::for_font_size(self.app.prefs.font_size);
+        let m = self.cell_metrics();
         let cell = |at: f32, pad: f32, size: f32| ((at - pad).max(0.0) / size).floor() as u16;
         (cell(at.0, PAD.0, m.width), cell(at.1, PAD.1, m.height))
     }
@@ -243,7 +307,7 @@ impl UiState {
     /// Turns the wheel over a terminal: a program that asked for the mouse
     /// hears it, a pager gets arrow keys, and otherwise it scrolls.
     pub fn wheel_in_terminal(&mut self, session_id: &str, ev: &WheelEvent) {
-        let m = CellMetrics::for_font_size(self.app.prefs.font_size);
+        let m = self.cell_metrics();
         // Down is positive here, and up in the event.
         let turned = -ev.dy / m.height;
         let lines = if ev.precise {

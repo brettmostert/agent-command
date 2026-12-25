@@ -1,7 +1,7 @@
 //! The forms for a fan-out, a harness and a scheduled job, worked as you would.
 #![allow(clippy::expect_used)]
 
-use acmd_core::{ActiveOverlay, ConfirmDialog, SettingsSection};
+use acmd_core::{ActiveOverlay, ConfirmDialog, KeyAction, SettingsSection};
 use acmd_wire::{
     FanOut, FanOutFailure, FanOutResult, Group, Harness, Job, RemoteHost, Session, Snapshot,
     WakeState,
@@ -461,4 +461,13 @@ fn a_jobs_menu_opens_its_form_and_a_save_goes_back_to_reading() {
     w.rt.state.job_saved(job("weekly", "v2"));
     w.frame();
     assert!(w.has("sched-job-view"));
+}
+
+#[test]
+fn typing_in_the_rename_box_gives_a_new_name() {
+    let mut w = Window::new(snapshot());
+    w.shortcut(KeyAction::Rename);
+    w.keys("New name");
+    w.frame();
+    assert_eq!(w.rt.state.rename_edit.text, "New name");
 }

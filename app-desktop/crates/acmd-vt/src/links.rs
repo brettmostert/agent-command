@@ -115,9 +115,27 @@ fn percent_decoded(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// The web address or path around one of a line's cells, in its text.
+/// A link in a terminal, and the cells it's in.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FoundLink {
+    pub link: String,
+    /// The columns it has in each row, the end one past the last.
+    pub spans: Vec<(u16, std::ops::Range<u16>)>,
+}
+
+impl FoundLink {
+    /// The columns the link has in a row.
+    #[must_use]
+    pub fn in_row(&self, row: u16) -> Option<std::ops::Range<u16>> {
+        let span = self.spans.iter().find(|(y, _)| *y == row);
+        span.map(|(_, cols)| cols.clone())
+    }
+}
+
+/// The web address or path around one of a line's cells, in its text, and the
+/// cells it takes.
 #[must_use]
-pub fn link_in(cells: &[String], at: usize) -> Option<String> {
+pub fn link_in(cells: &[String], at: usize) -> Option<(String, std::ops::Range<usize>)> {
     let ends = |i: usize| {
         let text = cells.get(i).map_or("", String::as_str);
         // The second half of a wide character has no text of its own.
@@ -130,13 +148,31 @@ pub fn link_in(cells: &[String], at: usize) -> Option<String> {
     }
     let from = (0..at).rev().find(|i| ends(*i)).map_or(0, |i| i + 1);
     let to = (at..cells.len()).find(|i| ends(*i)).unwrap_or(cells.len());
+    // The cells with the text from one byte to another, counted from a cell.
+    let taken = |first: usize, start: usize, end: usize| {
+        let mut byte = 0;
+        let mut range = first..first;
+        for (i, cell) in cells.iter().enumerate().skip(first) {
+            if byte >= end {
+                break;
+            }
+            if byte <= start {
+                range.start = i;
+            }
+            byte += cell.len();
+            range.end = i + 1;
+        }
+        range
+    };
     let word: String = cells[from..to].concat();
     let web = ["https://", "http://", "mailto:"]
         .iter()
         .filter_map(|scheme| word.find(scheme))
         .min();
     if let Some(start) = web {
-        return Some(without_the_sentence(&word[start..]).to_string());
+        let url = without_the_sentence(&word[start..]).to_string();
+        let range = taken(from, start, start + url.len());
+        return Some((url, range));
     }
     // A path ends at a bracket, as in `Read(src/main.rs)`.
     let bracket = |i: &usize| cells[*i].contains(['(', ')', '[', ']', '{', '}', ',', '=']);
@@ -147,7 +183,7 @@ pub fn link_in(cells: &[String], at: usize) -> Option<String> {
     let to = (at..to).find(bracket).unwrap_or(to);
     let path: String = cells[from..to].concat();
     let path = path.trim_end_matches(['.', ':', ';', '!', '?']);
-    FileLink::parse(path).map(|_| path.to_string())
+    FileLink::parse(path).map(|_| (path.to_string(), taken(from, 0, path.len())))
 }
 
 /// An address without what ends the sentence it's in. A closing bracket is the
@@ -178,7 +214,10 @@ mod tests {
         let link = |line: &str, on: &str| {
             let cells: Vec<String> = line.chars().map(String::from).collect();
             let at = line[..line.find(on)?].chars().count();
-            link_in(&cells, at)
+            link_in(&cells, at).map(|(link, range)| {
+                assert_eq!(cells[range].concat(), link, "where it is");
+                link
+            })
         };
         let some = |s: &str| Some(s.to_string());
         assert_eq!(link("at src/a.rs:4:2: bad", "a.rs"), some("src/a.rs:4:2"));

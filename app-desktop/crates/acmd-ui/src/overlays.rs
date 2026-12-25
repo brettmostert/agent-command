@@ -10,11 +10,12 @@ use crate::inbox_view::build_inbox_view;
 use crate::marks::session_mark;
 use crate::remote_browser_view::build_remote_browser_view;
 use crate::reply_popup_view::build_reply_popup;
+use crate::resume_view::build_resume_browser;
 use crate::scheduled_view::build_scheduled_view;
 use crate::settings_view::build_settings_view;
 use crate::state::UiState;
 use crate::upkeep_views::{build_onboarding_modal, build_release_notes_modal, build_report_modal};
-use crate::workflows_view::{build_confirm_dialog, build_resume_browser};
+use crate::workflows_view::build_confirm_dialog;
 
 /// Builds the currently active modal overlay (if any), pinned full-bleed over the window.
 #[must_use]

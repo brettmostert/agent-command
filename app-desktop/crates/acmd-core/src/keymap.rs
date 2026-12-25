@@ -1042,9 +1042,22 @@ impl Keymap {
         clashes
     }
 
-    /// Clears all bindings for `action`.
-    pub fn clear_action(&mut self, action: KeyAction) {
-        self.bindings.remove(&action);
+    /// Gives an action one more key.
+    pub fn add_key(&mut self, action: KeyAction, combo: KeyCombo) {
+        let keys = self.bindings.entry(action).or_default();
+        if !keys.iter().any(|k| normalize(k) == normalize(&combo)) {
+            keys.push(combo);
+        }
+    }
+
+    /// Takes one key from an action.
+    pub fn remove_key(&mut self, action: KeyAction, combo: &KeyCombo) {
+        if let Some(keys) = self.bindings.get_mut(&action) {
+            keys.retain(|k| normalize(k) != normalize(combo));
+            if keys.is_empty() {
+                self.bindings.remove(&action);
+            }
+        }
     }
 
     /// Resets `action` back to its platform default.
@@ -1080,42 +1093,34 @@ impl Keymap {
         serde_json::Value::Object(obj)
     }
 
-    /// Serializes the keymap to the `{ "sections": [...], "fixed": [...] }` payload expected by `keys.set` (`acmd keys`).
+    /// The shortcuts as `acmd keys` prints them.
     #[must_use]
     pub fn to_daemon_keys_set(&self) -> serde_json::Value {
         let mut sections = Vec::new();
         for &sec in KeySection::all() {
-            let mut items = Vec::new();
-            for &action in KeyAction::all() {
-                if action.section() != sec {
-                    continue;
-                }
-                let keys: Vec<String> = self
-                    .bindings_for(action)
-                    .iter()
-                    .map(|c| c.display(self.macos))
-                    .collect();
-                items.push(serde_json::json!({
-                    "id": action.id(),
-                    "name": action.label(),
-                    "keys": keys,
-                    "custom": self.is_custom(action),
-                }));
-            }
-            sections.push(serde_json::json!({
-                "name": sec.title(),
-                "items": items,
-            }));
+            let actions = KeyAction::all().iter().filter(|a| a.section() == sec);
+            let keys: Vec<serde_json::Value> = actions
+                .map(|&action| {
+                    let bound = self.bindings_for(action).iter();
+                    let bound: Vec<String> = bound.map(|c| c.display(self.macos)).collect();
+                    serde_json::json!({
+                        "action": action.id(),
+                        "title": action.label(),
+                        "note": action.note().unwrap_or_default(),
+                        "keys": bound,
+                        "changed": self.is_custom(action),
+                    })
+                })
+                .collect();
+            sections.push(serde_json::json!({ "title": sec.title(), "keys": keys }));
         }
-        serde_json::json!({
-            "sections": sections,
-            "fixed": [
-                { "name": "Close popup / Return to terminal", "keys": ["⎋"] },
-                { "name": "Copy", "keys": [if self.macos { "⌘C" } else { "Ctrl+Shift+C" }] },
-                { "name": "Paste", "keys": [if self.macos { "⌘V" } else { "Ctrl+Shift+V" }] },
-                { "name": "Select All", "keys": [if self.macos { "⌘A" } else { "Ctrl+Shift+A" }] },
-            ],
-        })
+        let fixed: Vec<serde_json::Value> = crate::key_rules::fixed_keys(self.macos)
+            .into_iter()
+            .map(|(section, title, keys)| {
+                serde_json::json!({ "section": section, "title": title, "keys": keys })
+            })
+            .collect();
+        serde_json::json!({ "sections": sections, "fixed": fixed })
     }
 
     /// Exports only customized bindings for persistence in `DesktopPrefs`.
@@ -1196,6 +1201,8 @@ pub struct ShortcutsEditorState {
     pub query: String,
     pub recording: Option<KeyAction>,
     pub clash: Option<ShortcutClash>,
+    /// Why the last key pressed can't be used for an action.
+    pub problem: Option<(KeyAction, String)>,
 }
 
 /// Active clash surfaced when recording a shortcut already bound elsewhere.
@@ -1207,17 +1214,28 @@ pub struct ShortcutClash {
 }
 
 impl ShortcutsEditorState {
-    /// Records `combo` for the currently recording action, flagging any clashes.
+    /// Starts waiting for a key to add to an action, or stops.
+    pub fn listen(&mut self, action: Option<KeyAction>) {
+        self.recording = action;
+        self.clash = None;
+        self.problem = None;
+    }
+
+    /// Adds `combo` to the currently recording action's keys, flagging any clashes.
     /// Returns `true` if the keymap changed immediately (no clash).
     pub fn record(&mut self, keymap: &mut Keymap, combo: KeyCombo) -> bool {
         let Some(action) = self.recording else {
             return false;
         };
+        self.problem = None;
+        if let Some(why) = action.problem_with(&combo, keymap.is_macos()) {
+            self.problem = Some((action, why));
+            return false;
+        }
         let others = keymap.find_clashes(action, &combo);
         if others.is_empty() {
-            keymap.set_bindings(action, vec![combo]);
-            self.recording = None;
-            self.clash = None;
+            keymap.add_key(action, combo);
+            self.listen(None);
             true
         } else {
             self.clash = Some(ShortcutClash {
@@ -1229,16 +1247,16 @@ impl ShortcutsEditorState {
         }
     }
 
-    /// Resolves a pending clash by unbinding the clashing actions and applying the new combo.
+    /// Resolves a pending clash by taking the key from the others.
     pub fn replace_clash(&mut self, keymap: &mut Keymap) -> bool {
         let Some(clash) = self.clash.take() else {
             return false;
         };
         for other in clash.others {
-            keymap.clear_action(other);
+            keymap.remove_key(other, &clash.combo);
         }
-        keymap.set_bindings(clash.action, vec![clash.combo]);
-        self.recording = None;
+        keymap.add_key(clash.action, clash.combo);
+        self.listen(None);
         true
     }
 
@@ -1351,10 +1369,26 @@ mod tests {
             Some(vec![KeyAction::CommandPalette])
         );
 
-        // Replacing clears CommandPalette and binds ThemePicker.
+        // Replacing takes it from CommandPalette and adds it to ThemePicker's.
         assert!(editor.replace_clash(&mut map));
         assert!(map.bindings_for(KeyAction::CommandPalette).is_empty());
-        assert_eq!(map.bindings_for(KeyAction::ThemePicker), &[clash_combo]);
+        assert_eq!(map.bindings_for(KeyAction::ThemePicker).len(), 2);
+        assert_eq!(map.bindings_for(KeyAction::ThemePicker)[1], clash_combo);
+        let own = map.bindings_for(KeyAction::ThemePicker)[0].clone();
+        map.remove_key(KeyAction::ThemePicker, &own);
+        assert_eq!(
+            map.bindings_for(KeyAction::ThemePicker),
+            std::slice::from_ref(&clash_combo)
+        );
+
+        editor.listen(Some(KeyAction::ThemePicker));
+        let bare = KeyCombo {
+            cmd: false,
+            shift: false,
+            ..clash_combo
+        };
+        assert!(!editor.record(&mut map, bare));
+        assert!(editor.problem.is_some(), "a terminal would lose the letter");
         assert!(map.is_custom(KeyAction::ThemePicker));
 
         // Wire round-trip preserves customized bindings.
@@ -1386,7 +1420,7 @@ mod tests {
         assert_eq!(mac.lookup(&cmd_i), Some(KeyAction::EditItalic));
         assert_eq!(mac.lookup_global(&cmd_i), None);
 
-        // Customize an action and verify prefs map + daemon keys.set export + reset_action/clear_action.
+        // Customize an action and verify prefs map + daemon keys.set export + reset_action/no keys.
         let Some(shift_q) = KeyCombo::parse_wire("cmd+shift+q") else {
             panic!("expected valid wire combo");
         };
@@ -1398,10 +1432,21 @@ mod tests {
         assert_eq!(mac2.shortcut_label(KeyAction::Quit).as_deref(), Some("⇧⌘Q"));
 
         let daemon_payload = mac2.to_daemon_keys_set();
-        assert!(daemon_payload["sections"].is_array());
-        assert!(daemon_payload["fixed"].is_array());
+        // The names `acmd keys` reads (internal/cli/keys.go).
+        let quit = daemon_payload["sections"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|s| s["keys"].as_array().into_iter().flatten())
+            .find(|k| k["action"] == KeyAction::Quit.id());
+        let quit = quit.cloned().unwrap_or_default();
+        assert_eq!(quit["title"], KeyAction::Quit.label());
+        assert_eq!(quit["keys"], serde_json::json!(["⇧⌘Q"]));
+        assert_eq!(quit["changed"], true);
+        assert!(daemon_payload["sections"][0]["title"].is_string());
+        assert!(daemon_payload["fixed"][0]["keys"].is_string());
 
-        mac2.clear_action(KeyAction::Quit);
+        mac2.set_bindings(KeyAction::Quit, Vec::new());
         assert!(mac2.bindings_for(KeyAction::Quit).is_empty());
         mac2.reset_action(KeyAction::Quit);
         assert_eq!(mac2.shortcut_label(KeyAction::Quit).as_deref(), Some("⌘Q"));

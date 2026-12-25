@@ -3,7 +3,8 @@
 use std::rc::Rc;
 
 use acmd_vt::{
-    CursorStyle, KeyMods, RenderRow, RenderSnapshot, Rgb, TermKey, ThemePalette, encode_key,
+    CursorStyle, FoundLink, KeyMods, RenderRow, RenderSnapshot, Rgb, TermKey, ThemePalette,
+    encode_key,
 };
 use rune::text::Span;
 use rune::tok::{Family, TextStyle};
@@ -20,12 +21,13 @@ pub struct CellMetrics {
 }
 
 impl CellMetrics {
-    /// Derives cell width/height for JetBrains Mono at `font_size` pt.
+    /// The cell of a font at `font_size` pt, whose letters are `advance` as wide
+    /// as they are tall.
     #[must_use]
-    pub fn for_font_size(font_size: f32) -> Self {
-        let size = font_size.clamp(9.0, 32.0);
+    pub fn of(font_size: f32, advance: f32) -> Self {
+        let size = font_size.clamp(8.0, 32.0);
         Self {
-            width: (size * 0.60).max(5.0),
+            width: (size * advance).max(4.0),
             height: (size * 1.38).round().max(11.0),
             font_size: size,
         }
@@ -116,6 +118,7 @@ pub fn build_terminal_grid(
     metrics: CellMetrics,
     focused: bool,
     selection: Option<TerminalSelection>,
+    link: Option<&FoundLink>,
 ) -> El {
     let base_style = TextStyle::new(metrics.font_size, 400.0)
         .family(Family::Mono)
@@ -147,6 +150,7 @@ pub fn build_terminal_grid(
             cursor_color,
             focused,
             sel_span,
+            link.and_then(|l| l.in_row(row_idx as u16)),
         );
         rows.push(Rc::new(row));
     }
@@ -171,6 +175,7 @@ fn build_grid_row(
     cursor_color: Color,
     focused: bool,
     selection_span: Option<(u16, u16)>,
+    link: Option<std::ops::Range<u16>>,
 ) -> GridRow {
     let col_count = usize::from(cols).max(line.cells.len());
     let mut text = String::with_capacity(col_count);
@@ -202,6 +207,8 @@ fn build_grid_row(
                 default_fg, default_bg, false, false, false, false, false, "",
             ),
         };
+
+        let underline = underline || link.as_ref().is_some_and(|cols| cols.contains(&col_u16));
 
         let (mut fg_rgb, mut bg_rgb) = if inverse {
             (raw_bg, raw_fg)
@@ -388,7 +395,7 @@ mod tests {
 
     #[test]
     fn cell_metrics_compute_reasonable_grid_bounds() {
-        let m = CellMetrics::for_font_size(13.0);
+        let m = CellMetrics::of(13.0, 0.6);
         let (cols, rows) = m.fit_grid(800.0, 400.0);
         assert!(cols >= 80);
         assert!(rows >= 18);

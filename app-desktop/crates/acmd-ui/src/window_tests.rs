@@ -225,7 +225,10 @@ fn a_menu_shortcut_follows_the_keymap() {
     let mut w = Window::new(snapshot());
     let was = item(&menus(&w), KeyAction::Rename).shortcut.clone();
     assert!(was.is_some());
-    w.rt.state.app.keymap.clear_action(KeyAction::Rename);
+    w.rt.state
+        .app
+        .keymap
+        .set_bindings(KeyAction::Rename, Vec::new());
     assert_eq!(item(&menus(&w), KeyAction::Rename).shortcut, None);
 }
 
