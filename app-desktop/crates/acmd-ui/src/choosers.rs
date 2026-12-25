@@ -7,9 +7,6 @@ use rune::{Cursor, El, FileDialogError, FileDialogOptions, Tx, el, text};
 
 use crate::state::UiState;
 
-/// What to do with the path you chose.
-type Chosen = fn(&mut UiState, String);
-
 /// Where a chooser opens: the folder typed so far, or the nearest one around it
 /// that exists. Else the system decides.
 fn start(typed: &str) -> Option<PathBuf> {
@@ -37,9 +34,9 @@ impl UiState {
     }
 }
 
-fn button(key: &'static str, label: &str, help: &'static str, state: &UiState) -> El {
+fn button(key: impl Into<String>, label: &str, help: &'static str, state: &UiState) -> El {
     let t = state.ui_theme;
-    el().key(key)
+    el().key(key.into())
         .role("button")
         .label(label.to_string())
         .help(help)
@@ -58,7 +55,12 @@ fn button(key: &'static str, label: &str, help: &'static str, state: &UiState) -
 }
 
 /// A button that asks for a folder on this machine, starting at what's typed.
-pub fn folder_button(state: &UiState, key: &'static str, typed: &str, then: Chosen) -> El {
+pub fn folder_button(
+    state: &UiState,
+    key: impl Into<String>,
+    typed: &str,
+    then: impl Fn(&mut UiState, String) + Clone + 'static,
+) -> El {
     let typed = typed.to_string();
     button(key, "Choose a folder", "Choose a folder", state).on_press(
         move |_: &mut UiState, tx: &mut Tx| {
@@ -67,7 +69,35 @@ pub fn folder_button(state: &UiState, key: &'static str, typed: &str, then: Chos
                 directory: start(&typed),
                 ..FileDialogOptions::default()
             };
+            let then = then.clone();
             tx.open_folder(options, move |ui: &mut UiState, answer, _| {
+                ui.took_path(answer, then);
+            });
+        },
+    )
+}
+
+/// A button that asks for a Markdown file on this machine.
+pub fn markdown_button(
+    state: &UiState,
+    key: impl Into<String>,
+    typed: &str,
+    then: impl Fn(&mut UiState, String) + Clone + 'static,
+) -> El {
+    let typed = typed.to_string();
+    button(key, "Choose a file", "Choose a Markdown file", state).on_press(
+        move |_: &mut UiState, tx: &mut Tx| {
+            let options = FileDialogOptions {
+                title: "Choose a Markdown File".to_string(),
+                directory: start(&typed),
+                filters: vec![(
+                    "Markdown".to_string(),
+                    ["md", "markdown", "txt"].map(str::to_string).to_vec(),
+                )],
+                ..FileDialogOptions::default()
+            };
+            let then = then.clone();
+            tx.open_file(options, move |ui: &mut UiState, answer, _| {
                 ui.took_path(answer, then);
             });
         },

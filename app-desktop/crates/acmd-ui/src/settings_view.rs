@@ -230,7 +230,7 @@ pub fn build_settings_view(state: &UiState) -> El {
 
     let body = match active {
         SettingsSection::General => build_general_section(state),
-        SettingsSection::Harnesses => build_harnesses_section(state),
+        SettingsSection::Harnesses => crate::harness_form::build_harnesses_section(state),
         SettingsSection::Notifications => build_notifications_section(state),
         SettingsSection::Popup => build_popup_section(state),
         SettingsSection::Speech => build_speech_section(state),
@@ -260,8 +260,10 @@ pub fn build_settings_view(state: &UiState) -> El {
         .key("settings-card")
         .role("dialog")
         .label("Settings")
-        .w(1020.0)
-        .h(650.0)
+        .w_full()
+        .max_w(1020.0)
+        .h_full()
+        .max_h(650.0)
         .radius(10.0)
         .fill(t.window_bg)
         .border(1.0, t.border)
@@ -271,6 +273,7 @@ pub fn build_settings_view(state: &UiState) -> El {
 
     el().key("settings-overlay")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .padding(10.0)
         .center()
         .fill(t.scrim)
         .child(card)
@@ -509,211 +512,6 @@ fn build_general_section(state: &UiState) -> El {
                     |ui| ui.restore_dismissed_warnings(),
                 )),
         ))
-}
-
-fn build_harnesses_section(state: &UiState) -> El {
-    let t = state.ui_theme;
-    let harnesses = state
-        .app
-        .snapshot
-        .as_ref()
-        .and_then(|s| s.harnesses.as_ref())
-        .map_or(&[][..], Vec::as_slice);
-
-    let mut list = col().w_full().gap(8.0).child(
-        row()
-            .w_full()
-            .center_y()
-            .gap(8.0)
-            .child(
-                text(format!("{} configured harnesses", harnesses.len()))
-                    .font(TextStyle::new(11.5, 500.0))
-                    .color(t.text_secondary),
-            )
-            .child(spacer())
-            .child(action_btn("har-add-toggle", "+ Add Harness", t, |ui| {
-                ui.harness_form_open = !ui.harness_form_open;
-                ui.editing_harness_id = None;
-            })),
-    );
-
-    if state.harness_form_open {
-        list = list.child(
-            col()
-                .key("har-add-form")
-                .w_full()
-                .padding(10.0)
-                .radius(6.0)
-                .gap(8.0)
-                .fill(t.surface)
-                .border(1.0, t.border_subtle)
-                .child(text_setting_row(
-                    "har-f-name",
-                    "Name",
-                    &state.harness_name_edit,
-                    "e.g. My Agent",
-                    t,
-                    |ui| &mut ui.harness_name_edit,
-                    |ui| ui.save_harness_form(),
-                ))
-                .child(text_setting_row(
-                    "har-f-cmd",
-                    "Command",
-                    &state.harness_cmd_edit,
-                    "e.g. claude",
-                    t,
-                    |ui| &mut ui.harness_cmd_edit,
-                    |ui| ui.save_harness_form(),
-                ))
-                .child(text_setting_row(
-                    "har-f-args",
-                    "Arguments",
-                    &state.harness_args_edit,
-                    "Optional flags",
-                    t,
-                    |ui| &mut ui.harness_args_edit,
-                    |ui| ui.save_harness_form(),
-                ))
-                .child(
-                    row()
-                        .w_full()
-                        .center_y()
-                        .gap(6.0)
-                        .child(
-                            text("Kind")
-                                .font(TextStyle::new(11.5, 550.0))
-                                .color(t.text_secondary),
-                        )
-                        .child(pill_btn(
-                            "har-kind-claude",
-                            "Claude",
-                            state.harness_kind != "antigravity",
-                            t,
-                            |ui| ui.harness_kind = "claude".to_string(),
-                        ))
-                        .child(pill_btn(
-                            "har-kind-agy",
-                            "Antigravity",
-                            state.harness_kind == "antigravity",
-                            t,
-                            |ui| ui.harness_kind = "antigravity".to_string(),
-                        )),
-                )
-                .child(text_setting_row(
-                    "har-f-cfg",
-                    "Config folder",
-                    &state.harness_config_edit,
-                    "Optional config dir",
-                    t,
-                    |ui| &mut ui.harness_config_edit,
-                    |ui| ui.save_harness_form(),
-                )),
-        );
-    }
-
-    if harnesses.is_empty() {
-        list = list.child(
-            text("No harnesses reported by acmd yet.")
-                .font(TextStyle::new(12.0, 400.0))
-                .color(t.text_muted),
-        );
-    } else {
-        let default_harness = state
-            .app
-            .snapshot
-            .as_ref()
-            .and_then(|s| s.settings.as_ref())
-            .and_then(|m| m.get("default_harness"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        for h in harnesses {
-            let status_txt = if h.installed {
-                "Installed"
-            } else {
-                "Not found"
-            };
-            let status_col = if h.installed {
-                t.status_running
-            } else {
-                t.text_muted
-            };
-            let is_default = !default_harness.is_empty() && default_harness == h.id;
-            let hid_def = h.id.clone();
-            let hid_rm = h.id.clone();
-            let h_edit = h.clone();
-            let is_custom = h.r#type == "custom";
-            let mut hrow = row()
-                .key(format!("set-harness-{}", h.id))
-                .w_full()
-                .px(10.0)
-                .py(8.0)
-                .radius(6.0)
-                .fill(t.surface)
-                .center_y()
-                .gap(8.0)
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .child(
-                            text(if h.title.is_empty() {
-                                h.name.clone()
-                            } else {
-                                h.title.clone()
-                            })
-                            .font(TextStyle::new(12.5, 600.0))
-                            .color(t.text_primary)
-                            .truncate()
-                            .shrink(),
-                        )
-                        .child(
-                            text(format!(
-                                "{} · {}",
-                                h.kind,
-                                h.command.as_deref().unwrap_or(&h.id)
-                            ))
-                            .font(TextStyle::new(10.5, 450.0).family(Family::Mono))
-                            .color(t.text_muted)
-                            .truncate()
-                            .shrink(),
-                        ),
-                )
-                .child(
-                    el().px(7.0).py(2.0).radius(4.0).fill(t.elevated).child(
-                        text(status_txt)
-                            .font(TextStyle::new(10.5, 600.0))
-                            .color(status_col),
-                    ),
-                )
-                .child(if is_default {
-                    action_btn(&format!("har-undef-{}", h.id), "No Default", t, |ui| {
-                        ui.set_daemon_setting("default_harness", json!(""))
-                    })
-                } else {
-                    action_btn(&format!("har-def-{}", h.id), "Make Default", t, move |ui| {
-                        ui.set_daemon_setting("default_harness", json!(hid_def))
-                    })
-                });
-            if is_custom {
-                hrow = hrow
-                    .child(action_btn(
-                        &format!("har-edit-{}", h.id),
-                        "Edit",
-                        t,
-                        move |ui| ui.open_edit_harness(&h_edit),
-                    ))
-                    .child(action_btn(
-                        &format!("har-rm-{}", h.id),
-                        "Remove",
-                        t,
-                        move |ui| ui.remove_harness(&hid_rm),
-                    ));
-            }
-            list = list.child(hrow);
-        }
-    }
-
-    section_card("Configured Harnesses", t, list)
 }
 
 fn build_notifications_section(state: &UiState) -> El {
@@ -2391,7 +2189,7 @@ fn build_advanced_section(state: &UiState) -> El {
     section_card("Diagnostics & Upkeep", t, content)
 }
 
-fn section_card(title: &str, t: crate::theme::UiTheme, content: El) -> El {
+pub fn section_card(title: &str, t: crate::theme::UiTheme, content: El) -> El {
     col()
         .w_full()
         .padding(12.0)
@@ -2543,7 +2341,7 @@ fn pill_btn(
         )
 }
 
-fn action_btn(
+pub fn action_btn(
     key: &str,
     label: &str,
     t: crate::theme::UiTheme,

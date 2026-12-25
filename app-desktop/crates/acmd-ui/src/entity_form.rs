@@ -143,6 +143,7 @@ impl UiState {
 
     fn fill_crud_form(&mut self, name: &str, path: &str, description: &str, setup: &str) {
         self.crud_moving = Picked::default();
+        self.crud_for_job = false;
         self.crud_unarchiving = None;
         self.crud_name_edit = TextEdit::new(name);
         self.crud_path_edit = TextEdit::new(path);
@@ -236,9 +237,13 @@ impl UiState {
         }
         let moving = std::mem::take(&mut self.crud_moving);
         let setup = self.crud_setup_edit.text.trim().to_string();
+        let for_job = std::mem::take(&mut self.crud_for_job);
         self.send_daemon_op_then("group.create", body, move |ui, made| {
             if let Ok(mut group) = serde_json::from_value::<Group>(made) {
                 group.host = host;
+                if for_job {
+                    ui.put_job_in_group(&group.id);
+                }
                 ui.group_made(group, &setup, moving);
             }
         });

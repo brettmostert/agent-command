@@ -20,6 +20,8 @@ pub enum ContextMenuTarget {
     Group(String),
     /// A workspace, by key.
     Workspace(String),
+    /// A scheduled job, by id.
+    Job(String),
     /// A changed file, by path.
     ChangedFile(String),
     /// A folder of changed files, by path.
@@ -156,6 +158,9 @@ fn marked_menu(state: &UiState, picked: Picked) -> Menu {
         menu.item("side", "Show Side by Side", move |ui| {
             ui.show_side_by_side(&ids)
         });
+        let ids = picked.sessions.clone();
+        let label = format!("Fan Out {} Marked Sessions…", ids.len());
+        menu.item("fan", label, move |ui| ui.fan_out_sessions(&ids));
     }
     if picked.groups.is_empty() {
         let p = picked.clone();
@@ -472,6 +477,19 @@ fn group_menu(state: &UiState, key: &str, g: &Group) -> Menu {
         });
         menu.line();
     }
+    if acmd_core::fanout::can_fan_out_again(g) {
+        let key = k();
+        menu.item("fan", "Fan Out to Another Harness…", move |ui| {
+            ui.fan_out_again(&key);
+        });
+    }
+    if g.fanout.is_some() {
+        let key = k();
+        menu.item("prompt", "Show Prompt…", move |ui| {
+            ui.show_fanout_prompt(&key);
+        });
+        menu.line();
+    }
     if g.kind != "schedule" {
         let label = if g.kind == "folder" {
             "Edit Folder…"
@@ -520,6 +538,31 @@ fn group_menu(state: &UiState, key: &str, g: &Group) -> Menu {
         let key = k();
         menu.danger("delete", "Delete…", move |ui| ui.ask_delete_group(&key));
     }
+    menu
+}
+
+fn job_menu(job: &acmd_wire::Job) -> Menu {
+    let id = || job.id.clone();
+    let paused = job.paused.unwrap_or(false);
+    let mut menu = Menu::default();
+    let (open, run, pause, copy, remove) = (id(), id(), id(), id(), id());
+    menu.item("edit", "Edit", move |ui| {
+        ui.go_to_job(acmd_core::JobStep::Open(open.clone()));
+    });
+    menu.item("run", "Run Now", move |ui| ui.run_scheduled_job(&run));
+    let label = if paused { "Resume" } else { "Pause" };
+    menu.item("pause", label, move |ui| {
+        ui.pause_scheduled_job(&pause, !paused);
+    });
+    menu.item("duplicate", "Duplicate", move |ui| ui.duplicate_job(&copy));
+    menu.line();
+    let name = job.name.clone();
+    menu.danger("delete", "Delete…", move |ui| {
+        ui.open_confirm_dialog(acmd_core::ConfirmDialog::DeleteJob {
+            id: remove.clone(),
+            name: name.clone(),
+        });
+    });
     menu
 }
 
@@ -608,6 +651,7 @@ pub fn build_context_menu(state: &UiState, window: (f32, f32)) -> Option<El> {
                 .flatten()
                 .find(|w| entity_key(w.host.as_deref(), &w.id) == *key)?,
         ),
+        ContextMenuTarget::Job(id) => job_menu(snap.jobs.iter().flatten().find(|j| &j.id == id)?),
         ContextMenuTarget::ChangedFile(path) => changed_file_menu(state, path),
         ContextMenuTarget::ChangedFolder(path) => {
             let mut menu = Menu::default();

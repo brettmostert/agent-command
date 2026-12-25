@@ -20,14 +20,6 @@ use crate::workflows_view::{modal_shell, pill, section_label};
 /// How many of a host's recent folders the dialog offers.
 const RECENT_FOLDERS: usize = 6;
 
-fn harness_name(h: &Harness) -> String {
-    if h.title.is_empty() {
-        h.name.clone()
-    } else {
-        h.title.clone()
-    }
-}
-
 impl UiState {
     /// Where a new session goes from here.
     #[must_use]
@@ -698,7 +690,7 @@ fn harness_choices(state: &UiState) -> El {
         let active = chosen == runs;
         line = line.child(choice(
             format!("hp-har-{i}"),
-            &format!("{}  {}", i + 1, harness_name(h)),
+            &format!("{}  {}", i + 1, h.name.clone()),
             active,
             t,
             move |ui| ui.app.new_session.runs = runs.clone(),

@@ -1,11 +1,13 @@
 //! Full-window Scheduled Jobs overlay: visual schedule builder, live cron validation,
 //! inline & file-backed Markdown prompts, run history, and macOS Wake controls.
 
-use acmd_core::{ConfirmDialog, PromptSource, ScheduleKind};
+use acmd_core::{ConfirmDialog, JobStep, PromptSource, ScheduleKind};
 use rune::tok::{Family, TextStyle};
 use rune::{Cursor, El, ScrollSpec, TextEdit, col, el, row, spacer, text, text_input};
 
-use crate::choosers::folder_button;
+use crate::choosers::{folder_button, markdown_button};
+use crate::context_menu::ContextMenuTarget;
+use crate::job_form::{group_section, harness_section};
 use crate::markdown_view::{markdown_toolbar, render_markdown};
 use crate::state::UiState;
 
@@ -52,7 +54,7 @@ pub fn build_scheduled_view(state: &UiState) -> El {
             t.accent.alpha(0.24),
             t.accent.alpha(0.36),
             t.text_primary,
-            |ui: &mut UiState| ui.start_new_scheduled_job(),
+            |ui: &mut UiState| ui.go_to_job(JobStep::New),
         ))
         .child(sched_btn(
             "sched-close",
@@ -144,6 +146,7 @@ fn build_job_list(state: &UiState, jobs: &[acmd_wire::Job]) -> El {
         let is_sel = state.app.scheduled.selected_job_id.as_deref() == Some(job.id.as_str());
         let paused = job.paused.unwrap_or(false);
         let jid = job.id.clone();
+        let menu_id = job.id.clone();
         let subtitle = job
             .summary
             .clone()
@@ -163,7 +166,15 @@ fn build_job_list(state: &UiState, jobs: &[acmd_wire::Job]) -> El {
                 .fill(if is_sel { t.selected } else { t.surface })
                 .hover(if is_sel { t.selected } else { t.hover })
                 .cursor(Cursor::Pointer)
-                .on_press(move |ui: &mut UiState| ui.select_scheduled_job(&jid))
+                .on_press(move |ui: &mut UiState| {
+                    if ui.app.scheduled.selected_job_id.as_deref() != Some(jid.as_str()) {
+                        ui.go_to_job(JobStep::Open(jid.clone()));
+                    }
+                })
+                .on_secondary_press(move |ui: &mut UiState, p, _| {
+                    let target = ContextMenuTarget::Job(menu_id.clone());
+                    ui.open_context_menu(target, p.x, p.y);
+                })
                 .child(
                     row()
                         .w_full()
@@ -229,9 +240,13 @@ fn build_job_editor(state: &UiState, wake_supported: bool) -> El {
         .fill(t.sidebar_bg)
         .border_sides([0.0, 0.0, 1.0, 0.0], t.border_subtle)
         .child(
-            text(if existing { "Edit Job" } else { "New Job" })
-                .font(TextStyle::new(13.0, 650.0))
-                .color(t.text_primary),
+            text(match (existing, state.job_is_edited()) {
+                (true, false) => "Edit Job",
+                (true, true) => "Edit Job · not saved",
+                (false, _) => "New Job",
+            })
+            .font(TextStyle::new(13.0, 650.0))
+            .color(t.text_primary),
         )
         .child(spacer());
 
@@ -411,48 +426,6 @@ fn build_job_editor(state: &UiState, wake_supported: bool) -> El {
             }
         });
 
-    // Harness picker row.
-    let harnesses = state
-        .app
-        .snapshot
-        .as_ref()
-        .and_then(|s| s.harnesses.as_deref())
-        .unwrap_or(&[]);
-    let mut harness_row = row().w_full().flex_wrap().gap(5.0).child(sched_choice_pill(
-        "sched-har-default",
-        "Default",
-        draft.harness_id.is_none(),
-        t,
-        |ui| {
-            if let Some(d) = &mut ui.app.scheduled.draft {
-                d.harness_id = None;
-            }
-        },
-    ));
-    for (idx, h) in harnesses.iter().enumerate() {
-        if h.kind == "terminal" {
-            continue;
-        }
-        let hid = h.id.clone();
-        let active = draft.harness_id.as_deref() == Some(hid.as_str());
-        let lbl = if h.title.is_empty() {
-            h.name.as_str()
-        } else {
-            h.title.as_str()
-        };
-        harness_row = harness_row.child(sched_choice_pill(
-            format!("sched-har-{idx}"),
-            lbl,
-            active,
-            t,
-            move |ui| {
-                if let Some(d) = &mut ui.app.scheduled.draft {
-                    d.harness_id = Some(hid.clone());
-                }
-            },
-        ));
-    }
-
     let mut form_scroll = col()
         .key("sched-form")
         .w_full()
@@ -484,17 +457,6 @@ fn build_job_editor(state: &UiState, wake_supported: bool) -> El {
                         }
                     },
                 )),
-        )
-        .child(
-            col()
-                .w_full()
-                .gap(5.0)
-                .child(
-                    text("Harness")
-                        .font(TextStyle::new(11.0, 600.0))
-                        .color(t.text_secondary),
-                )
-                .child(harness_row),
         )
         .child(
             col()
@@ -708,6 +670,16 @@ fn build_job_editor(state: &UiState, wake_supported: bool) -> El {
         }
     }
 
+    if let Some(why) = &state.app.scheduled.save_error {
+        form_scroll = form_scroll.child(
+            text(format!("Not saved: {why}"))
+                .key("sched-save-error")
+                .font(TextStyle::new(11.5, 550.0))
+                .color(t.status_error)
+                .wrap(),
+        );
+    }
+
     if let Some(check) = &state.app.scheduled.check {
         let mut preview = col()
             .w_full()
@@ -727,7 +699,7 @@ fn build_job_editor(state: &UiState, wake_supported: bool) -> El {
         if let Some(next) = &check.next {
             for ts in next.iter().take(3) {
                 preview = preview.child(
-                    text(format!("Next: {ts}"))
+                    text(format!("Next: {}", short_time(ts)))
                         .font(TextStyle::new(10.5, 450.0).family(Family::Mono))
                         .color(t.text_secondary),
                 );
@@ -747,7 +719,10 @@ fn build_job_editor(state: &UiState, wake_supported: bool) -> El {
 
     // Prompt source toggle + Markdown editor with Write/Preview.
     let prompt_section = build_prompt_section(state, draft);
-    form_scroll = form_scroll.child(prompt_section);
+    form_scroll = form_scroll
+        .child(prompt_section)
+        .child(harness_section(state, draft))
+        .child(group_section(state, draft));
 
     // Flags row (worktree, auto-archive, run-missed, macOS wake).
     let mut flags = row().w_full().flex_wrap().gap(6.0);
@@ -832,7 +807,7 @@ fn build_job_editor(state: &UiState, wake_supported: bool) -> El {
                         }),
                 )
                 .child(
-                    text(run.at.clone().unwrap_or_default())
+                    text(short_time(run.at.as_deref().unwrap_or_default()))
                         .font(TextStyle::new(10.5, 400.0).family(Family::Mono))
                         .color(t.text_muted),
                 )
@@ -863,6 +838,14 @@ fn build_job_editor(state: &UiState, wake_supported: bool) -> El {
         .min_h(0.0)
         .child(action_bar)
         .child(form_scroll)
+}
+
+/// A time from the daemon, to the minute: it's in the host's own time already.
+fn short_time(at: &str) -> String {
+    match (at.get(..10), at.get(10..11), at.get(11..16)) {
+        (Some(day), Some("T"), Some(time)) => format!("{day} {time}"),
+        _ => at.to_string(),
+    }
 }
 
 fn build_prompt_section(state: &UiState, draft: &acmd_core::JobDraft) -> El {
@@ -930,6 +913,18 @@ fn build_prompt_section(state: &UiState, draft: &acmd_core::JobDraft) -> El {
                     file_input,
                     t,
                 )))
+                .child(markdown_button(
+                    state,
+                    "sched-prompt-choose",
+                    &state.job_prompt_file_edit.text,
+                    |ui, path| {
+                        ui.job_prompt_file_edit = TextEdit::new(&path);
+                        if let Some(d) = &mut ui.app.scheduled.draft {
+                            d.prompt_file = path;
+                        }
+                        ui.load_job_prompt_file();
+                    },
+                ))
                 .child(sched_btn(
                     "sched-prompt-read",
                     "Load File".to_string(),
@@ -1101,4 +1096,15 @@ fn sched_btn(
         .cursor(Cursor::Pointer)
         .on_press(on_press)
         .child(text(label).font(TextStyle::new(11.0, 550.0)).color(color))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn times_are_to_the_minute() {
+        assert_eq!(short_time("2026-12-25T09:00:00+02:00"), "2026-12-25 09:00");
+        assert_eq!(short_time("Tomorrow 09:00"), "Tomorrow 09:00");
+    }
 }
