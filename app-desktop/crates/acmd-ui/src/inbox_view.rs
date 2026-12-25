@@ -1,28 +1,25 @@
 //! Full-window Inbox view (3-pane Columns and Stacked layouts, Markdown reader,
 //! numbered quick answers, persisted per-session drafts, multi-mark, mute, and Read Aloud).
 
+use acmd_core::activity::{in_short, unix_now, unix_seconds};
 use acmd_core::{
-    InboxEntry, InboxFilter, InboxLayout, is_item_answerable, status_symbol,
-    visible_inbox_items_with_history,
+    InboxEntry, InboxFilter, InboxLayout, KeyAction, is_agent_session, is_item_answerable,
+    message_preview, status_symbol,
 };
-use rune::tok::{Family, TextStyle};
+use rune::tok::TextStyle;
 use rune::{Cursor, El, ScrollSpec, col, el, row, spacer, text, text_input};
 
 use crate::context_menu::ContextMenuTarget;
+use crate::hints::{Hint, key_hints};
 use crate::markdown_view::render_markdown;
+use crate::marks::session_mark;
 use crate::state::UiState;
 
 /// Builds the full-window Inbox overlay pinned inside the main window.
 #[must_use]
 pub fn build_inbox_view(state: &UiState) -> El {
     let t = state.ui_theme;
-    let entries = visible_inbox_items_with_history(
-        state.app.snapshot.as_ref(),
-        &state.inbox_history,
-        &state.app.inbox,
-        &state.app.prefs.muted_sessions,
-        &state.app.prefs.muted_groups,
-    );
+    let entries = state.inbox_entries();
     let selected = state
         .app
         .inbox
@@ -173,6 +170,26 @@ pub fn build_inbox_view(state: &UiState) -> El {
         .fill(t.window_bg)
         .child(topbar)
         .child(content)
+        .child(key_hints(state, "inbox-keys", hints(state)))
+}
+
+fn hints(state: &UiState) -> Vec<Hint> {
+    let keys = |action| state.keys_of(action);
+    let mut hints = vec![
+        (state.move_keys(), "move"),
+        (keys(KeyAction::ListNext), "next unread"),
+        ("1-9".to_string(), "answer"),
+        (keys(KeyAction::InboxReply), "reply"),
+        (keys(KeyAction::InboxDismiss), "dismiss"),
+        (keys(KeyAction::InboxToggleRead), "read or unread"),
+        (keys(KeyAction::ListMark), "mark"),
+        (keys(KeyAction::ListGo), "go to the session"),
+    ];
+    if state.app.speech.is_enabled() {
+        hints.push((keys(KeyAction::ReadAloud), "read aloud"));
+    }
+    hints.push((keys(KeyAction::ListBack), "back"));
+    hints
 }
 
 fn build_filter_rail(state: &UiState, open_count: usize) -> El {
@@ -196,6 +213,7 @@ fn build_filter_rail(state: &UiState, open_count: usize) -> El {
         .border_sides([0.0, 1.0, 0.0, 0.0], t.border)
         .scroll(ScrollSpec::default())
         .child(filter_row(
+            None,
             "flt-queue",
             "Queue",
             open_count,
@@ -204,6 +222,7 @@ fn build_filter_rail(state: &UiState, open_count: usize) -> El {
             |ui: &mut UiState| ui.set_inbox_filter(InboxFilter::Queue),
         ))
         .child(filter_row(
+            None,
             "flt-all",
             "All messages",
             total_count,
@@ -211,7 +230,6 @@ fn build_filter_rail(state: &UiState, open_count: usize) -> El {
             t,
             |ui: &mut UiState| {
                 ui.set_inbox_filter(InboxFilter::All);
-                ui.load_inbox_history(false);
             },
         ));
 
@@ -220,6 +238,10 @@ fn build_filter_rail(state: &UiState, open_count: usize) -> El {
             .sessions
             .iter()
             .filter(|s| s.archived_at.is_none())
+            // A plain terminal never sends anything.
+            .filter(|s| {
+                is_agent_session(s) || snap.inbox.iter().flatten().any(|i| i.session_id == s.id)
+            })
             .collect();
         if !sessions.is_empty() {
             rail = rail.child(
@@ -241,8 +263,15 @@ fn build_filter_rail(state: &UiState, open_count: usize) -> El {
                 let active = state.app.inbox.filter == InboxFilter::Session(sess.id.clone());
                 let name = acmd_core::session_title(sess);
                 let menu_id = sess.id.clone();
+                let mark = session_mark(
+                    &sess.harness_kind,
+                    &sess.harness_name,
+                    &sess.status,
+                    t.status_color(&sess.status),
+                );
                 rail = rail.child(
                     filter_row(
+                        Some(mark),
                         format!("flt-sess-{}", sess.id),
                         name,
                         count,
@@ -265,6 +294,7 @@ fn build_filter_rail(state: &UiState, open_count: usize) -> El {
 }
 
 fn filter_row(
+    icon: Option<El>,
     key: impl Into<String>,
     label: impl Into<String>,
     count: usize,
@@ -292,6 +322,7 @@ fn filter_row(
         .hover(if active { t.selected } else { t.hover })
         .cursor(Cursor::Pointer)
         .on_press(on_press)
+        .children(icon)
         .child(
             text(lbl)
                 .font(TextStyle::new(12.0, if active { 600.0 } else { 450.0 }))
@@ -313,6 +344,8 @@ fn filter_row(
 
 fn build_message_list(state: &UiState, entries: &[InboxEntry], selected_id: Option<i64>) -> El {
     let t = state.ui_theme;
+    // A thread reads down to its newest message.
+    let thread = matches!(state.app.inbox.filter, InboxFilter::Session(_));
     let mut list = col()
         .key("inbox-list")
         .h_full()
@@ -321,7 +354,11 @@ fn build_message_list(state: &UiState, entries: &[InboxEntry], selected_id: Opti
         .py(6.0)
         .gap(4.0)
         .fill(t.window_bg)
-        .scroll(ScrollSpec::default());
+        .scroll(if thread {
+            ScrollSpec::stick_bottom()
+        } else {
+            ScrollSpec::default()
+        });
 
     if entries.is_empty() {
         return list.child(
@@ -343,10 +380,35 @@ fn build_message_list(state: &UiState, entries: &[InboxEntry], selected_id: Opti
         );
     }
 
+    let now = unix_now();
+    let more = (!state.inbox_history_cursor.is_empty()
+        || entries.len() >= state.app.inbox.page_limit)
+        .then(|| {
+            action_btn(
+                "inbox-load-more",
+                if thread {
+                    "Load older…"
+                } else {
+                    "Load more…"
+                }
+                .to_string(),
+                t.surface,
+                t.hover,
+                t.text_secondary,
+                |ui: &mut UiState| {
+                    ui.app.inbox.load_more();
+                    ui.load_inbox_history(true);
+                },
+            )
+        });
+    let (above, below) = if thread { (more, None) } else { (None, more) };
+    list = list.children(above);
     for entry in entries {
         let item_id = entry.item.id;
         let is_sel = selected_id == Some(item_id);
-        let preview = first_line_preview(&entry.item.text, 88);
+        let preview = message_preview(&entry.item.text, 120);
+        // Your prompts are in a session's thread, between its answers.
+        let yours = entry.item.kind == "prompt";
         let sym = status_symbol(&entry.session_status);
         let status_color = t.status_color(&entry.session_status);
 
@@ -377,27 +439,39 @@ fn build_message_list(state: &UiState, entries: &[InboxEntry], selected_id: Opti
                             .color(t.accent),
                     ),
             )
-            .child(
+            .children((!yours).then(|| {
                 text(sym)
                     .font(TextStyle::new(11.0, 700.0))
-                    .color(status_color),
-            )
+                    .color(status_color)
+            }))
             .child(
-                text(entry.session_name.clone())
-                    .font(TextStyle::new(
-                        12.0,
-                        if !entry.item.read || is_sel {
-                            650.0
-                        } else {
-                            500.0
-                        },
-                    ))
-                    .color(t.text_primary)
-                    .truncate()
-                    .shrink(),
+                text(if yours {
+                    "You".to_string()
+                } else {
+                    entry.session_name.clone()
+                })
+                .font(TextStyle::new(
+                    12.0,
+                    if !entry.item.read || is_sel {
+                        650.0
+                    } else {
+                        500.0
+                    },
+                ))
+                .color(t.text_primary)
+                .truncate()
+                .shrink(),
             )
             .child(spacer());
 
+        if let Some(at) = entry.item.at.as_deref().and_then(unix_seconds) {
+            hdr = hdr.child(
+                text(in_short((now - at).max(0)))
+                    .key(format!("inbox-age-{item_id}"))
+                    .font(TextStyle::new(10.5, 450.0))
+                    .color(t.text_muted),
+            );
+        }
         if entry.muted {
             hdr = hdr.child(
                 text("⊘")
@@ -434,21 +508,7 @@ fn build_message_list(state: &UiState, entries: &[InboxEntry], selected_id: Opti
         list = list.child(card);
     }
 
-    if !state.inbox_history_cursor.is_empty() || entries.len() >= state.app.inbox.page_limit {
-        list = list.child(action_btn(
-            "inbox-load-more",
-            "Load more…".to_string(),
-            t.surface,
-            t.hover,
-            t.text_secondary,
-            |ui: &mut UiState| {
-                ui.app.inbox.load_more();
-                ui.load_inbox_history(true);
-            },
-        ));
-    }
-
-    list
+    list.children(below)
 }
 
 fn build_reader_pane(state: &UiState, selected: Option<&InboxEntry>) -> El {
@@ -647,11 +707,6 @@ fn build_reader_pane(state: &UiState, selected: Option<&InboxEntry>) -> El {
         .w_full()
         .center_y()
         .gap(8.0)
-        .child(
-            text("Keys: 1-9 option · u read · d dismiss · g open session")
-                .font(TextStyle::new(10.5, 400.0).family(Family::Mono))
-                .color(t.text_muted),
-        )
         .child(spacer())
         .child(action_btn(
             "inbox-send-btn",
@@ -719,17 +774,4 @@ fn action_btn(
         .cursor(Cursor::Pointer)
         .on_press(on_press)
         .child(text(label).font(TextStyle::new(11.0, 550.0)).color(color))
-}
-
-fn first_line_preview(src: &str, max_chars: usize) -> String {
-    let compact: String = src.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut out = String::new();
-    for (i, ch) in compact.chars().enumerate() {
-        if i >= max_chars {
-            out.push('…');
-            break;
-        }
-        out.push(ch);
-    }
-    out
 }

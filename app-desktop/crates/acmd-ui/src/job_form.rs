@@ -40,6 +40,16 @@ impl UiState {
         }
     }
 
+    /// Opens a job's form.
+    pub fn edit_job(&mut self, id: &str) {
+        if self.app.scheduled.selected_job_id.as_deref() != Some(id) {
+            self.go_to_job(JobStep::Open(id.to_string()));
+        }
+        if self.app.scheduled.selected_job_id.as_deref() == Some(id) {
+            self.app.scheduled.editing = true;
+        }
+    }
+
     /// Goes to another job, whatever the form has.
     pub fn leave_job(&mut self, step: JobStep) {
         match step {
@@ -94,7 +104,9 @@ impl UiState {
             .as_ref()
             .is_some_and(|d| d.id == job.id && d.version != job.version);
         if stale && !self.job_is_edited() {
+            let editing = self.app.scheduled.editing;
             self.app.scheduled.select_job(&job);
+            self.app.scheduled.editing = editing;
             self.sync_job_editors_from_draft();
         }
     }
@@ -145,7 +157,7 @@ impl UiState {
     pub fn new_group_for_job(&mut self, folder: bool) {
         let draft = self.app.scheduled.draft.as_ref();
         let workspace = draft.and_then(|d| d.workspace_id.clone());
-        self.open_group_crud_modal(None, None, workspace, folder, "", "", "blue");
+        self.open_group_crud_modal(None, None, workspace, folder, "", "", "");
         self.crud_for_job = true;
     }
 

@@ -11,13 +11,15 @@ use acmd_core::activity::{in_words, inactive_for, unix_now};
 use acmd_core::{
     Archived, ConfirmDialog, HostFilter, KeyAction, MoveTo, SetLink, SidebarRow, SidebarViewMode,
     build_sidebar_rows, build_strip_buckets, entity_key, group_cursor_id, listed_session_ids,
-    moves::session_group_key,
+    moves::session_group_key, status_symbol,
 };
 use rune::tok::{Family, TextStyle};
 use rune::{Color, Cursor, Drag, El, Mods, Phase, ScrollSpec, col, el, row, spacer, text};
 
 use crate::context_menu::{ContextMenuState, ContextMenuTarget};
-use crate::marks::{abbreviate_home_path, session_mark};
+use crate::group_colors::group_color;
+use crate::hints::key_hints;
+use crate::marks::{abbreviate_home_path, agent_icon, session_mark, terminal_icon};
 use crate::sidebar_actions::row_key;
 use crate::state::UiState;
 
@@ -87,21 +89,11 @@ fn build_collapsed_strip(state: &UiState) -> El {
         .scroll(ScrollSpec::default());
 
     for (idx, bucket) in buckets.into_iter().enumerate() {
-        let dot_color = if bucket.kind == "terminal" {
-            t.accent
+        let terminals = bucket.kind == "terminal";
+        let icon = if terminals {
+            terminal_icon(t.text_secondary)
         } else {
-            t.status_color(&bucket.kind)
-        };
-        let glyph = match bucket.kind.as_str() {
-            "waiting" => "?",
-            "error" => "!",
-            "busy" => "▸",
-            "starting" => "…",
-            "done" => "✓",
-            "paused" => "‖",
-            "finished" => "■",
-            "terminal" => "$",
-            _ => "–",
+            agent_icon(t.status_color(&bucket.kind))
         };
         let ids = bucket.session_ids;
         let count_text = bucket.count.to_string();
@@ -116,10 +108,10 @@ fn build_collapsed_strip(state: &UiState) -> El {
                 .role("button")
                 .label(label)
                 .help(tip)
-                .size(36.0, 38.0)
+                .size(38.0, 42.0)
                 .radius(7.0)
                 .center()
-                .gap(1.0)
+                .gap(3.0)
                 .fill(t.surface)
                 .hover(t.hover)
                 .cursor(Cursor::Pointer)
@@ -136,15 +128,20 @@ fn build_collapsed_strip(state: &UiState) -> El {
                     let target = next.clone();
                     ui.select_session(&target);
                 })
+                .child(icon)
                 .child(
-                    text(glyph)
-                        .font(TextStyle::new(11.5, 700.0).family(Family::Mono))
-                        .color(dot_color),
-                )
-                .child(
-                    text(count_text)
-                        .font(TextStyle::new(9.5, 600.0))
-                        .color(t.text_secondary),
+                    row()
+                        .gap(3.0)
+                        .children((!terminals).then(|| {
+                            text(status_symbol(&bucket.kind))
+                                .font(TextStyle::new(9.5, 700.0).family(Family::Mono))
+                                .color(t.status_color(&bucket.kind))
+                        }))
+                        .child(
+                            text(count_text)
+                                .font(TextStyle::new(10.0, 600.0))
+                                .color(t.text_primary),
+                        ),
                 ),
         );
     }
@@ -370,7 +367,7 @@ fn build_expanded_sidebar(state: &UiState) -> El {
         t.text_secondary,
         |ui: &mut UiState| {
             let (host, workspace) = ui.new_group_home();
-            ui.open_group_crud_modal(None, host, workspace, false, "", "", "blue");
+            ui.open_group_crud_modal(None, host, workspace, false, "", "", "");
         },
     ));
 
@@ -702,57 +699,27 @@ fn cursor_border(is_cursor: bool, t: crate::theme::UiTheme) -> Color {
 /// The keys the sidebar answers while it has the keyboard, else the one that
 /// gives it the keyboard: a click on a session gives that to its terminal.
 fn build_key_hints(state: &UiState) -> El {
-    let t = state.ui_theme;
-    let label = |action| state.app.keymap.shortcut_label(action).unwrap_or_default();
-    let hints: Vec<(String, &str)> = if state.sidebar_focused {
+    let hints = if state.sidebar_focused {
         vec![
-            (
-                label(KeyAction::ListUp) + &label(KeyAction::ListDown),
-                "move",
-            ),
-            (label(KeyAction::ListOpen), "show"),
+            (state.move_keys(), "move"),
+            (state.keys_of(KeyAction::ListOpen), "show"),
             ("1-9".to_string(), "show"),
-            (label(KeyAction::ListMark), "mark"),
-            (label(KeyAction::ListMove), "move to…"),
-            (label(KeyAction::ListBack), "back"),
+            (state.keys_of(KeyAction::ListMark), "mark"),
+            (state.keys_of(KeyAction::ListMove), "move to…"),
+            (state.keys_of(KeyAction::ListBack), "back"),
         ]
     } else {
-        vec![(label(KeyAction::FocusSidebar), "to move with the keys")]
+        vec![(
+            state.keys_of(KeyAction::FocusSidebar),
+            "to move with the keys",
+        )]
     };
-    let part = |(keys, what): (String, &'static str)| {
-        row()
-            .gap(4.0)
-            .center_y()
-            .child(
-                text(keys)
-                    .font(TextStyle::new(10.0, 600.0).family(Family::Mono))
-                    .color(t.text_secondary),
-            )
-            .child(
-                text(what)
-                    .font(TextStyle::new(10.5, 400.0))
-                    .color(t.text_muted),
-            )
-    };
-    row()
-        .key("sidebar-keys")
+    key_hints(state, "sidebar-keys", hints)
         .role("button")
         .label("Move in the sidebar with the keyboard")
-        .w_full()
-        .px(10.0)
-        .py(5.0)
-        .gap(9.0)
-        .flex_wrap()
-        .border_sides([1.0, 0.0, 0.0, 0.0], t.border_subtle)
-        .hover(t.hover)
+        .hover(state.ui_theme.hover)
         .cursor(Cursor::Pointer)
         .on_press(|ui: &mut UiState| ui.enter_sidebar())
-        .children(
-            hints
-                .into_iter()
-                .filter(|(keys, _)| !keys.is_empty())
-                .map(part),
-        )
 }
 
 /// What's marked, and what can be done with it.
@@ -964,7 +931,7 @@ fn render_sidebar_row(
                 "fanout" => ("⑂", "Fan-out group".to_string()),
                 _ => ("", "Session group".to_string()),
             };
-            let group_tint = group_color_from_name(color.as_deref());
+            let group_tint = group_color(color.as_deref(), &t);
             let indent = 10.0 + f32::from(depth) * LEVEL_INDENT;
             let cursor_id = group_cursor_id(&key);
             let is_cursor =
@@ -1658,7 +1625,7 @@ fn render_sidebar_row(
                     "fanout" => "⑂",
                     _ => "▪",
                 },
-                tint: group_color_from_name(color.as_deref()).unwrap_or(t.text_muted),
+                tint: group_color(color.as_deref(), &t).unwrap_or(t.text_muted),
                 name,
                 archived,
                 count,
@@ -1808,18 +1775,4 @@ fn archived_header(state: &UiState, target: ContextMenuTarget, label: ArchivedLa
             .font(TextStyle::new(10.0, 500.0))
             .color(t.text_muted),
     )
-}
-
-fn group_color_from_name(name: Option<&str>) -> Option<Color> {
-    match name?.trim().to_ascii_lowercase().as_str() {
-        "red" => Some(Color::srgba_u8(247, 118, 142, 255)),
-        "orange" => Some(Color::srgba_u8(255, 158, 100, 255)),
-        "yellow" => Some(Color::srgba_u8(224, 175, 104, 255)),
-        "green" => Some(Color::srgba_u8(158, 206, 106, 255)),
-        "teal" | "cyan" => Some(Color::srgba_u8(115, 218, 202, 255)),
-        "blue" => Some(Color::srgba_u8(122, 162, 247, 255)),
-        "purple" | "indigo" => Some(Color::srgba_u8(187, 154, 247, 255)),
-        "pink" | "magenta" => Some(Color::srgba_u8(245, 169, 184, 255)),
-        _ => None,
-    }
 }

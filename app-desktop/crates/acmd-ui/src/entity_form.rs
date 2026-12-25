@@ -11,6 +11,7 @@ use rune::{
 use serde_json::{Value, json};
 
 use crate::choosers::folder_button;
+use crate::group_colors::color_fields;
 use crate::state::UiState;
 use crate::theme::UiTheme;
 
@@ -36,17 +37,6 @@ pub enum CrudModal {
         host: Option<String>,
     },
 }
-
-const GROUP_COLOR_SWATCHES: [(&str, u8, u8, u8); 8] = [
-    ("blue", 97, 175, 239),
-    ("green", 152, 195, 121),
-    ("yellow", 229, 192, 123),
-    ("red", 224, 108, 117),
-    ("magenta", 198, 120, 221),
-    ("cyan", 86, 182, 194),
-    ("fixed-orange", 245, 169, 127),
-    ("fixed-pink", 245, 189, 230),
-];
 
 impl LinkEdit {
     fn new(link: &Link) -> Self {
@@ -112,12 +102,16 @@ impl UiState {
             .as_deref()
             .and_then(|id| self.group_setup(id, host.as_deref()));
         self.fill_crud_form(name, path, "", &setup.unwrap_or_default());
+        let color = match color {
+            "" => self.next_group_color(host.as_deref()),
+            chosen => chosen,
+        };
         self.crud_modal = Some(CrudModal::Group {
             id,
             host,
             workspace_id,
             is_folder,
-            color: if color.is_empty() { "blue" } else { color }.to_string(),
+            color: color.to_string(),
         });
     }
 
@@ -144,6 +138,7 @@ impl UiState {
     fn fill_crud_form(&mut self, name: &str, path: &str, description: &str, setup: &str) {
         self.crud_moving = Picked::default();
         self.crud_for_job = false;
+        self.crud_custom = None;
         self.crud_unarchiving = None;
         self.crud_name_edit = TextEdit::new(name);
         self.crud_path_edit = TextEdit::new(path);
@@ -453,32 +448,6 @@ fn links_section(state: &UiState) -> El {
     )
 }
 
-fn colors(chosen: &str, t: UiTheme) -> El {
-    let mut swatches = row().w_full().gap(6.0).center_y();
-    for (name, r, g, b) in GROUP_COLOR_SWATCHES {
-        let active = chosen == name;
-        swatches = swatches.child(
-            el().key(format!("crud-color-{name}"))
-                .role("button")
-                .label(format!("Color {name}"))
-                .size(22.0, 22.0)
-                .radius(11.0)
-                .fill(Color::srgb_u8(r, g, b))
-                .border(
-                    if active { 2.0 } else { 1.0 },
-                    if active { t.text_primary } else { t.border },
-                )
-                .cursor(Cursor::Pointer)
-                .on_press(move |ui: &mut UiState| {
-                    if let Some(CrudModal::Group { color, .. }) = &mut ui.crud_modal {
-                        *color = name.to_string();
-                    }
-                }),
-        );
-    }
-    swatches
-}
-
 /// Builds the modal create/edit dialog for a Group, Folder, or Workspace.
 #[must_use]
 pub fn build_crud_modal(state: &UiState) -> Option<El> {
@@ -579,7 +548,7 @@ pub fn build_crud_modal(state: &UiState) -> Option<El> {
     if let CrudModal::Group { color, .. } = modal {
         fields = fields
             .child(field_label("Color", t))
-            .child(colors(color, t));
+            .child(color_fields(state, color));
     }
 
     let save = if is_edit { "Save" } else { "Create" };
@@ -795,6 +764,28 @@ mod tests {
         w.rt.resolve_file_dialog(None).expect("it's open");
         w.frame();
         assert_eq!(w.rt.state.crud_path_edit.text, "/src/web");
+    }
+
+    #[test]
+    fn a_group_can_have_any_color() {
+        let mut w = window();
+        w.click("btn-new-group");
+        // Two groups took blue and magenta.
+        let color = |w: &Window| match &w.rt.state.crud_modal {
+            Some(CrudModal::Group { color, .. }) => color.clone(),
+            _ => String::new(),
+        };
+        assert_eq!(color(&w), "cyan");
+        w.click("crud-color-fixed-orange");
+        w.click("crud-color-custom");
+        assert_eq!(color(&w), "#F99157", "it starts on the one chosen");
+        w.click("crud-color-bright-red");
+        assert_eq!(color(&w), "bright-red");
+        w.rt.state.crud_name_edit = TextEdit::new("Docs");
+        w.click("crud-submit");
+        let sent = w.sent();
+        assert_eq!(sent[0].0, "group.create");
+        assert_eq!(sent[0].1["color"], "bright-red");
     }
 
     #[test]

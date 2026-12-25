@@ -198,14 +198,18 @@ pub fn build_status_bar(state: &UiState) -> El {
 
     // 4. Left: Selected session statusLine when Inbox is not open.
     if !inbox_open
-        && let Some(detail) = state
+        && let Some(line) = state
             .focused_session_id()
             .and_then(|id| state.session(id))
-            .and_then(|s| s.status_detail.as_deref())
-            .filter(|d| !d.trim().is_empty())
+            .filter(|s| {
+                s.status_detail
+                    .as_deref()
+                    .is_some_and(|d| !d.trim().is_empty())
+            })
+            .map(acmd_core::status_line)
     {
         bar = bar.child(
-            text(detail.to_string())
+            text(line)
                 .font(TextStyle::new(10.5, 450.0))
                 .color(t.text_muted)
                 .truncate()

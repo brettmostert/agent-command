@@ -1066,3 +1066,70 @@ fn sort_and_hosts_are_chosen_from_menus() {
     );
     assert!(w.rt.state.context_menu.is_none());
 }
+
+#[test]
+fn the_collapsed_sidebar_counts_terminals_apart_from_agents() {
+    let mut snap = snapshot();
+    snap.sessions[3].harness_kind = "terminal".to_string();
+    snap.sessions[3].agent = Some("none".to_string());
+    snap.sessions[3].status = "running".to_string();
+    let mut w = Window::new(snap);
+    w.rt.state.app.prefs.sidebar_collapsed = true;
+    w.frame();
+    let labels: Vec<String> =
+        w.rt.elements()
+            .into_iter()
+            .filter(|e| {
+                e.key
+                    .as_deref()
+                    .is_some_and(|k| k.starts_with("strip-bucket-"))
+            })
+            .filter_map(|e| e.label)
+            .collect();
+    assert_eq!(labels, ["unknown (3)", "terminal (1)"]);
+    w.click("strip-bucket-1");
+    assert_eq!(w.shown(), Some("dddd"));
+}
+
+#[test]
+fn the_inbox_lists_who_can_write_to_you_and_when_they_did() {
+    let mut snap = snapshot();
+    snap.sessions[3].harness_kind = "terminal".to_string();
+    let minutes_ago = |id: i64, text: &str| InboxItem {
+        id,
+        session_id: "a".to_string(),
+        kind: "finished".to_string(),
+        state: "open".to_string(),
+        text: text.to_string(),
+        at: Some("2020-01-01T00:00:00Z".to_string()),
+        ..InboxItem::default()
+    };
+    snap.inbox = Some(vec![
+        minutes_ago(2, "second"),
+        minutes_ago(1, "**first** one"),
+    ]);
+    let mut w = Window::new(snap);
+    w.shortcut(KeyAction::OpenInbox);
+    assert!(w.has("flt-sess-a") && !w.has("flt-sess-dddd"));
+    assert_eq!(
+        w.rt.state.app.inbox.selected_id,
+        Some(1),
+        "the oldest is first"
+    );
+    assert!(w.has_text("first one"), "a preview has no Markdown");
+    assert!(w.has("inbox-age-1") && w.has("inbox-keys"));
+}
+
+#[test]
+fn a_tall_window_shows_more_of_the_palette() {
+    let tallest = |height: f32| {
+        let mut w = Window::showing(snapshot(), crate::view, (1200.0, height));
+        w.shortcut(KeyAction::CommandPalette);
+        let [_, top, _, tall] = w.rect("palette-card");
+        assert!(top + tall <= height, "the card fits the window");
+        w.rect("palette-results")[3]
+    };
+    let (short, tall) = (tallest(420.0), tallest(1100.0));
+    assert!(short < 320.0, "{short}");
+    assert!(tall > 600.0, "{tall}");
+}

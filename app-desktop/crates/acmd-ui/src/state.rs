@@ -8,11 +8,11 @@ use std::time::{Duration, Instant};
 
 use acmd_core::{
     AcmdUpgradeState, ActiveOverlay, AppState, ConfirmDialog, ConnectionState, DesktopPrefs,
-    FocusDirection, HEALTH_ACMD_OLDER, HEALTH_SETUP_REFRESH, InboxFilter, KeyAction, KeyCombo,
-    PaletteCommand, PaletteContext, PaletteItem, PaletteSection, Picked, PopupOpens, PopupStyle,
-    ReleaseChange, ReleaseEntry, ReportDraft, ReportKind, Runs, SettingsSection, SidebarViewMode,
-    SplitDirection, TranscriptPage, TranscriptState, filter_palette, is_agent_session,
-    next_inbox_selection, visible_inbox_items,
+    FocusDirection, HEALTH_ACMD_OLDER, HEALTH_SETUP_REFRESH, KeyAction, KeyCombo, PaletteCommand,
+    PaletteContext, PaletteItem, PaletteSection, Picked, PopupOpens, PopupStyle, ReleaseChange,
+    ReleaseEntry, ReportDraft, ReportKind, Runs, SettingsSection, SidebarViewMode, SplitDirection,
+    TranscriptPage, TranscriptState, filter_palette, is_agent_session, next_inbox_selection,
+    visible_inbox_items,
 };
 use acmd_ipc::{DaemonClient, Paths};
 use acmd_platform::{
@@ -165,6 +165,9 @@ pub struct UiState {
     pub crud_path_edit: TextEdit,
     pub crud_desc_edit: TextEdit,
     pub crud_setup_edit: TextEdit,
+    /// The exact colour being picked for a group, and its code.
+    pub crud_custom: Option<rune_kit::Hsv>,
+    pub crud_hex_edit: TextEdit,
     pub crud_links: Vec<LinkEdit>,
     pub socket_display: String,
     pub toast: Option<String>,
@@ -290,6 +293,8 @@ impl UiState {
             crud_path_edit: TextEdit::default(),
             crud_desc_edit: TextEdit::default(),
             crud_setup_edit: TextEdit::default(),
+            crud_custom: None,
+            crud_hex_edit: TextEdit::default(),
             crud_links: Vec::new(),
             socket_display,
             toast: None,
@@ -658,6 +663,7 @@ impl UiState {
             })
         };
         let before = remote(self.app.snapshot.as_ref());
+        let had_inbox = self.app.snapshot.as_ref().and_then(|s| s.inbox.clone());
         self.app.apply_snapshot(snap);
         // A client asked, connected or left: the lists aren't in the snapshot.
         if before != remote(self.app.snapshot.as_ref())
@@ -678,6 +684,9 @@ impl UiState {
         }
 
         self.popup_items_arrived();
+        if had_inbox != self.app.snapshot.as_ref().and_then(|s| s.inbox.clone()) {
+            self.refresh_inbox_history();
+        }
         self.open_pending_session();
         self.refresh_job_draft();
 
@@ -1990,6 +1999,7 @@ impl UiState {
     pub fn duplicate_scheduled_job(&mut self) {
         if let Some(d) = self.job_draft() {
             self.app.scheduled.draft = Some(d.duplicate());
+            self.app.scheduled.editing = true;
             self.app.scheduled.selected_job_id = None;
             self.app.scheduled.runs.clear();
             self.sync_job_editors_from_draft();
@@ -2442,24 +2452,6 @@ impl UiState {
         }
     }
 
-    /// Changes the active Inbox filter rail selection and fetches history when viewing non-Queue filters.
-    pub fn set_inbox_filter(&mut self, filter: InboxFilter) {
-        let needs_history = !matches!(filter, InboxFilter::Queue);
-        self.app.inbox.filter = filter;
-        if needs_history {
-            self.load_inbox_history(false);
-        }
-        let entries = acmd_core::visible_inbox_items_with_history(
-            self.app.snapshot.as_ref(),
-            &self.inbox_history,
-            &self.app.inbox,
-            &self.app.prefs.muted_sessions,
-            &self.app.prefs.muted_groups,
-        );
-        self.app.inbox.selected_id = entries.first().map(|e| e.item.id);
-        self.sync_inbox_draft_editor();
-    }
-
     /// Toggles between 3-pane Columns and Stacked Inbox layouts and persists to prefs.
     pub fn toggle_inbox_layout(&mut self) {
         self.app.inbox.toggle_layout();
@@ -2676,41 +2668,6 @@ impl UiState {
         };
         let target_id = entries[next].item.id;
         self.select_inbox_item(target_id);
-    }
-
-    /// Loads historical Inbox items from the daemon `"inbox"` RPC with pagination.
-    pub fn load_inbox_history(&mut self, more: bool) {
-        if self.demo_mode || rune::is_headless() {
-            return;
-        }
-        let Some(client) = self.daemon_client.clone() else {
-            return;
-        };
-        let Some(handle) = self.handle.clone() else {
-            return;
-        };
-        let cursor = if more && !self.inbox_history_cursor.is_empty() {
-            Some(self.inbox_history_cursor.clone())
-        } else {
-            None
-        };
-        thread::spawn(move || {
-            let mut req = json!({ "limit": 50 });
-            if let Some(c) = cursor {
-                req["cursor"] = json!(c);
-            }
-            let res: Result<InboxPage, _> = client.call("inbox", Some(&req), None);
-            handle.update(move |ui, _| {
-                if let Ok(page) = res {
-                    if more {
-                        ui.inbox_history.extend(page.items);
-                    } else {
-                        ui.inbox_history = page.items;
-                    }
-                    ui.inbox_history_cursor = page.next_cursor;
-                }
-            });
-        });
     }
 
     /// Steps through the Reply Popup queue by `delta` (+1 or -1).
@@ -3028,7 +2985,7 @@ impl UiState {
         self.sync_inbox_draft_editor();
     }
 
-    fn sync_inbox_draft_editor(&mut self) {
+    pub(crate) fn sync_inbox_draft_editor(&mut self) {
         let draft = self
             .app
             .inbox
@@ -3142,7 +3099,7 @@ impl UiState {
             PaletteCommand::NewSessionInGroup(key) => self.open_new_session_in_group(&key),
             PaletteCommand::NewGroup { folder } => {
                 let (host, workspace) = self.new_group_home();
-                self.open_group_crud_modal(None, host, workspace, folder, "", "", "blue");
+                self.open_group_crud_modal(None, host, workspace, folder, "", "", "");
             }
             PaletteCommand::DeleteGroup(key) => self.ask_delete_group(&key),
             PaletteCommand::NewWorkspace => self.open_workspace_crud_modal(None, None, "", "", ""),
@@ -4336,7 +4293,7 @@ mod tests {
 
         ui.open_inbox();
         assert_eq!(ui.app.overlay, ActiveOverlay::Inbox);
-        assert_eq!(ui.app.inbox.selected_id, Some(102));
+        assert_eq!(ui.app.inbox.selected_id, Some(101), "it came first");
 
         ui.answer_inbox_option(102, 1);
         assert_eq!(ui.app.open_inbox_count(), 1);

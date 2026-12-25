@@ -343,9 +343,11 @@ fn render_pane_leaf(
                 .shrink(),
         );
 
-    if !detail.is_empty() && !multi_pane {
+    let line = sess.map(acmd_core::status_line).unwrap_or_default();
+    if !line.is_empty() && !multi_pane {
         header = header.child(
-            text(detail.to_string())
+            text(line)
+                .key(format!("pane-status-{pane_id}"))
                 .font(TextStyle::new(11.0, 400.0))
                 .color(t.text_muted)
                 .truncate()

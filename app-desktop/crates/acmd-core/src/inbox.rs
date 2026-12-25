@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use acmd_wire::{InboxItem, Snapshot};
 use serde::{Deserialize, Serialize};
 
+use crate::activity::unix_seconds;
 use crate::mute::is_session_muted;
 
 /// Visual arrangement of the full-window Inbox.
@@ -250,19 +251,55 @@ pub fn visible_inbox_items_with_history(
         });
     }
 
-    // Session threads read chronologically (oldest first); Queue/All/Set put open -> unread -> newest.
-    if matches!(state.filter, InboxFilter::Session(_)) {
-        out.sort_by_key(|a| a.item.id);
-    } else {
-        out.sort_by(|a, b| {
-            b.needs_answer
-                .cmp(&a.needs_answer)
-                .then_with(|| a.item.read.cmp(&b.item.read))
-                .then_with(|| b.item.id.cmp(&a.item.id))
-        });
+    // The queue and a session's thread read in the order they came. The rest
+    // show the newest first.
+    let came = |e: &InboxEntry| (e.item.at.as_deref().and_then(unix_seconds), e.item.id);
+    out.sort_by_key(came);
+    let over = out.len().saturating_sub(state.page_limit);
+    match state.filter {
+        InboxFilter::Queue => out.truncate(state.page_limit),
+        InboxFilter::Session(_) => drop(out.drain(..over)),
+        InboxFilter::All | InboxFilter::Set(_) => {
+            out.drain(..over);
+            out.reverse();
+        }
     }
-    out.truncate(state.page_limit);
     out
+}
+
+/// A message in one line of plain words: its Markdown marks are left out.
+#[must_use]
+pub fn message_preview(source: &str, longest: usize) -> String {
+    let mut words = String::new();
+    for line in source.lines() {
+        let line = line.trim();
+        if line.starts_with("```") {
+            continue;
+        }
+        let line = line
+            .trim_start_matches(['#', '>'])
+            .trim_start_matches("- ")
+            .trim_start_matches("* ");
+        for word in line.split_whitespace() {
+            if !words.is_empty() {
+                words.push(' ');
+            }
+            words.push_str(word);
+        }
+    }
+    let mut plain = words.replace("**", "").replace('`', "");
+    // [words](address) is its words.
+    while let Some(mid) = plain.find("](") {
+        let (Some(open), Some(close)) = (plain[..mid].rfind('['), plain[mid..].find(')')) else {
+            break;
+        };
+        let label = plain[open + 1..mid].to_string();
+        plain.replace_range(open..=mid + close, &label);
+    }
+    match plain.char_indices().nth(longest) {
+        Some((cut, _)) => format!("{}…", plain[..cut].trim_end()),
+        None => plain,
+    }
 }
 
 /// Picks the next inbox item ID to select after dismissing or answering `current_id`.
@@ -294,7 +331,7 @@ mod tests {
     }
 
     #[test]
-    fn queue_filters_open_items_and_ranks_unread_newest_first() {
+    fn the_queue_has_the_oldest_first_and_all_messages_the_newest() {
         let snap = Snapshot {
             sessions: vec![Session {
                 id: "s1".to_string(),
@@ -314,13 +351,31 @@ mod tests {
         let mut st = InboxState::default();
         let queue = visible_inbox_items(Some(&snap), &st, &[], &[]);
         assert_eq!(queue.len(), 2);
-        assert_eq!(queue[0].item.id, 3);
-        assert_eq!(queue[1].item.id, 1);
+        assert_eq!(queue[0].item.id, 1);
+        assert_eq!(queue[1].item.id, 3);
 
         st.filter = InboxFilter::All;
         let all = visible_inbox_items(Some(&snap), &st, &[], &[]);
-        assert_eq!(all.len(), 3);
-        assert_eq!(all[2].item.id, 2);
+        let ids: Vec<i64> = all.iter().map(|e| e.item.id).collect();
+        assert_eq!(ids, [3, 2, 1]);
+
+        // A thread that's too long keeps its end.
+        st.filter = InboxFilter::Session("s1".to_string());
+        st.page_limit = 2;
+        let thread = visible_inbox_items(Some(&snap), &st, &[], &[]);
+        let ids: Vec<i64> = thread.iter().map(|e| e.item.id).collect();
+        assert_eq!(ids, [2, 3]);
+    }
+
+    #[test]
+    fn a_preview_is_plain_words_on_one_line() {
+        let source = "## Done\n\n- **Two** tests in `api/`\n- See [the log](https://example.com/a)\n```\nok\n```";
+        assert_eq!(
+            message_preview(source, 88),
+            "Done Two tests in api/ See the log ok"
+        );
+        assert_eq!(message_preview("one two three", 7), "one two…");
+        assert_eq!(message_preview("a [b](c", 88), "a [b](c");
     }
 
     #[test]

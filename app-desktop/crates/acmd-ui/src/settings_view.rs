@@ -264,7 +264,7 @@ pub fn build_settings_view(state: &UiState) -> El {
         .w_full()
         .max_w(1020.0)
         .h_full()
-        .max_h(650.0)
+        .max_h(900.0)
         .radius(10.0)
         .fill(t.window_bg)
         .border(1.0, t.border)

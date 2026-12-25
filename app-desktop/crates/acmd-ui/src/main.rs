@@ -9,11 +9,15 @@ mod entity_form;
 mod fanout;
 #[cfg(test)]
 mod form_tests;
+mod group_colors;
 mod harness_form;
 mod harness_settings;
+mod hints;
+mod inbox_history;
 mod inbox_keys;
 mod inbox_view;
 mod job_form;
+mod job_view;
 mod keys;
 mod launch;
 mod markdown_view;
@@ -225,6 +229,7 @@ fn handle_key_preview(ui: &mut UiState, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 if len > 0 {
                     let next = (*selected + 1) % len;
                     ui.preview_theme_index(next);
+                    tx.scroll_into_view_in("theme-list", format!("theme-item-{next}"));
                 }
                 return true;
             }
@@ -233,6 +238,7 @@ fn handle_key_preview(ui: &mut UiState, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 if len > 0 {
                     let next = (*selected + len - 1) % len;
                     ui.preview_theme_index(next);
+                    tx.scroll_into_view_in("theme-list", format!("theme-item-{next}"));
                 }
                 return true;
             }

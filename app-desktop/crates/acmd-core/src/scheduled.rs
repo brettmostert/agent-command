@@ -323,6 +323,8 @@ pub struct ScheduledState {
     pub draft: Option<JobDraft>,
     pub check: Option<JobCheck>,
     pub runs: Vec<JobRun>,
+    /// Whether the job is in its form, not on show to read.
+    pub editing: bool,
     /// Why the last save was refused.
     pub save_error: Option<String>,
     /// The draft as it was before any edits.
@@ -344,6 +346,7 @@ impl ScheduledState {
         self.selected_job_id = Some(job.id.clone());
         self.draft = Some(JobDraft::from_job(job));
         self.before.clone_from(&self.draft);
+        self.editing = false;
         self.check = None;
         self.save_error = None;
     }
@@ -369,6 +372,7 @@ impl ScheduledState {
             ..JobDraft::default()
         });
         self.before.clone_from(&self.draft);
+        self.editing = true;
         self.check = None;
         self.runs.clear();
         self.save_error = None;

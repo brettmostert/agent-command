@@ -102,6 +102,9 @@ fn overlay_content(state: &UiState, window: (f32, f32)) -> Option<El> {
     }
 }
 
+/// The tallest a card's list gets, in a window with room for it.
+pub const TALLEST_LIST: f32 = 640.0;
+
 fn build_command_palette(state: &UiState, only: Option<PaletteSection>, selected: usize) -> El {
     let t = state.ui_theme;
     let items = state.palette_items();
@@ -135,7 +138,9 @@ fn build_command_palette(state: &UiState, only: Option<PaletteSection>, selected
     let mut list = col()
         .key("palette-results")
         .w_full()
-        .max_h(320.0)
+        .max_h(TALLEST_LIST)
+        .min_h(0.0)
+        .shrink()
         .py(4.0)
         .gap(2.0)
         .scroll(ScrollSpec::default());
@@ -289,6 +294,8 @@ fn build_command_palette(state: &UiState, only: Option<PaletteSection>, selected
         .role("dialog")
         .label("Command Palette")
         .w(540.0)
+        .min_h(0.0)
+        .shrink()
         .radius(10.0)
         .fill(t.sidebar_bg)
         .border(1.0, t.border)
@@ -301,7 +308,7 @@ fn build_command_palette(state: &UiState, only: Option<PaletteSection>, selected
                 .border_sides([0.0, 0.0, 1.0, 0.0], t.border_subtle)
                 .child(search),
         )
-        .child(el().w_full().px(6.0).child(list));
+        .child(list_box(list));
 
     overlay_backdrop("palette-overlay", t.scrim, card)
 }
@@ -337,7 +344,9 @@ fn build_theme_picker(state: &UiState, selected: usize) -> El {
     let mut list = col()
         .key("theme-list")
         .w_full()
-        .max_h(300.0)
+        .max_h(TALLEST_LIST)
+        .min_h(0.0)
+        .shrink()
         .py(4.0)
         .gap(2.0)
         .scroll(ScrollSpec::default());
@@ -444,6 +453,8 @@ fn build_theme_picker(state: &UiState, selected: usize) -> El {
         .role("dialog")
         .label("Theme Picker")
         .w(460.0)
+        .min_h(0.0)
+        .shrink()
         .radius(10.0)
         .fill(t.sidebar_bg)
         .border(1.0, t.border)
@@ -455,10 +466,15 @@ fn build_theme_picker(state: &UiState, selected: usize) -> El {
                 .border_sides([0.0, 0.0, 1.0, 0.0], t.border_subtle)
                 .child(search),
         )
-        .child(el().w_full().px(6.0).child(list))
+        .child(list_box(list))
         .child(footer);
 
     overlay_backdrop("theme-overlay", t.scrim, card)
+}
+
+/// A card's list, which gives way when the window is short.
+pub fn list_box(list: El) -> El {
+    col().w_full().min_h(0.0).shrink().px(6.0).child(list)
 }
 
 pub fn overlay_backdrop(key: &'static str, scrim: rune::Color, card: El) -> El {
@@ -470,9 +486,12 @@ pub fn overlay_backdrop(key: &'static str, scrim: rune::Color, card: El) -> El {
         .justify_center()
         .on_press(|ui: &mut UiState| ui.close_overlay())
         .child(
-            el().on_press(|_ui: &mut UiState| {
-                // Absorb presses inside the modal card so backdrop dismiss does not fire.
-            })
-            .child(card),
+            // As tall as the window has room for, so a card can shrink its list.
+            col()
+                .max_h_frac(0.94)
+                .on_press(|_ui: &mut UiState| {
+                    // Absorb presses inside the modal card so backdrop dismiss does not fire.
+                })
+                .child(card),
         )
 }

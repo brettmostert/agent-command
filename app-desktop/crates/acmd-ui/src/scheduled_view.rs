@@ -1,13 +1,15 @@
 //! Full-window Scheduled Jobs overlay: visual schedule builder, live cron validation,
 //! inline & file-backed Markdown prompts, run history, and macOS Wake controls.
 
-use acmd_core::{ConfirmDialog, JobStep, PromptSource, ScheduleKind};
+use acmd_core::{JobStep, PromptSource, ScheduleKind};
 use rune::tok::{Family, TextStyle};
 use rune::{Cursor, El, ScrollSpec, TextEdit, col, el, row, spacer, text, text_input};
 
 use crate::choosers::{folder_button, markdown_button};
 use crate::context_menu::ContextMenuTarget;
+use crate::hints::key_hints;
 use crate::job_form::{group_section, harness_section};
+use crate::job_view::{build_job_view, job_state, schedule_line, scheduled_hints};
 use crate::markdown_view::{markdown_toolbar, render_markdown};
 use crate::state::UiState;
 
@@ -43,9 +45,12 @@ pub fn build_scheduled_view(state: &UiState) -> El {
                 .color(t.text_primary),
         )
         .child(
-            text(format!("{} jobs", jobs.len()))
-                .font(TextStyle::new(11.0, 500.0))
-                .color(t.text_muted),
+            text(match jobs.len() {
+                1 => "1 job".to_string(),
+                n => format!("{n} jobs"),
+            })
+            .font(TextStyle::new(11.0, 500.0))
+            .color(t.text_muted),
         )
         .child(spacer())
         .child(sched_btn(
@@ -88,7 +93,10 @@ pub fn build_scheduled_view(state: &UiState) -> El {
     }
 
     let left_rail = build_job_list(state, jobs);
-    let right_pane = build_job_editor(state, wake_supported);
+    let right_pane = match state.selected_job() {
+        Some(job) if !state.job_form_is_open() => build_job_view(state, job),
+        _ => build_job_editor(state, wake_supported),
+    };
 
     col()
         .key("scheduled-overlay")
@@ -107,6 +115,7 @@ pub fn build_scheduled_view(state: &UiState) -> El {
                 .child(left_rail)
                 .child(right_pane),
         )
+        .child(key_hints(state, "sched-keys", scheduled_hints(state)))
 }
 
 fn build_job_list(state: &UiState, jobs: &[acmd_wire::Job]) -> El {
@@ -147,11 +156,7 @@ fn build_job_list(state: &UiState, jobs: &[acmd_wire::Job]) -> El {
         let paused = job.paused.unwrap_or(false);
         let jid = job.id.clone();
         let menu_id = job.id.clone();
-        let subtitle = job
-            .summary
-            .clone()
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| job.schedule.clone());
+        let (standing, failing) = job_state(job);
 
         rail = rail.child(
             col()
@@ -176,32 +181,30 @@ fn build_job_list(state: &UiState, jobs: &[acmd_wire::Job]) -> El {
                     ui.open_context_menu(target, p.x, p.y);
                 })
                 .child(
-                    row()
-                        .w_full()
-                        .center_y()
-                        .gap(6.0)
-                        .child(
-                            text(job.name.clone())
-                                .font(TextStyle::new(12.0, 600.0))
-                                .color(if paused { t.text_muted } else { t.text_primary })
-                                .truncate()
-                                .shrink(),
-                        )
-                        .child(spacer())
-                        .child(
-                            text(if paused { "Paused" } else { "Active" })
-                                .font(TextStyle::new(10.0, 600.0))
-                                .color(if paused {
-                                    t.text_muted
-                                } else {
-                                    t.status_running
-                                }),
-                        ),
+                    row().w_full().center_y().gap(6.0).child(
+                        text(job.name.clone())
+                            .font(TextStyle::new(12.0, 600.0))
+                            .color(if paused { t.text_muted } else { t.text_primary })
+                            .truncate()
+                            .shrink(),
+                    ),
                 )
                 .child(
-                    text(subtitle)
+                    text(schedule_line(job))
                         .font(TextStyle::new(10.5, 450.0))
                         .color(t.text_muted)
+                        .truncate()
+                        .shrink(),
+                )
+                .child(
+                    text(standing)
+                        .key(format!("sched-state-{idx}"))
+                        .font(TextStyle::new(10.5, 450.0))
+                        .color(if failing {
+                            t.status_error
+                        } else {
+                            t.text_muted
+                        })
                         .truncate()
                         .shrink(),
                 ),
@@ -227,8 +230,6 @@ fn build_job_editor(state: &UiState, wake_supported: bool) -> El {
     };
 
     let existing = !draft.id.is_empty();
-    let job_id = draft.id.clone();
-    let is_paused = draft.paused;
 
     let mut action_bar = row()
         .key("sched-editor-actions")
@@ -250,53 +251,15 @@ fn build_job_editor(state: &UiState, wake_supported: bool) -> El {
         )
         .child(spacer());
 
-    if existing {
-        let j_run = job_id.clone();
-        let j_pause = job_id.clone();
-        let j_del = job_id.clone();
-        let j_del_name = draft.name.clone();
-        action_bar = action_bar
-            .child(sched_btn(
-                "sched-run-now",
-                "Run Now".to_string(),
-                t.status_running.alpha(0.22),
-                t.hover,
-                t.text_primary,
-                move |ui: &mut UiState| ui.run_scheduled_job(&j_run),
-            ))
-            .child(sched_btn(
-                "sched-pause",
-                if is_paused {
-                    "Resume".to_string()
-                } else {
-                    "Pause".to_string()
-                },
-                t.surface,
-                t.hover,
-                t.text_secondary,
-                move |ui: &mut UiState| ui.pause_scheduled_job(&j_pause, !is_paused),
-            ))
-            .child(sched_btn(
-                "sched-dup",
-                "Duplicate".to_string(),
-                t.surface,
-                t.hover,
-                t.text_secondary,
-                |ui: &mut UiState| ui.duplicate_scheduled_job(),
-            ))
-            .child(sched_btn(
-                "sched-delete",
-                "Delete…".to_string(),
-                t.status_error.alpha(0.20),
-                t.hover,
-                t.status_error,
-                move |ui: &mut UiState| {
-                    ui.open_confirm_dialog(ConfirmDialog::DeleteJob {
-                        id: j_del.clone(),
-                        name: j_del_name.clone(),
-                    });
-                },
-            ));
+    if state.selected_job().is_some() || !state.job_ids().is_empty() {
+        action_bar = action_bar.child(sched_btn(
+            "sched-cancel",
+            "Cancel".to_string(),
+            t.surface,
+            t.hover,
+            t.text_secondary,
+            UiState::leave_job_form,
+        ));
     }
 
     action_bar = action_bar
@@ -780,56 +743,6 @@ fn build_job_editor(state: &UiState, wake_supported: bool) -> El {
     }
     form_scroll = form_scroll.child(flags);
 
-    // Run history section with clickable session jump links.
-    if !state.app.scheduled.runs.is_empty() {
-        let mut hist = col().w_full().gap(4.0).child(
-            text("Recent runs")
-                .font(TextStyle::new(11.5, 650.0))
-                .color(t.text_secondary),
-        );
-        for (idx, run) in state.app.scheduled.runs.iter().take(10).enumerate() {
-            let mut r = row()
-                .key(format!("sched-run-{idx}"))
-                .w_full()
-                .px(8.0)
-                .py(5.0)
-                .radius(5.0)
-                .center_y()
-                .gap(8.0)
-                .fill(t.surface)
-                .child(
-                    text(run.result.clone())
-                        .font(TextStyle::new(10.5, 600.0).family(Family::Mono))
-                        .color(if run.result == "ok" || run.result == "started" {
-                            t.status_running
-                        } else {
-                            t.status_error
-                        }),
-                )
-                .child(
-                    text(short_time(run.at.as_deref().unwrap_or_default()))
-                        .font(TextStyle::new(10.5, 400.0).family(Family::Mono))
-                        .color(t.text_muted),
-                )
-                .child(spacer());
-            if let Some(sid) = run.session_id.clone() {
-                r = r.child(sched_btn(
-                    format!("sched-run-open-{idx}"),
-                    "Open Session".to_string(),
-                    t.elevated,
-                    t.hover,
-                    t.accent,
-                    move |ui: &mut UiState| {
-                        ui.close_overlay();
-                        ui.select_session(&sid);
-                    },
-                ));
-            }
-            hist = hist.child(r);
-        }
-        form_scroll = form_scroll.child(hist);
-    }
-
     col()
         .key("sched-editor-pane")
         .grow(1.0)
@@ -1077,7 +990,7 @@ fn sched_choice_pill(
         )
 }
 
-fn sched_btn(
+pub fn sched_btn(
     key: impl Into<String>,
     label: String,
     fill: rune::Color,
