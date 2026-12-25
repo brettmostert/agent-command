@@ -166,6 +166,36 @@ pub enum ConfirmDialog {
         id: String,
         prompt: Prompt,
     },
+    /// Changes Settings → Remote in a way that cuts other machines off.
+    Remote {
+        act: RemoteAct,
+        prompt: Prompt,
+    },
+}
+
+/// What a question in Settings → Remote is about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RemoteAct {
+    /// A known host, by name.
+    RemoveHost(String),
+    /// An authorized client, by fingerprint.
+    RevokeClient(String),
+    /// Makes this machine a new identity.
+    NewIdentity,
+    TailscaleSignOut,
+}
+
+impl RemoteAct {
+    /// What the button that does it says.
+    #[must_use]
+    pub const fn verb(&self) -> &'static str {
+        match self {
+            Self::RemoveHost(_) => "Remove",
+            Self::RevokeClient(_) => "Revoke",
+            Self::NewIdentity => "Make a New Identity",
+            Self::TailscaleSignOut => "Sign Out",
+        }
+    }
 }
 
 #[cfg(test)]

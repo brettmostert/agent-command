@@ -8,6 +8,7 @@ use acmd_core::{
 use rune::tok::{Family, TextStyle};
 use rune::{Cursor, El, ScrollSpec, col, el, row, spacer, text, text_input};
 
+use crate::context_menu::ContextMenuTarget;
 use crate::markdown_view::render_markdown;
 use crate::state::UiState;
 
@@ -228,7 +229,7 @@ fn build_filter_rail(state: &UiState, open_count: usize) -> El {
                         .color(t.text_muted),
                 ),
             );
-            for (idx, sess) in sessions.into_iter().take(25).enumerate() {
+            for sess in sessions {
                 let sid = sess.id.clone();
                 let count = snap
                     .inbox
@@ -238,15 +239,24 @@ fn build_filter_rail(state: &UiState, open_count: usize) -> El {
                     .filter(|i| i.session_id == sess.id && acmd_core::is_item_open(i))
                     .count();
                 let active = state.app.inbox.filter == InboxFilter::Session(sess.id.clone());
-                let name = sess.name.clone();
-                rail = rail.child(filter_row(
-                    format!("flt-sess-{idx}"),
-                    name,
-                    count,
-                    active,
-                    t,
-                    move |ui: &mut UiState| ui.set_inbox_filter(InboxFilter::Session(sid.clone())),
-                ));
+                let name = acmd_core::session_title(sess);
+                let menu_id = sess.id.clone();
+                rail = rail.child(
+                    filter_row(
+                        format!("flt-sess-{}", sess.id),
+                        name,
+                        count,
+                        active,
+                        t,
+                        move |ui: &mut UiState| {
+                            ui.set_inbox_filter(InboxFilter::Session(sid.clone()))
+                        },
+                    )
+                    .on_secondary_press(move |ui: &mut UiState, at, _| {
+                        let target = ContextMenuTarget::InboxSession(menu_id.clone());
+                        ui.open_context_menu(target, at.x, at.y);
+                    }),
+                );
             }
         }
     }

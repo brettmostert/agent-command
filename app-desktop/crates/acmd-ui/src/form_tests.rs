@@ -2,7 +2,10 @@
 #![allow(clippy::expect_used)]
 
 use acmd_core::{ActiveOverlay, ConfirmDialog, SettingsSection};
-use acmd_wire::{FanOut, FanOutFailure, FanOutResult, Group, Harness, Job, Session, Snapshot};
+use acmd_wire::{
+    FanOut, FanOutFailure, FanOutResult, Group, Harness, Job, RemoteHost, Session, Snapshot,
+    WakeState,
+};
 use rune::{Key, Mods, TextEdit};
 use serde_json::{Value, json};
 
@@ -362,4 +365,61 @@ fn a_jobs_menu_works_on_that_job() {
     let copy = w.rt.state.job_draft().expect("a draft");
     assert_eq!((copy.id.as_str(), copy.name.as_str()), ("", "daily (copy)"));
     assert!(copy.settings.is_some());
+}
+
+#[test]
+fn a_session_in_the_inbox_is_renamed_and_archived_without_leaving_it() {
+    let mut w = window();
+    w.rt.state.open_inbox();
+    w.frame();
+    w.right_click("flt-sess-bb");
+    w.click("ctx-rename");
+    w.rt.state.rename_edit = TextEdit::new("Better");
+    w.rt.state.confirm_active_dialog();
+    let body = sent(&w, "session.rename").expect("it's renamed");
+    assert_eq!(body["text"], "Better");
+    assert_eq!(body["targets"][0]["id"], "bb");
+    assert_eq!(w.rt.state.app.overlay, ActiveOverlay::Inbox);
+    w.frame();
+    w.right_click("flt-sess-bb");
+    w.click("ctx-archive");
+    w.rt.state.close_overlay();
+    assert_eq!(w.rt.state.app.overlay, ActiveOverlay::Inbox, "cancelled");
+    w.rt.state.close_overlay();
+    assert_eq!(w.rt.state.app.overlay, ActiveOverlay::None);
+}
+
+#[test]
+fn only_a_machine_that_can_be_woken_offers_it() {
+    let mut w = window();
+    w.rt.state.open_settings(SettingsSection::Scheduled);
+    w.frame();
+    assert!(!w.has("set-wake-allow") && w.has("set-open-jobs"));
+    if let Some(snap) = &mut w.rt.state.app.snapshot {
+        snap.wake = Some(WakeState::default());
+    }
+    w.frame();
+    assert!(!w.has("set-wake-all"), "not until acmd may wake it");
+    w.click("set-wake-allow");
+    assert_eq!(sent(&w, "wake.allow"), Some(json!({ "on": true })));
+}
+
+#[test]
+fn a_remote_hosts_settings_stay_in_the_sections_that_show_them() {
+    let mut w = window();
+    if let Some(snap) = &mut w.rt.state.app.snapshot {
+        snap.remote_hosts = Some(vec![RemoteHost {
+            name: "studio".to_string(),
+            ..RemoteHost::default()
+        }]);
+    }
+    w.rt.state.open_settings(SettingsSection::Notifications);
+    w.frame();
+    w.click("settings-target-studio");
+    let host = |w: &Window| w.rt.state.app.settings.target_host.clone();
+    assert_eq!(host(&w).as_deref(), Some("studio"));
+    w.rt.state.select_settings_section(SettingsSection::Editor);
+    w.frame();
+    assert_eq!(host(&w), None);
+    assert!(!w.has("settings-target-studio"));
 }

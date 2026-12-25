@@ -26,6 +26,9 @@ mod picker;
 mod platform_bridge;
 mod popup;
 mod remote_browser_view;
+mod remote_settings;
+#[cfg(test)]
+mod remote_tests;
 mod reply_popup_view;
 mod scheduled_keys;
 mod scheduled_view;

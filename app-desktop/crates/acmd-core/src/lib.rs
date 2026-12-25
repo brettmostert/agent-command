@@ -54,8 +54,9 @@ pub use pane_tree::{
     PaneTree, Rect, SplitDirection,
 };
 pub use remote::{
-    RemoteBrowserState, RemoteHostDraft, RemoteSettingsState, remote_host_state_label,
-    remote_scope_label, short_fingerprint,
+    Pin, RemoteBrowserState, RemoteHostDraft, RemoteSettingsState, hosting_line,
+    remote_host_failing, remote_host_message, remote_host_state_label, remote_scope_label,
+    remove_host_prompt, short_fingerprint, tailscale_line, time_ago,
 };
 pub use reply_popup::{PopupOpens, PopupStyle, ReplyPopupState};
 pub use scheduled::{JobDraft, JobStep, PromptSource, ScheduleKind, ScheduledState};
@@ -83,7 +84,9 @@ pub use upkeep::{
     ReleaseChange, ReleaseEntry, ReleaseNotesState, ReportDraft, ReportKind, compare_semver,
     is_release_version, visible_health_warnings,
 };
-pub use workflows::{ConfirmDialog, ResumableEntry, ResumeBrowserState, filter_resumable_sessions};
+pub use workflows::{
+    ConfirmDialog, RemoteAct, ResumableEntry, ResumeBrowserState, filter_resumable_sessions,
+};
 
 use std::collections::BTreeMap;
 use std::fs;

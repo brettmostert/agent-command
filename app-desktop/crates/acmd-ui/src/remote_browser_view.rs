@@ -1,6 +1,9 @@
 //! Full-window Remote Hosts Browser (`remote.hosts` + `remote.browse`).
 
-use acmd_core::{SettingsSection, remote_host_state_label, status_symbol};
+use acmd_core::{
+    SettingsSection, remote_host_failing, remote_host_message, remote_host_state_label,
+    status_symbol,
+};
 use rune::tok::{Family, TextStyle};
 use rune::{Cursor, El, ScrollSpec, col, el, row, spacer, text, text_input};
 
@@ -92,13 +95,15 @@ pub fn build_remote_browser_view(state: &UiState) -> El {
     } else {
         for h in hosts {
             let is_sel = selected_host == Some(h.name.as_str());
-            let is_conn = h.state == "connected";
+            // One that's connecting can be stopped, and one that can't get
+            // through can be tried again now.
+            let is_conn = matches!(h.state.as_str(), "connected" | "connecting");
             let h_sel = h.name.clone();
             let h_conn = h.name.clone();
             let dot_col = match h.state.as_str() {
                 "connected" => t.status_running,
                 "connecting" | "pending" => t.status_waiting,
-                "error" => t.status_error,
+                state if remote_host_failing(state) => t.status_error,
                 _ => t.status_exited,
             };
 
@@ -163,7 +168,11 @@ pub fn build_remote_browser_view(state: &UiState) -> El {
                                     .hover(t.hover)
                                     .cursor(Cursor::Pointer)
                                     .on_press(move |ui: &mut UiState| {
-                                        ui.toggle_remote_host_connection(&h_conn, is_conn);
+                                        if is_conn {
+                                            ui.disconnect_remote_host(&h_conn);
+                                        } else {
+                                            ui.connect_remote_host(&h_conn);
+                                        }
                                     })
                                     .child(
                                         text(if is_conn { "Disconnect" } else { "Connect" })
@@ -273,31 +282,15 @@ pub fn build_remote_browser_view(state: &UiState) -> El {
             .fill(t.status_waiting.alpha(0.14))
             .border(1.0, t.status_waiting.alpha(0.35))
             .child(
-                text(match hinfo.state.as_str() {
-                    "pending" => format!(
-                        "Waiting for {} to approve this client's certificate.",
-                        hinfo.name
-                    ),
-                    "error" => format!(
-                        "{}: {}",
-                        hinfo.name,
-                        hinfo.error.as_deref().unwrap_or("connection error")
-                    ),
-                    _ => format!("{} is currently {}.", hinfo.name, hinfo.state),
-                })
-                .font(TextStyle::new(11.5, 500.0))
-                .color(t.text_primary)
-                .truncate()
-                .shrink(),
-            )
-            .child(spacer());
-        if hinfo.state == "pending"
-            && let Some(fp) = state
-                .app
-                .remote_settings
-                .identity
-                .as_ref()
-                .map(|i| i.fingerprint.clone())
+                col().grow(1.0).min_w(0.0).child(
+                    text(remote_host_message(hinfo, acmd_core::activity::unix_now()))
+                        .font(TextStyle::new(11.5, 500.0))
+                        .color(t.text_primary)
+                        .wrap(),
+                ),
+            );
+        if matches!(hinfo.state.as_str(), "pending" | "unauthorized")
+            && let Some(fp) = hinfo.our_fingerprint.clone().filter(|f| !f.is_empty())
         {
             guide = guide.child(
                 el().key("rb-copy-fp")

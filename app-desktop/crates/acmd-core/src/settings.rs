@@ -64,17 +64,7 @@ impl SettingsSection {
     /// True when the section can target either this machine or a connected Remote host.
     #[must_use]
     pub const fn supports_remote_host(self) -> bool {
-        matches!(
-            self,
-            Self::General
-                | Self::Harnesses
-                | Self::Notifications
-                | Self::Speech
-                | Self::Scheduled
-                | Self::Remote
-                | Self::Editor
-                | Self::Web
-        )
+        matches!(self, Self::General | Self::Notifications)
     }
 
     /// True when editing values requires a loaded `config.get` response from `acmd`.

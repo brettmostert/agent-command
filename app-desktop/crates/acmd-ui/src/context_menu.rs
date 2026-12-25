@@ -16,6 +16,8 @@ use crate::state::UiState;
 pub enum ContextMenuTarget {
     /// A session, by id.
     Session(String),
+    /// A session in the Inbox's list, by id.
+    InboxSession(String),
     /// A group, by key.
     Group(String),
     /// A workspace, by key.
@@ -541,6 +543,32 @@ fn group_menu(state: &UiState, key: &str, g: &Group) -> Menu {
     menu
 }
 
+/// What a session offers in the Inbox: what it does there stays there.
+fn inbox_session_menu(state: &UiState, s: &Session) -> Menu {
+    let id = || s.id.clone();
+    let picked = Picked::from_cursor_ids([s.id.as_str()]);
+    let mut menu = Menu::default();
+    let (go, out) = (id(), id());
+    menu.item("go", "Go to Session", move |ui| {
+        ui.close_overlay();
+        ui.select_session(&go);
+    });
+    menu.line();
+    if state.app.panes.set_id_of(&s.id).is_some() {
+        menu.command(
+            "move-out",
+            "Move Out of Set",
+            PaletteCommand::MoveOutOfSet(out),
+        );
+    }
+    let p = picked.clone();
+    menu.item("rename", "Rename…", move |ui| ui.ask_rename(p.clone()));
+    menu.danger("archive", "Archive…", move |ui| {
+        ui.ask_archive(picked.clone());
+    });
+    menu
+}
+
 fn job_menu(job: &acmd_wire::Job) -> Menu {
     let id = || job.id.clone();
     let paused = job.paused.unwrap_or(false);
@@ -651,6 +679,9 @@ pub fn build_context_menu(state: &UiState, window: (f32, f32)) -> Option<El> {
                 .flatten()
                 .find(|w| entity_key(w.host.as_deref(), &w.id) == *key)?,
         ),
+        ContextMenuTarget::InboxSession(id) => {
+            inbox_session_menu(state, snap.sessions.iter().find(|s| &s.id == id)?)
+        }
         ContextMenuTarget::Job(id) => job_menu(snap.jobs.iter().flatten().find(|j| &j.id == id)?),
         ContextMenuTarget::ChangedFile(path) => changed_file_menu(state, path),
         ContextMenuTarget::ChangedFolder(path) => {
