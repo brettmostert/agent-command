@@ -42,6 +42,17 @@ pub fn status_symbol(status: &str) -> &'static str {
     }
 }
 
+/// A session's status and what it's about: `waiting · permission: Bash`.
+#[must_use]
+pub fn status_line(s: &Session) -> String {
+    let detail = s.status_detail.as_deref().unwrap_or_default().trim();
+    match (s.status.as_str(), detail) {
+        (status, "") => status.to_string(),
+        ("", detail) => detail.to_string(),
+        (status, detail) => format!("{status} · {detail}"),
+    }
+}
+
 /// True when a session runs an AI agent rather than a plain shell terminal.
 #[must_use]
 pub fn is_agent_session(session: &Session) -> bool {
@@ -130,6 +141,17 @@ mod tests {
         assert_eq!(parts[1].text, "2 busy");
         assert!(!parts[1].needs_you);
         assert_eq!(summarize_sessions(&list), "2 needs you · 2 busy");
+    }
+
+    #[test]
+    fn a_status_line_names_the_status_first() {
+        let mut s = Session {
+            status: "waiting".to_string(),
+            ..Session::default()
+        };
+        assert_eq!(status_line(&s), "waiting");
+        s.status_detail = Some("permission: Bash".to_string());
+        assert_eq!(status_line(&s), "waiting · permission: Bash");
     }
 
     #[test]

@@ -80,6 +80,17 @@ pub fn in_words(seconds: i64) -> String {
     format!("{n} {unit}{}", if n == 1 { "" } else { "s" })
 }
 
+/// A length of time as short as it can be: `now`, `5m`, `3h`, `2d`.
+#[must_use]
+pub fn in_short(seconds: i64) -> String {
+    match seconds {
+        ..60 => "now".to_string(),
+        60..3600 => format!("{}m", seconds / 60),
+        3600..86_400 => format!("{}h", seconds / 3600),
+        _ => format!("{}d", seconds / 86_400),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -127,5 +138,11 @@ mod tests {
         assert_eq!(in_words(3600), "1 hour");
         assert_eq!(in_words(90), "1 minute");
         assert_eq!(in_words(86_400 * 9), "9 days");
+    }
+
+    #[test]
+    fn a_short_time_has_one_letter() {
+        let times = [5, 60, 7200, 180_000].map(in_short);
+        assert_eq!(times, ["now", "1m", "2h", "2d"]);
     }
 }

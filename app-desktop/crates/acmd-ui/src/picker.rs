@@ -7,7 +7,7 @@ use rune::{
     text_input,
 };
 
-use crate::overlays::overlay_backdrop;
+use crate::overlays::{TALLEST_LIST, list_box, overlay_backdrop};
 use crate::state::UiState;
 
 /// One row of the list.
@@ -85,7 +85,9 @@ pub fn build(
     let mut list = col()
         .key(format!("{name}-list"))
         .w_full()
-        .max_h(340.0)
+        .max_h(TALLEST_LIST)
+        .min_h(0.0)
+        .shrink()
         .py(4.0)
         .gap(1.0)
         .scroll(ScrollSpec::default());
@@ -147,6 +149,8 @@ pub fn build(
         .role("dialog")
         .label(p.title.clone())
         .w(460.0)
+        .min_h(0.0)
+        .shrink()
         .radius(10.0)
         .fill(t.sidebar_bg)
         .border(1.0, t.border)
@@ -166,6 +170,6 @@ pub fn build(
                 .border_sides([0.0, 0.0, 1.0, 0.0], t.border_subtle)
                 .child(search),
         )
-        .child(el().w_full().px(6.0).child(list));
+        .child(list_box(list));
     overlay_backdrop("picker-overlay", t.scrim, card)
 }

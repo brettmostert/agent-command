@@ -88,6 +88,40 @@ fn pixel_mark(spans: &[&[(usize, usize)]], color: Color, label: &str) -> El {
     grid
 }
 
+/// An agent of any kind: a head with an aerial and two eyes, `20×16`.
+#[must_use]
+pub fn agent_icon(color: Color) -> El {
+    let eye = || el().size(3.0, 3.0).radius(1.5).fill(color);
+    col()
+        .size(20.0, 16.0)
+        .items_center()
+        .child(el().size(2.0, 3.0).fill(color))
+        .child(
+            row()
+                .size(18.0, 13.0)
+                .radius(4.0)
+                .border(1.5, color)
+                .center()
+                .gap(3.0)
+                .child(eye())
+                .child(eye()),
+        )
+}
+
+/// A terminal's window with a prompt in it, `20×16`.
+#[must_use]
+pub fn terminal_icon(color: Color) -> El {
+    el().size(20.0, 16.0)
+        .radius(3.5)
+        .border(1.5, color)
+        .center()
+        .child(
+            text(">_")
+                .font(TextStyle::new(8.5, 700.0).family(Family::Mono))
+                .color(color),
+        )
+}
+
 /// Replaces the user's home directory prefix with `~` for compact sidebar display.
 #[must_use]
 pub fn abbreviate_home_path(path: &str, is_remote: bool) -> String {

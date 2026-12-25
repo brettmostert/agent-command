@@ -575,7 +575,7 @@ fn job_menu(job: &acmd_wire::Job) -> Menu {
     let mut menu = Menu::default();
     let (open, run, pause, copy, remove) = (id(), id(), id(), id(), id());
     menu.item("edit", "Edit", move |ui| {
-        ui.go_to_job(acmd_core::JobStep::Open(open.clone()));
+        ui.edit_job(&open);
     });
     menu.item("run", "Run Now", move |ui| ui.run_scheduled_job(&run));
     let label = if paused { "Resume" } else { "Pause" };
@@ -610,7 +610,7 @@ fn workspace_menu(state: &UiState, key: &str, w: &Workspace) -> Menu {
     ] {
         let (host, id) = (host.clone(), w.id.clone());
         menu.item(name, label, move |ui| {
-            ui.open_group_crud_modal(None, host.clone(), Some(id.clone()), folder, "", "", "blue");
+            ui.open_group_crud_modal(None, host.clone(), Some(id.clone()), folder, "", "", "");
         });
     }
     menu.line();

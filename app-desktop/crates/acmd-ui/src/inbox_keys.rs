@@ -60,5 +60,8 @@ pub fn key(ui: &mut UiState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         (Some(KeyAction::InboxToggleRead), Some(id)) => ui.toggle_inbox_item_read(id),
         _ => return false,
     }
+    if let Some(id) = ui.app.inbox.selected_id.filter(|id| Some(*id) != selected) {
+        tx.scroll_into_view_in("inbox-list", format!("inbox-row-{id}"));
+    }
     true
 }

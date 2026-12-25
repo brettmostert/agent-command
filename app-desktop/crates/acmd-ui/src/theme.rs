@@ -32,6 +32,10 @@ pub struct UiTheme {
     pub status_idle: Color,
     pub status_exited: Color,
     pub scrim: Color,
+    /// Whether it's a dark theme.
+    pub dark: bool,
+    /// The terminal's 16 colours.
+    pub ansi: [Color; 16],
 }
 
 impl UiTheme {
@@ -91,6 +95,8 @@ impl UiTheme {
             status_idle: rgb(status_idle),
             status_exited: rgb(status_exited),
             scrim: Color::srgba_u8(0, 0, 0, if light { 96 } else { 148 }),
+            dark: !light,
+            ansi: std::array::from_fn(|i| rgb(p.palette[i])),
         }
     }
 

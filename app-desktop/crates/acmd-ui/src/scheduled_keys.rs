@@ -32,6 +32,7 @@ pub fn key(ui: &mut UiState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         .or_else(|| ui.app.keymap.lookup_global(&combo));
     let job = ui.selected_job().cloned();
     match (action, job) {
+        (Some(KeyAction::ListBack), _) if ui.job_form_is_open() => ui.leave_job_form(),
         (Some(KeyAction::ListBack), _) => ui.close_overlay(),
         (Some(KeyAction::ListUp), _) => ui.step_scheduled_job(-1),
         (Some(KeyAction::ListDown), _) => ui.step_scheduled_job(1),
@@ -42,7 +43,8 @@ pub fn key(ui: &mut UiState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             }
         }
         (Some(KeyAction::ScheduledEditJob | KeyAction::ListOpen | KeyAction::Rename), Some(_)) => {
-            tx.focus("sched-name-input", false)
+            ui.app.scheduled.editing = true;
+            tx.focus("sched-name-input", false);
         }
         (Some(KeyAction::ScheduledRunNow), Some(job)) => ui.run_scheduled_job(&job.id),
         (Some(KeyAction::ScheduledPause), Some(job)) => {

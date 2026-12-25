@@ -38,7 +38,7 @@ pub use fanout::{FanOutDraft, FanOutMode, WorktreePlace};
 pub use harness_settings::SettingValues;
 pub use inbox::{
     InboxEntry, InboxFilter, InboxLayout, InboxState, is_item_answerable, is_item_open,
-    next_inbox_selection, visible_inbox_items, visible_inbox_items_with_history,
+    message_preview, next_inbox_selection, visible_inbox_items, visible_inbox_items_with_history,
 };
 pub use keymap::{KeyAction, KeyCombo, KeySection, Keymap, ShortcutClash, ShortcutsEditorState};
 pub use moves::{
@@ -71,8 +71,8 @@ pub use sidebar::{
 };
 pub use speech::SpeechController;
 pub use status::{
-    StatusSummaryPart, is_agent_session, status_summary_parts, status_symbol, status_urgency,
-    summarize_sessions,
+    StatusSummaryPart, is_agent_session, status_line, status_summary_parts, status_symbol,
+    status_urgency, summarize_sessions,
 };
 pub use takeover::{TakeOverDialog, TakeOverRow, can_be_taken_over};
 pub use transcript::{

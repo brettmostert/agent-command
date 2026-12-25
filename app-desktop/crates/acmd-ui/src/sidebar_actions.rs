@@ -339,7 +339,7 @@ impl UiState {
             return;
         };
         let (host, workspace) = acmd_core::home_of(snap, &picked);
-        self.open_group_crud_modal(None, host, workspace, folder, "", "", "blue");
+        self.open_group_crud_modal(None, host, workspace, folder, "", "", "");
         self.crud_moving = picked;
     }
 

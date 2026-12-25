@@ -423,3 +423,42 @@ fn a_remote_hosts_settings_stay_in_the_sections_that_show_them() {
     assert_eq!(host(&w), None);
     assert!(!w.has("settings-target-studio"));
 }
+
+#[test]
+fn a_job_opens_to_read_and_edit_opens_its_form() {
+    let mut w = window();
+    w.rt.state.open_scheduled_jobs();
+    w.frame();
+    assert!(w.has("sched-job-view") && !w.has("sched-name-input"));
+    w.press(Key::Enter, Mods::default());
+    assert!(w.has("sched-name-input"), "Return edits it");
+    w.keys("!");
+    assert!(w.rt.state.job_is_edited(), "the keyboard is in its name");
+    // Out of the field, then out of the form, which asks about the change.
+    w.press(Key::Escape, Mods::default());
+    w.press(Key::Escape, Mods::default());
+    w.click("dlg-confirm");
+    assert!(w.has("sched-job-view"));
+    assert_eq!(w.rt.state.app.overlay, ActiveOverlay::Scheduled);
+
+    w.click("sched-edit");
+    w.click("sched-cancel");
+    assert!(w.has("sched-job-view"), "nothing to ask about");
+    w.press(Key::Escape, Mods::default());
+    assert_eq!(w.rt.state.app.overlay, ActiveOverlay::None);
+}
+
+#[test]
+fn a_jobs_menu_opens_its_form_and_a_save_goes_back_to_reading() {
+    let mut w = window();
+    w.rt.state.open_scheduled_jobs();
+    w.frame();
+    w.right_click("sched-job-1");
+    w.click("ctx-edit");
+    let shown = w.rt.state.app.scheduled.selected_job_id.clone();
+    assert_eq!(shown.as_deref(), Some("weekly"));
+    assert!(w.has("sched-name-input"));
+    w.rt.state.job_saved(job("weekly", "v2"));
+    w.frame();
+    assert!(w.has("sched-job-view"));
+}
