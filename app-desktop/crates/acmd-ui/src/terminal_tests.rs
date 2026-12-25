@@ -18,7 +18,7 @@ fn cell(w: &Window, col: u16, row: u16) -> (f32, f32) {
             .into_iter()
             .find(|e| e.key.as_deref().is_some_and(|k| k.starts_with("term-box-")))
             .expect("a terminal is showing");
-    let m = crate::terminal_view::CellMetrics::for_font_size(w.rt.state.app.prefs.font_size);
+    let m = w.rt.state.cell_metrics();
     (
         term.rect[0] + 8.0 + (f32::from(col) + 0.5) * m.width,
         term.rect[1] + 6.0 + (f32::from(row) + 0.5) * m.height,
@@ -236,4 +236,34 @@ fn a_session_you_have_can_take_over_from_another() {
         w.sent(),
         [("session.takeover", json!({ "from": "bb", "into": "a" }))]
     );
+}
+
+#[test]
+fn a_link_is_underlined_while_its_key_is_held() {
+    let mut w = Window::new(snapshot());
+    let a = w.terminal("a");
+    asks_for(&mut w, "a", ProgramModes::default());
+    let at = cell(&w, 6, 2);
+    w.rt.pointer_move(at.0, at.1);
+    w.frame();
+    assert_eq!(a.take(), "", "nothing is asked before the key is held");
+
+    let ui = &mut w.rt.state;
+    ui.hold_link_key(true);
+    assert_eq!(a.take(), "<find 6,2>");
+    let link = acmd_vt::FoundLink {
+        link: "https://example.com".to_string(),
+        spans: vec![(2, 4..23)],
+    };
+    ui.show_link_under("a", Some(link.clone()));
+    assert!(ui.link_under.is_some());
+
+    assert!(ui.hold_link_key(false), "letting go takes the line away");
+    assert!(ui.link_under.is_none());
+    ui.show_link_under("a", Some(link.clone()));
+    assert!(ui.link_under.is_none(), "an answer that comes late");
+
+    ui.hold_link_key(true);
+    ui.show_link_under("a", Some(link));
+    assert!(ui.leave_terminal("a"), "so does leaving the terminal");
 }

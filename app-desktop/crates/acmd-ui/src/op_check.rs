@@ -28,11 +28,17 @@ fn fields(op: &str) -> Option<Vec<&'static str>> {
     )
 }
 
+/// Ops that take any object; whoever reads it back checks it.
+const OPEN: &[&str] = &["keys.set"];
+
 /// Panics if the daemon would refuse an op, or ignore part of it.
 pub fn check(op: &str, args: &Value) {
     let Some(known) = fields(op) else {
         panic!("the catalog has no op {op}");
     };
+    if OPEN.contains(&op) {
+        return;
+    }
     for key in args.as_object().into_iter().flat_map(|a| a.keys()) {
         assert!(known.contains(&key.as_str()), "{op} has no field {key}");
     }

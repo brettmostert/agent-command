@@ -34,6 +34,11 @@ enum TerminalCmd {
         col: u16,
         row: u16,
     },
+    /// Asks for the link at a cell, to underline.
+    FindLink {
+        col: u16,
+        row: u16,
+    },
     Resize {
         cols: u16,
         rows: u16,
@@ -61,6 +66,9 @@ impl TypedInput {
                 TerminalCmd::Clear => Some(b"<clear>".to_vec()),
                 TerminalCmd::OpenLink { col, row } => {
                     Some(format!("<link {col},{row}>").into_bytes())
+                }
+                TerminalCmd::FindLink { col, row } => {
+                    Some(format!("<find {col},{row}>").into_bytes())
                 }
                 _ => None,
             })
@@ -158,6 +166,11 @@ impl LiveTerminal {
     /// Opens the link at a cell, if there is one.
     pub fn open_link(&self, col: u16, row: u16) {
         self.send(TerminalCmd::OpenLink { col, row });
+    }
+
+    /// Asks where the link at a cell is, if there is one.
+    pub fn find_link(&self, col: u16, row: u16) {
+        self.send(TerminalCmd::FindLink { col, row });
     }
 
     /// Sends a resize if dimensions actually changed.
@@ -275,7 +288,7 @@ impl TerminalManager {
                     term.snapshot = Some(snap);
                     term.generation = term.generation.wrapping_add(1);
                 }
-                TerminalUpdate::Link(_) => {}
+                TerminalUpdate::Link(_) | TerminalUpdate::Under(_) => {}
                 TerminalUpdate::Disconnected(reason) => {
                     term.connection = TermConnection::Disconnected(reason);
                     term.tx = None;
@@ -367,6 +380,8 @@ pub enum TerminalUpdate {
     Frame(RenderSnapshot),
     /// The link you clicked, for the window to open.
     Link(String),
+    /// The link under the pointer, while the key that opens it is held.
+    Under(Option<acmd_vt::FoundLink>),
     Disconnected(String),
 }
 
@@ -491,8 +506,15 @@ fn run_host_worker<F>(
                         guard.0.link_at(col, row)
                     };
                     if let Some(link) = link {
-                        notify_writer(sid_writer.clone(), TerminalUpdate::Link(link));
+                        notify_writer(sid_writer.clone(), TerminalUpdate::Link(link.link));
                     }
+                }
+                TerminalCmd::FindLink { col, row } => {
+                    let link = {
+                        let guard = vt_writer.lock().unwrap_or_else(|e| e.into_inner());
+                        guard.0.link_at(col, row)
+                    };
+                    notify_writer(sid_writer.clone(), TerminalUpdate::Under(link));
                 }
                 TerminalCmd::ScrollDelta(delta) => {
                     let mut guard = vt_writer.lock().unwrap_or_else(|e| e.into_inner());

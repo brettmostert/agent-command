@@ -3,11 +3,10 @@
 //! and Keyboard Shortcuts editor (with recorder & clash resolution).
 
 use acmd_core::{
-    KeyAction, KeySection, PopupOpens, PopupStyle, SettingsSection, format_clear_after_days,
-    parse_go_duration_seconds,
+    PopupOpens, PopupStyle, SettingsSection, format_clear_after_days, parse_go_duration_seconds,
 };
 use rune::tok::{Family, TextStyle};
-use rune::{Cursor, El, ScrollSpec, col, el, row, spacer, text, text_input};
+use rune::{Cursor, El, ScrollSpec, Tx, col, el, row, spacer, text, text_input};
 use serde_json::json;
 
 use crate::state::UiState;
@@ -176,14 +175,15 @@ pub fn build_settings_view(state: &UiState) -> El {
                 .fill(t.status_waiting.alpha(0.16))
                 .border_sides([0.0, 0.0, 1.0, 0.0], t.border_subtle)
                 .child(
-                    text(format!(
-                        "Config problem: {}. Last good settings stay in effect.",
-                        problem.message
-                    ))
-                    .font(TextStyle::new(11.5, 500.0))
-                    .color(t.status_waiting)
-                    .truncate()
-                    .shrink(),
+                    col().grow(1.0).min_w(0.0).child(
+                        text(format!(
+                            "Config problem: {}. Last good settings stay in effect.",
+                            problem.message
+                        ))
+                        .font(TextStyle::new(11.5, 500.0))
+                        .color(t.status_waiting)
+                        .wrap(),
+                    ),
                 ),
         );
     }
@@ -199,13 +199,13 @@ pub fn build_settings_view(state: &UiState) -> El {
             .fill(t.status_error.alpha(0.16))
             .border_sides([0.0, 0.0, 1.0, 0.0], t.border_subtle)
             .child(
-                text(err.clone())
-                    .font(TextStyle::new(11.5, 500.0))
-                    .color(t.status_error)
-                    .truncate()
-                    .shrink(),
-            )
-            .child(spacer());
+                col().grow(1.0).min_w(0.0).child(
+                    text(err.clone())
+                        .font(TextStyle::new(11.5, 500.0))
+                        .color(t.status_error)
+                        .wrap(),
+                ),
+            );
 
         if state.app.settings.refused.is_some() {
             err_row = err_row.child(
@@ -238,7 +238,7 @@ pub fn build_settings_view(state: &UiState) -> El {
         SettingsSection::Scheduled => build_scheduled_section(state),
         SettingsSection::Remote => crate::remote_settings::build_remote_section(state),
         SettingsSection::Appearance => build_appearance_section(state),
-        SettingsSection::Keyboard => build_keyboard_section(state),
+        SettingsSection::Keyboard => crate::shortcut_settings::build(state),
         SettingsSection::Editor => build_editor_section(state),
         SettingsSection::Web => build_web_section(state),
         SettingsSection::Advanced => build_advanced_section(state),
@@ -296,8 +296,7 @@ fn inactive_after_row(state: &UiState) -> El {
                 text("Sessions that are working or need you never go grey.")
                     .font(TextStyle::new(11.0, 400.0))
                     .color(t.text_muted)
-                    .truncate()
-                    .shrink(),
+                    .wrap(),
             ),
     );
     for (hours, label) in [
@@ -405,8 +404,7 @@ fn build_general_section(state: &UiState) -> El {
                                     text("Deletes archived sessions after this window; conversations stay resumable.")
                                         .font(TextStyle::new(11.0, 400.0))
                                         .color(t.text_muted)
-                                        .truncate()
-                                        .shrink(),
+                                        .wrap(),
                                 ),
                         )
                         .child(pill_btn(
@@ -864,13 +862,13 @@ fn build_speech_section(state: &UiState) -> El {
                 .center_y()
                 .gap(8.0)
                 .child(
-                    text(format!("⚠ {err}"))
-                        .font(TextStyle::new(11.5, 550.0))
-                        .color(t.status_waiting)
-                        .truncate()
-                        .shrink(),
+                    col().grow(1.0).min_w(0.0).child(
+                        text(format!("⚠ {err}"))
+                            .font(TextStyle::new(11.5, 550.0))
+                            .color(t.status_waiting)
+                            .wrap(),
+                    ),
                 )
-                .child(spacer())
                 .child(action_btn("speech-retry", "Try Again", t, |ui| {
                     ui.app.speech.failure = None;
                     ui.send_daemon_op("speech.install", json!({}));
@@ -1057,8 +1055,6 @@ fn build_appearance_section(state: &UiState) -> El {
         .theme_name
         .as_deref()
         .unwrap_or("Built-in Dark");
-    let font_size = state.app.prefs.font_size;
-
     section_card(
         "Theme & Typography",
         t,
@@ -1092,259 +1088,95 @@ fn build_appearance_section(state: &UiState) -> El {
                         ui.open_theme_picker();
                     })),
             )
-            .child(
-                row()
-                    .w_full()
-                    .center_y()
-                    .gap(8.0)
-                    .child(
-                        text(format!(
-                            "Terminal font size: {} pt (JetBrains Mono)",
-                            font_size.round() as i32
-                        ))
-                        .font(TextStyle::new(12.5, 500.0))
-                        .color(t.text_primary),
-                    )
-                    .child(spacer())
-                    .child(action_btn("font-smaller", "A−", t, |ui| {
-                        ui.adjust_font_size(-1.0);
-                    }))
-                    .child(action_btn("font-reset", "13 pt", t, |ui| {
-                        ui.set_font_size(13.0);
-                    }))
-                    .child(action_btn("font-larger", "A+", t, |ui| {
-                        ui.adjust_font_size(1.0);
-                    }))
-                    .child(action_btn(
-                        "appearance-defaults",
-                        "Use the Defaults",
-                        t,
-                        |ui| {
-                            ui.set_font_size(13.0);
-                            ui.apply_theme(crate::theme::BUILTIN_THEME_NAME, true);
-                        },
-                    )),
-            ),
+            .child(font_section(state)),
     )
 }
 
-fn build_keyboard_section(state: &UiState) -> El {
+/// The terminals' font and its size, which the app keeps in `ghostty.conf`.
+fn font_section(state: &UiState) -> El {
     let t = state.ui_theme;
-    let filtered = state.app.shortcuts.filtered_actions(&state.app.keymap);
-    let recording = state.app.shortcuts.recording;
-
-    let mut page = col().w_full().gap(10.0).child(
-        row()
-            .w_full()
-            .center_y()
-            .gap(8.0)
-            .child(
-                el().grow(1.0)
-                    .min_w(0.0)
-                    .px(10.0)
-                    .py(6.0)
-                    .radius(6.0)
-                    .fill(t.surface)
-                    .border(1.0, t.border_subtle)
-                    .child(
-                        text_input(&state.shortcuts_search_edit, TextStyle::new(12.0, 450.0))
-                            .key("shortcuts-search")
-                            .label("Filter keyboard shortcuts")
-                            .w_full()
-                            .single_line()
-                            .placeholder("Search 50+ actions or shortcuts…", t.text_muted)
-                            .color(t.text_primary)
-                            .caret(t.accent, t.selected)
-                            .on_edit(|ui: &mut UiState| &mut ui.shortcuts_search_edit)
-                            .on_input_change(|ui: &mut UiState, _| {
-                                ui.app.shortcuts.query = ui.shortcuts_search_edit.text.clone();
-                            }),
-                    ),
-            )
-            .child(action_btn("shortcuts-reset-all", "Reset All", t, |ui| {
-                ui.reset_all_shortcuts();
-            })),
-    );
-
-    if let Some(clash) = &state.app.shortcuts.clash {
-        let names: Vec<&str> = clash.others.iter().map(|a| a.label()).collect();
-        page = page.child(
-            row()
-                .key("shortcuts-clash-banner")
-                .w_full()
-                .px(12.0)
-                .py(8.0)
-                .radius(6.0)
-                .fill(t.status_waiting.alpha(0.18))
-                .center_y()
-                .gap(8.0)
-                .child(
-                    text(format!(
-                        "{} is already used by {}. Replace it?",
-                        clash.combo.display(state.app.keymap.is_macos()),
-                        names.join(", ")
-                    ))
-                    .font(TextStyle::new(11.5, 550.0))
-                    .color(t.status_waiting)
-                    .truncate()
-                    .shrink(),
-                )
-                .child(spacer())
-                .child(action_btn("clash-replace", "Replace", t, |ui| {
-                    ui.confirm_shortcut_clash_replace();
-                }))
-                .child(action_btn("clash-cancel", "Cancel", t, |ui| {
-                    ui.app.shortcuts.clash = None;
-                    ui.app.shortcuts.recording = None;
-                })),
-        );
-    }
-
-    for &sec in KeySection::all() {
-        let actions: Vec<KeyAction> = filtered
-            .iter()
-            .copied()
-            .filter(|a| a.section() == sec)
-            .collect();
-        if actions.is_empty() {
-            continue;
-        }
-        let mut rows = col().w_full().gap(4.0);
-        for action in actions {
-            let is_rec = recording == Some(action);
-            let is_custom = state.app.keymap.is_custom(action);
-            let combo_label = if is_rec {
-                "Press keys… (Esc cancels)".to_string()
+    let words = |line: String, muted: bool| {
+        text(line)
+            .font(if muted {
+                TextStyle::new(11.0, 400.0)
             } else {
-                state
-                    .app
-                    .keymap
-                    .shortcut_label(action)
-                    .unwrap_or_else(|| "Unbound".to_string())
-            };
-
-            let mut r = row()
-                .key(format!("kb-row-{}", action.id()))
-                .w_full()
-                .px(8.0)
-                .py(5.0)
-                .radius(5.0)
-                .fill(if is_rec {
-                    t.accent.alpha(0.16)
-                } else {
-                    rune::Color::TRANSPARENT
-                })
-                .center_y()
-                .gap(8.0)
-                .child(
-                    text(action.label())
-                        .font(TextStyle::new(12.0, 500.0))
-                        .color(t.text_primary)
-                        .truncate()
-                        .shrink(),
-                )
-                .child(spacer())
-                .child(
-                    el().key(format!("kb-rec-{}", action.id()))
-                        .role("button")
-                        .label(format!("Record shortcut for {}", action.label()))
-                        .px(9.0)
-                        .py(3.0)
-                        .radius(4.0)
-                        .fill(if is_rec {
-                            t.accent.alpha(0.32)
-                        } else {
-                            t.surface
-                        })
-                        .hover(t.hover)
-                        .cursor(Cursor::Pointer)
-                        .on_press(move |ui: &mut UiState| {
-                            ui.app.shortcuts.clash = None;
-                            ui.app.shortcuts.recording =
-                                if ui.app.shortcuts.recording == Some(action) {
-                                    None
-                                } else {
-                                    Some(action)
-                                };
-                        })
-                        .child(
-                            text(combo_label)
-                                .font(TextStyle::new(11.0, 600.0).family(Family::Mono))
-                                .color(if is_rec { t.accent } else { t.text_secondary }),
-                        ),
-                );
-
-            if is_custom {
-                r = r.child(action_btn(
-                    &format!("kb-reset-{}", action.id()),
-                    "Reset",
-                    t,
-                    move |ui| ui.reset_shortcut(action),
-                ));
-            }
-            rows = rows.child(r);
-        }
-        page = page.child(section_card(sec.title(), t, rows));
-    }
-
-    let fixed_shortcuts = [
-        (
-            "Quit Agent Command",
-            if state.app.keymap.is_macos() {
-                "⌘Q"
-            } else {
-                "Ctrl+Q"
-            },
-        ),
-        (
-            "Copy",
-            if state.app.keymap.is_macos() {
-                "⌘C"
-            } else {
-                "Ctrl+Shift+C"
-            },
-        ),
-        (
-            "Paste",
-            if state.app.keymap.is_macos() {
-                "⌘V"
-            } else {
-                "Ctrl+Shift+V"
-            },
-        ),
-        (
-            "Clear Screen",
-            if state.app.keymap.is_macos() {
-                "⌘K"
-            } else {
-                "Ctrl+L"
-            },
-        ),
-    ];
-    let mut fixed_rows = col().w_full().gap(4.0);
-    for (lbl, sc) in fixed_shortcuts {
-        fixed_rows = fixed_rows.child(
-            row()
-                .w_full()
-                .px(8.0)
+                TextStyle::new(12.5, 600.0)
+            })
+            .color(if muted { t.text_muted } else { t.text_primary })
+            .wrap()
+    };
+    let mut choices = row().w_full().flex_wrap().gap(6.0);
+    for (i, family) in crate::fonts::families().into_iter().enumerate() {
+        let chosen = state.terminal_font.family == family;
+        choices = choices.child(
+            el().key(format!("font-family-{i}"))
+                .role("button")
+                .label(format!("Font {family}"))
+                .px(9.0)
                 .py(4.0)
-                .center_y()
+                .radius(5.0)
+                .fill(if chosen {
+                    t.accent.alpha(0.28)
+                } else {
+                    t.surface
+                })
+                .border(1.0, if chosen { t.accent } else { t.border_subtle })
+                .hover(t.hover)
+                .cursor(Cursor::Pointer)
+                .on_press(move |ui: &mut UiState, tx: &mut Tx| {
+                    let own = family == crate::fonts::BUNDLED;
+                    ui.set_font_family((!own).then_some(family), tx);
+                })
                 .child(
-                    text(lbl)
-                        .font(TextStyle::new(12.0, 450.0))
-                        .color(t.text_secondary),
-                )
-                .child(spacer())
-                .child(
-                    text(sc)
-                        .font(TextStyle::new(11.0, 550.0).family(Family::Mono))
-                        .color(t.text_muted),
+                    text(family)
+                        .font(TextStyle::new(12.0, 450.0).family(Family::Named(family)))
+                        .color(if chosen {
+                            t.text_primary
+                        } else {
+                            t.text_secondary
+                        }),
                 ),
         );
     }
-    page = page.child(section_card("Can't be changed here", t, fixed_rows));
-
-    page
+    let size = state.app.prefs.font_size;
+    col()
+        .w_full()
+        .gap(8.0)
+        .child(words("Terminal font".to_string(), false))
+        .child(words(
+            "Terminals, code and paths use it, straight away. It's in ghostty.conf, with the theme."
+                .to_string(),
+            true,
+        ))
+        .child(choices)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(8.0)
+                .child(words(format!("Size: {} pt", size.round() as i32), false))
+                .child(spacer())
+                .child(action_btn("font-smaller", "A−", t, |ui| {
+                    ui.adjust_font_size(-1.0);
+                }))
+                .child(action_btn("font-reset", "13 pt", t, |ui| {
+                    ui.set_font_size(crate::fonts::DEFAULT_SIZE);
+                }))
+                .child(action_btn("font-larger", "A+", t, |ui| {
+                    ui.adjust_font_size(1.0);
+                })),
+        )
+        .child(
+            row().child(
+                action_btn("appearance-defaults", "Use the Defaults", t, |_| {}).on_press(
+                    |ui: &mut UiState, tx: &mut Tx| {
+                        ui.set_font_size(crate::fonts::DEFAULT_SIZE);
+                        ui.set_font_family(None, tx);
+                        ui.apply_theme(crate::theme::BUILTIN_THEME_NAME, true);
+                    },
+                ),
+            ),
+        )
 }
 
 fn build_editor_section(state: &UiState) -> El {
@@ -1716,8 +1548,7 @@ pub fn toggle_row(
                     text(subtitle)
                         .font(TextStyle::new(11.0, 400.0))
                         .color(t.text_muted)
-                        .truncate()
-                        .shrink(),
+                        .wrap(),
                 ),
         )
         .child(

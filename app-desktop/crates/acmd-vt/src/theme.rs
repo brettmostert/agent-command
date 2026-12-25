@@ -301,24 +301,28 @@ pub fn load_theme(name: &str, themes: &BTreeMap<String, PathBuf>) -> ThemePalett
     }
 }
 
+/// Reads every value a key has in `ghostty.conf`, in order. An empty one
+/// clears those before it, as Ghostty has it.
+#[must_use]
+pub fn read_configured_values(ghostty_conf: &Path, key: &str) -> Vec<String> {
+    let mut values = Vec::new();
+    for line in fs::read_to_string(ghostty_conf).unwrap_or_default().lines() {
+        if let Some((k, v)) = line.trim().split_once('=')
+            && k.trim() == key
+        {
+            match v.trim().trim_matches('"') {
+                "" => values.clear(),
+                value => values.push(value.to_string()),
+            }
+        }
+    }
+    values
+}
+
 /// Reads `theme = <name>` from `ghostty.conf` if present.
 #[must_use]
 pub fn read_configured_theme(ghostty_conf: &Path) -> Option<String> {
-    let raw = fs::read_to_string(ghostty_conf).ok()?;
-    let mut theme = None;
-    for line in raw.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
-        if let Some((k, v)) = trimmed.split_once('=')
-            && k.trim() == "theme"
-        {
-            let val = v.trim().trim_matches('"').to_string();
-            theme = (!val.is_empty()).then_some(val);
-        }
-    }
-    theme
+    read_configured_values(ghostty_conf, "theme").pop()
 }
 
 /// Updates or removes `key = value` in `ghostty.conf`, preserving unrelated lines and comments.

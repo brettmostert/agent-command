@@ -7,12 +7,14 @@ mod clock;
 mod context_menu;
 mod entity_form;
 mod fanout;
+mod fonts;
 #[cfg(test)]
 mod form_tests;
 mod group_colors;
 mod harness_form;
 mod harness_settings;
 mod hints;
+mod hotkeys;
 mod inbox_history;
 mod inbox_keys;
 mod inbox_view;
@@ -23,6 +25,7 @@ mod launch;
 mod markdown_view;
 mod marks;
 mod menu_bar;
+mod messages;
 mod move_dialog;
 mod new_session;
 #[cfg(test)]
@@ -37,9 +40,13 @@ mod remote_settings;
 #[cfg(test)]
 mod remote_tests;
 mod reply_popup_view;
+#[cfg(test)]
+mod resume_tests;
+mod resume_view;
 mod scheduled_keys;
 mod scheduled_view;
 mod settings_view;
+mod shortcut_settings;
 mod sidebar_actions;
 #[cfg(test)]
 mod sidebar_tests;
@@ -64,7 +71,7 @@ mod workflows_view;
 
 use std::sync::Arc;
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use acmd_core::{ActiveOverlay, ConnectionState, KeyAction, ReportKind, SettingsSection};
 use acmd_ipc::{ClientIdentity, DaemonClient, Paths, SnapshotAssembler};
@@ -247,8 +254,7 @@ fn handle_key_preview(ui: &mut UiState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         ActiveOverlay::Settings => {
             if ui.app.shortcuts.recording.is_some() {
                 if matches!(ev.key, Key::Escape) {
-                    ui.app.shortcuts.recording = None;
-                    ui.app.shortcuts.clash = None;
+                    ui.listen_for_key(None);
                     return true;
                 }
                 if let Some(combo) = keys::combo_of(ev) {
@@ -303,7 +309,6 @@ fn handle_key_preview(ui: &mut UiState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         ActiveOverlay::FanOut
         | ActiveOverlay::FanOutPrompt(_)
-        | ActiveOverlay::ResumeBrowser
         | ActiveOverlay::RemoteBrowser
         | ActiveOverlay::Onboarding => {
             if matches!(ev.key, Key::Escape) {
@@ -328,6 +333,11 @@ fn handle_key_preview(ui: &mut UiState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         ActiveOverlay::UnarchiveInto(_) => {
             if unarchive::key(ui, ev, tx) {
+                return true;
+            }
+        }
+        ActiveOverlay::ResumeBrowser => {
+            if resume_view::key(ui, ev, tx) {
                 return true;
             }
         }
@@ -664,7 +674,9 @@ fn main() {
 
     let mut spec = AppSpec::without_init("Agent Command", (1240.0, 760.0), view);
     spec.min_size = Some((760.0, 480.0));
-    spec.families = ("Inter", "JetBrains Mono, ui-monospace");
+    // The families' names last as long as the app does.
+    let font = fonts::TerminalFont::configured(&paths.config_dir.join("ghostty.conf"));
+    spec.families = (fonts::INTERFACE, String::leak(font.stack()));
     spec.scenes = SCENES;
     spec.on_key = Some(handle_global_key);
 
@@ -684,6 +696,11 @@ fn main() {
     })
     .app_id(APP_ID)
     .keep_running()
+    .on_modifiers(|ui: &mut UiState, mods, tx| {
+        if !ui.hold_link_key(terminal_input::holds_link_key(mods)) {
+            tx.live_only();
+        }
+    })
     .on_open_args(|ui, args, _| launch::started_again(ui, &args))
     .on_quit(|ui, _| ui.stop_speech_to_quit());
 
@@ -693,19 +710,6 @@ fn main() {
         let focused = ev.focused();
         handle_focus.update(move |ui, _| ui.set_window_focused(focused));
     });
-
-    #[cfg(target_os = "macos")]
-    let (toggle_app_chord, popup_chord) = ("ctrl+cmd+a", "ctrl+cmd+o");
-    #[cfg(not(target_os = "macos"))]
-    let (toggle_app_chord, popup_chord) = ("ctrl+alt+a", "ctrl+alt+o");
-
-    let app = app
-        .global_shortcut(toggle_app_chord, |ui: &mut UiState, _| {
-            ui.toggle_app_visibility();
-        })
-        .global_shortcut(popup_chord, |ui: &mut UiState, _| {
-            ui.global_open_reply_popup();
-        });
 
     // Wire AppHandle + native tray, OS notifications, and bundled release notes on the UI thread.
     let handle_init = handle.clone();
@@ -719,6 +723,7 @@ fn main() {
             ui.sync_changes_window();
         }
         ui.sync_menu_bar();
+        ui.sync_hotkeys();
         if check_rn {
             ui.load_and_check_release_notes();
         }
@@ -780,6 +785,7 @@ fn main() {
                     h_poll.update(|ui, _| {
                         ui.poll_changes_if_visible();
                         ui.sync_menu_bar();
+                        ui.let_message_go(Instant::now());
                     });
                 }
                 if tick.is_multiple_of(10) {

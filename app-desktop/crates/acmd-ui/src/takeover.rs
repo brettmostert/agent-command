@@ -21,12 +21,6 @@ impl UiState {
         });
     }
 
-    /// Asks which harness carries on with a session's work.
-    pub fn ask_take_over_from(&mut self, from: &str) {
-        self.ask_take_over(None);
-        self.choose_take_over_session(from);
-    }
-
     fn take_over_rows(&self) -> Vec<TakeOverRow> {
         match (&self.app.overlay, &self.app.snapshot) {
             (ActiveOverlay::TakeOver(dialog), Some(snap)) => dialog.rows(snap, unix_now()),

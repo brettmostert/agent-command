@@ -24,9 +24,9 @@ use acmd_wire::{
     ChangedFile, ClientProfile, ConfigState, Diff, DiffLine, DoctorReport, Entry, Form, Group,
     Harness, Health, HealthFix, Hunk, InboxItem, InboxPage, InitResult, Job, JobCheck, JobRun,
     JobRunPage, RemoteBrowse, RemoteClient, RemoteConnection, RemoteHost, RemoteIdentity,
-    RemoteRequest, RemoteStatus, ReportDetails, ReportPage, Session, SessionPage, Snapshot,
-    SpeechState, Subagent, TailscalePeer, TailscaleStatus, Transcript, WakeState, WebStatus,
-    Workspace, is_mutation,
+    RemoteRequest, RemoteStatus, ReportDetails, ReportPage, Session, Snapshot, SpeechState,
+    Subagent, TailscalePeer, TailscaleStatus, Transcript, WakeState, WebStatus, Workspace,
+    is_mutation,
 };
 use rune::{AppHandle, TextEdit};
 use serde_json::json;
@@ -37,6 +37,7 @@ use crate::fanout::FanOutForm;
 use crate::harness_form::HarnessForm;
 use crate::harness_settings::SettingsEditor;
 use crate::markdown_view::{MarkdownFormat, apply_markdown_format};
+use crate::messages::couldnt;
 use crate::platform_bridge::DesktopBridge;
 use crate::popup::PopupWindow;
 use crate::terminal_host::{TerminalManager, TerminalUpdate};
@@ -51,9 +52,17 @@ pub fn app_version() -> &'static str {
     option_env!("ACMD_APP_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
 }
 
+/// A name to edit, selected so that typing gives a new one.
+pub(crate) fn selected(name: &str) -> TextEdit {
+    let mut edit = TextEdit::new(name);
+    (edit.anchor, edit.focus) = (0, name.len());
+    edit
+}
+
 /// Root Rune UI state owned on the UI thread.
 pub struct UiState {
     pub app: AppState,
+    pub terminal_font: crate::fonts::TerminalFont,
     pub paths: Option<Paths>,
     pub daemon_client: Option<Arc<DaemonClient>>,
     pub handle: Option<AppHandle<UiState>>,
@@ -84,8 +93,6 @@ pub struct UiState {
     pub picker_group_edit: TextEdit,
     pub picker_mkdir_edit: TextEdit,
     pub fanout_form: FanOutForm,
-    pub resume_search_edit: TextEdit,
-    pub resume_uuid_edit: TextEdit,
     pub rename_edit: TextEdit,
     pub settings_wt_folder_edit: TextEdit,
     pub settings_wt_setup_edit: TextEdit,
@@ -138,6 +145,13 @@ pub struct UiState {
     pub split_sizes: HashMap<String, (f32, f32)>,
     /// The cell the pointer was last over, in a program that hears every move.
     pub mouse_cell: Option<(u16, u16)>,
+    /// The terminal and cell the pointer is over.
+    pub pointer_on: Option<(String, (u16, u16))>,
+    /// Whether the key that opens links is held.
+    pub link_key: bool,
+    pub hotkeys: crate::hotkeys::Hotkeys,
+    /// The link that a click would open, and its terminal.
+    pub link_under: Option<(String, acmd_vt::FoundLink)>,
     /// How much of a line the trackpad has scrolled a terminal by.
     pub wheel_rest: f32,
     /// The pane files are being dragged over.
@@ -171,6 +185,7 @@ pub struct UiState {
     pub crud_links: Vec<LinkEdit>,
     pub socket_display: String,
     pub toast: Option<String>,
+    pub message_shown: crate::messages::Shown,
     pub demo_mode: bool,
 }
 
@@ -202,10 +217,21 @@ impl UiState {
             ..AppState::default()
         };
         app.prefs.theme_name = Some(theme_name);
+        if let Some(size) = ghostty_conf
+            .as_deref()
+            .and_then(crate::fonts::configured_size)
+        {
+            app.prefs.font_size = size;
+        }
+        let terminal_font = ghostty_conf
+            .as_deref()
+            .map(crate::fonts::TerminalFont::configured)
+            .unwrap_or_default();
         app.sync_from_prefs();
 
         Self {
             app,
+            terminal_font,
             paths,
             daemon_client,
             handle,
@@ -234,8 +260,6 @@ impl UiState {
             picker_group_edit: TextEdit::default(),
             picker_mkdir_edit: TextEdit::default(),
             fanout_form: FanOutForm::default(),
-            resume_search_edit: TextEdit::default(),
-            resume_uuid_edit: TextEdit::default(),
             rename_edit: TextEdit::default(),
             settings_wt_folder_edit: TextEdit::default(),
             settings_wt_setup_edit: TextEdit::default(),
@@ -272,6 +296,10 @@ impl UiState {
             pick_edit: TextEdit::default(),
             split_sizes: HashMap::new(),
             mouse_cell: None,
+            pointer_on: None,
+            link_key: false,
+            hotkeys: crate::hotkeys::Hotkeys::new(),
+            link_under: None,
             wheel_rest: 0.0,
             dropping_on: None,
             copied_tag: None,
@@ -298,6 +326,7 @@ impl UiState {
             crud_links: Vec::new(),
             socket_display,
             toast: None,
+            message_shown: None,
             demo_mode: false,
         }
     }
@@ -534,6 +563,7 @@ impl UiState {
             self.apply_theme(&orig, false);
         }
         self.pending_split_dir = None;
+        self.listen_for_key(None);
         // A question or a small dialog goes back to the view it was asked over.
         let under = std::mem::replace(&mut self.overlay_under, ActiveOverlay::None);
         self.app.overlay = match &self.app.overlay {
@@ -637,7 +667,11 @@ impl UiState {
                 .ensure_attached(&sid, sock, 100, 30, move |id, upd| {
                     h.update(move |ui, _| match upd {
                         TerminalUpdate::Link(link) => ui.open_terminal_link(&id, &link),
-                        upd => ui.terminals.apply_update(&id, upd),
+                        TerminalUpdate::Under(link) => ui.show_link_under(&id, link),
+                        upd => {
+                            ui.terminals.apply_update(&id, upd);
+                            ui.find_link_under(Some(&id));
+                        }
                     });
                 });
         }
@@ -768,6 +802,7 @@ impl UiState {
 
     /// Switches the active Settings sidebar section.
     pub fn select_settings_section(&mut self, section: SettingsSection) {
+        self.listen_for_key(None);
         self.app.settings.section = section;
         if self.drop_settings_host() {
             self.refresh_settings();
@@ -1086,12 +1121,6 @@ impl UiState {
         self.set_font_size(next);
     }
 
-    /// Sets terminal font size directly and persists preferences.
-    pub fn set_font_size(&mut self, size: f32) {
-        self.app.prefs.font_size = size.clamp(8.0, 32.0);
-        self.save_prefs();
-    }
-
     /// Restores all dismissed health warnings via `health.restore`.
     pub fn restore_dismissed_warnings(&mut self) {
         let cid = self.client_id_string();
@@ -1175,6 +1204,13 @@ impl UiState {
         }
     }
 
+    /// Takes one key from an action.
+    pub fn remove_shortcut(&mut self, action: KeyAction, combo: &KeyCombo) {
+        self.app.shortcuts.listen(None);
+        self.app.keymap.remove_key(action, combo);
+        self.sync_keymap_to_daemon();
+    }
+
     /// Resets a single shortcut back to its OS default and syncs `keys.set`.
     pub fn reset_shortcut(&mut self, action: KeyAction) {
         self.app.keymap.reset_action(action);
@@ -1184,13 +1220,13 @@ impl UiState {
     /// Resets every shortcut back to OS defaults and syncs `keys.set`.
     pub fn reset_all_shortcuts(&mut self) {
         self.app.keymap.reset_all();
-        self.app.shortcuts.recording = None;
-        self.app.shortcuts.clash = None;
+        self.app.shortcuts.listen(None);
         self.sync_keymap_to_daemon();
     }
 
     pub fn sync_keymap_to_daemon(&mut self) {
         self.save_prefs();
+        self.sync_hotkeys();
         let payload = self.app.keymap.to_daemon_keys_set();
         self.send_daemon_op("keys.set", payload);
     }
@@ -1538,7 +1574,7 @@ impl UiState {
     ) {
         self.send_daemon_op_answer(op, args, move |ui, answer| match answer {
             Ok(v) => then(ui, v),
-            Err(e) => ui.toast = Some(format!("{op} failed: {e}")),
+            Err(e) => ui.toast = Some(format!("{}: {e}", couldnt(op))),
         });
     }
 
@@ -2207,61 +2243,6 @@ impl UiState {
     // ── Phase 4: Harness Picker, Remote Folder Chooser, Fan-out, Resume, Confirm ─
 
     /// Opens the cross-host Resume Browser modal and queries daemon resumable sessions.
-    pub fn open_resume_browser(&mut self) {
-        self.resume_search_edit = TextEdit::new(&self.app.resume_browser.query);
-        self.resume_uuid_edit = TextEdit::new(&self.app.resume_browser.raw_uuid);
-        self.app.overlay = ActiveOverlay::ResumeBrowser;
-        self.refresh_resumable_sessions();
-    }
-
-    /// Queries `session.list` (`resumable: true`) across local and connected Remote hosts.
-    pub fn refresh_resumable_sessions(&mut self) {
-        if self.demo_mode || rune::is_headless() {
-            return;
-        }
-        let Some(client) = self.daemon_client.clone() else {
-            return;
-        };
-        let Some(handle) = self.handle.clone() else {
-            return;
-        };
-        self.app.resume_browser.loading = true;
-        self.app.resume_browser.error = None;
-        thread::spawn(move || {
-            let req = json!({
-                "filter": { "resumable": true, "archived": true },
-                "limit": 100,
-            });
-            let res: Result<SessionPage, _> = client.call("session.list", Some(&req), None);
-            handle.update(move |ui, _| {
-                ui.app.resume_browser.loading = false;
-                match res {
-                    Ok(page) => ui.app.resume_browser.discovered = page.items,
-                    Err(e) => ui.app.resume_browser.error = Some(e.to_string()),
-                }
-            });
-        });
-    }
-
-    /// Resumes a session, prompting for confirmation first when the agent is currently live.
-    pub fn request_resume_session(
-        &mut self,
-        id: &str,
-        name: &str,
-        host: Option<String>,
-        agent_live: bool,
-    ) {
-        if agent_live {
-            self.open_confirm_dialog(ConfirmDialog::ResumeLiveSession {
-                id: id.to_string(),
-                name: name.to_string(),
-                host,
-            });
-        } else {
-            self.resume_session(id, host);
-        }
-    }
-
     /// Resumes session `id` via `resume` (`targets: [{id, host}]`).
     pub fn resume_session(&mut self, id: &str, host: Option<String>) {
         let mut target = json!({ "id": id });
@@ -2274,28 +2255,13 @@ impl UiState {
         self.close_overlay();
     }
 
-    /// Resumes an arbitrary raw agent UUID typed into the Resume Browser.
-    pub fn resume_raw_uuid(&mut self) {
-        let uuid = self.app.resume_browser.raw_uuid.trim().to_string();
-        if uuid.is_empty() {
-            return;
-        }
-        let host = self
-            .app
-            .resume_browser
-            .host_filter
-            .clone()
-            .filter(|h| !h.starts_with("__"));
-        self.resume_session(&uuid, host);
-    }
-
     /// Opens a confirmation or Rename dialog.
     pub fn open_confirm_dialog(&mut self, dlg: ConfirmDialog) {
         if let ConfirmDialog::RenameSessions { current_name, .. } = &dlg {
-            self.rename_edit = TextEdit::new(current_name);
+            self.rename_edit = selected(current_name);
         }
         if let ConfirmDialog::UnarchiveAs(back) = &dlg {
-            self.rename_edit = TextEdit::new(back.name.as_deref().unwrap_or_default());
+            self.rename_edit = selected(back.name.as_deref().unwrap_or_default());
         }
         self.show_over(ActiveOverlay::Confirm(dlg));
     }
@@ -2306,7 +2272,10 @@ impl UiState {
         let under = std::mem::replace(&mut self.app.overlay, dialog);
         if matches!(
             under,
-            ActiveOverlay::Inbox | ActiveOverlay::Settings | ActiveOverlay::Scheduled
+            ActiveOverlay::Inbox
+                | ActiveOverlay::Settings
+                | ActiveOverlay::Scheduled
+                | ActiveOverlay::ResumeBrowser
         ) {
             self.overlay_under = under;
         }
@@ -2420,8 +2389,8 @@ impl UiState {
                     json!({ "workspace_id": id, "host": host }),
                 );
             }
-            ConfirmDialog::ResumeLiveSession { id, host, .. } => {
-                self.resume_session(&id, host);
+            ConfirmDialog::ResumeLiveSession { target, .. } => {
+                self.resume_target(&target);
                 return;
             }
             ConfirmDialog::RemoveHarness { id, .. } => {
@@ -3623,7 +3592,7 @@ impl UiState {
                         ui.save_layout_to_daemon();
                     }
                     Err(e) => {
-                        ui.toast = Some(format!("Split failed: {e}"));
+                        ui.toast = Some(format!("Couldn't split the pane: {e}"));
                     }
                 });
             });

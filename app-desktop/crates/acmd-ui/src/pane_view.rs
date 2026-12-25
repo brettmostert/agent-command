@@ -7,7 +7,7 @@ use rune::{Cursor, Drag, El, ImePurpose, Key, KeyEvent, Phase, Tx, col, el, row,
 use crate::marks::{abbreviate_home_path, session_mark};
 use crate::state::UiState;
 use crate::terminal_host::TermConnection;
-use crate::terminal_view::{CellMetrics, build_terminal_grid, encode_rune_key_for_terminal};
+use crate::terminal_view::{build_terminal_grid, encode_rune_key_for_terminal};
 
 /// Builds the main center pane workspace (optional Side-by-Side banner + recursive `PaneTree`).
 #[must_use]
@@ -706,7 +706,7 @@ fn render_terminal_surface(
         return stopped;
     }
 
-    let metrics = CellMetrics::for_font_size(state.app.prefs.font_size);
+    let metrics = state.cell_metrics();
     let pid_focus = pane_id.to_string();
     let pid_drag = pane_id.to_string();
     let sid_layout = session_id.to_string();
@@ -718,10 +718,13 @@ fn render_terminal_surface(
         .as_ref()
         .and_then(|(sid, sel)| (sid == session_id && sel.is_non_empty()).then_some(*sel));
 
+    let link = state.link_under.as_ref();
+    let link = link.and_then(|(on, link)| (on == session_id).then_some(link));
+
     let content = match state.terminals.get(session_id) {
         Some(term) => match (&term.connection, &term.snapshot) {
             (_, Some(snap)) => {
-                build_terminal_grid(snap, &state.palette, metrics, focused, active_sel)
+                build_terminal_grid(snap, &state.palette, metrics, focused, active_sel, link)
             }
             (TermConnection::Disconnected(reason), None) => {
                 let sid_retry = session_id.to_string();
@@ -788,7 +791,11 @@ fn render_terminal_surface(
         // A terminal is never narrower than a few columns, so in a very narrow
         // pane it would draw over the next.
         .clip_rounded(0.0)
-        .cursor(Cursor::Text)
+        .cursor(if link.is_some() {
+            Cursor::Pointer
+        } else {
+            Cursor::Text
+        })
         .focusable(true)
         .ime_purpose(ImePurpose::Terminal)
         .on_press(move |ui: &mut UiState| {
@@ -810,7 +817,7 @@ fn render_terminal_surface(
             let inner_w = (rect[2] - 16.0).max(0.0);
             let inner_h = (rect[3] - 12.0).max(0.0);
             if inner_w > 20.0 && inner_h > 20.0 {
-                let m = CellMetrics::for_font_size(ui.app.prefs.font_size);
+                let m = ui.cell_metrics();
                 let (cols, rows) = m.fit_grid(inner_w, inner_h);
                 ui.terminals.resize(&sid_layout, cols, rows);
             }

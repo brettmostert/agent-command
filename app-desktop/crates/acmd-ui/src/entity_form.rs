@@ -140,7 +140,7 @@ impl UiState {
         self.crud_for_job = false;
         self.crud_custom = None;
         self.crud_unarchiving = None;
-        self.crud_name_edit = TextEdit::new(name);
+        self.crud_name_edit = crate::state::selected(name);
         self.crud_path_edit = TextEdit::new(path);
         self.crud_desc_edit = TextEdit::new(description);
         self.crud_setup_edit = TextEdit::new(setup);

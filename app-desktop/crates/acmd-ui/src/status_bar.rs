@@ -9,6 +9,7 @@ use rune::tok::{Family, TextStyle};
 use rune::{Align, Cursor, El, ScrollSpec, Side, col, el, row, spacer, text};
 
 use crate::marks::{bell_icon, speaker_icon, stop_icon, update_icon, warning_icon};
+use crate::messages::plain;
 use crate::state::UiState;
 
 const NEEDS_YOU_KEY: &str = "status-needs-you";
@@ -267,7 +268,7 @@ pub fn build_status_bar(state: &UiState) -> El {
         );
     } else if let Some(toast) = &state.toast {
         bar = bar.child(
-            text(toast.clone())
+            text(plain(toast))
                 .font(TextStyle::new(10.5, 500.0))
                 .color(t.text_secondary)
                 .truncate()

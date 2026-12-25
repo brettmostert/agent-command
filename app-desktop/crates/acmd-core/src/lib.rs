@@ -6,6 +6,7 @@ pub mod changes;
 pub mod fanout;
 pub mod harness_settings;
 pub mod inbox;
+pub mod key_rules;
 pub mod keymap;
 pub mod moves;
 pub mod mute;
@@ -15,6 +16,7 @@ pub mod pane_sets;
 pub mod pane_tree;
 pub mod remote;
 pub mod reply_popup;
+pub mod resume;
 pub mod scheduled;
 pub mod settings;
 pub mod sidebar;
@@ -59,6 +61,7 @@ pub use remote::{
     remove_host_prompt, short_fingerprint, tailscale_line, time_ago,
 };
 pub use reply_popup::{PopupOpens, PopupStyle, ReplyPopupState};
+pub use resume::ResumeBrowserState;
 pub use scheduled::{JobDraft, JobStep, PromptSource, ScheduleKind, ScheduledState};
 pub use settings::{
     AcmdSettingsValues, RefusedSettingWrite, SettingsSection, SettingsState,
@@ -85,9 +88,7 @@ pub use upkeep::{
     ReleaseChange, ReleaseEntry, ReleaseNotesState, ReportDraft, ReportKind, compare_semver,
     is_release_version, visible_health_warnings,
 };
-pub use workflows::{
-    ConfirmDialog, RemoteAct, ResumableEntry, ResumeBrowserState, filter_resumable_sessions,
-};
+pub use workflows::{ConfirmDialog, RemoteAct};
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -222,6 +223,9 @@ pub struct DesktopPrefs {
     pub last_release_notes_version: Option<String>,
     #[serde(default)]
     pub sidebar_options: SidebarOptions,
+    /// Where Resume a Session lists from.
+    #[serde(default)]
+    pub resume_place: HostFilter,
     /// Hours without activity before the sidebar greys a session out. 0 is never.
     #[serde(default = "activity::default_inactive_hours")]
     pub inactive_after_hours: u32,
@@ -285,6 +289,7 @@ impl Default for DesktopPrefs {
             show_release_notes_after_updates: true,
             last_release_notes_version: None,
             sidebar_options: SidebarOptions::default(),
+            resume_place: HostFilter::default(),
             inactive_after_hours: activity::default_inactive_hours(),
             keybindings: BTreeMap::new(),
         }

@@ -395,12 +395,17 @@ mod imp {
         /// The link at a cell of the viewport: one the program marked, or a
         /// web address or a path in the text.
         #[must_use]
-        pub fn link_at(&self, col: u16, row: u16) -> Option<String> {
+        pub fn link_at(&self, col: u16, row: u16) -> Option<crate::FoundLink> {
             if col >= self.cols || row >= self.rows {
                 return None;
             }
-            if let Some(uri) = self.cell(col, row).and_then(|c| hyperlink(&c)) {
-                return Some(uri);
+            let marked = |x: u16| self.cell(x, row).and_then(|c| hyperlink(&c));
+            if let Some(link) = marked(col) {
+                let same = |x: &u16| marked(*x).as_ref() == Some(&link);
+                let start = (0..col).rev().take_while(same).last().unwrap_or(col);
+                let end = (col..self.cols).take_while(same).last().unwrap_or(col) + 1;
+                let spans = vec![(row, start..end)];
+                return Some(crate::FoundLink { link, spans });
             }
             // A long link goes on over the lines the terminal wrapped it to.
             let (mut first, mut last) = (row, row);
@@ -415,7 +420,17 @@ mod imp {
                 .map(|(x, y)| self.cell(x, y).map(|c| graphemes(&c)).unwrap_or_default())
                 .collect();
             let at = usize::from(row - first) * usize::from(self.cols) + usize::from(col);
-            crate::links::link_in(&cells, at)
+            let (link, taken) = crate::links::link_in(&cells, at)?;
+            let cols = usize::from(self.cols);
+            let spans = (first..=last)
+                .filter_map(|y| {
+                    let line = usize::from(y - first) * cols;
+                    let start = taken.start.max(line) - line;
+                    let end = taken.end.min(line + cols).saturating_sub(line);
+                    (start < end).then_some((y, start as u16..end as u16))
+                })
+                .collect();
+            Some(crate::FoundLink { link, spans })
         }
 
         /// A cell of the viewport, until the terminal next changes.
@@ -614,7 +629,7 @@ mod imp {
         pub fn clear(&mut self) {}
 
         #[must_use]
-        pub fn link_at(&self, _col: u16, _row: u16) -> Option<String> {
+        pub fn link_at(&self, _col: u16, _row: u16) -> Option<crate::FoundLink> {
             None
         }
 
@@ -689,17 +704,16 @@ mod tests {
         }
         let mut term = Terminal::new(20, 6).expect("create libghostty-vt terminal");
         term.write(b"\x1b]8;;https://example.com/pr/1\x1b\\PR 1\x1b]8;;\x1b\\ done\r\n");
-        assert_eq!(
-            term.link_at(1, 0).as_deref(),
-            Some("https://example.com/pr/1")
-        );
+        let marked = term.link_at(1, 0).expect("a marked link");
+        assert_eq!(marked.link, "https://example.com/pr/1");
+        assert_eq!(marked.spans, [(0, 0..4)]);
         assert_eq!(term.link_at(6, 0), None);
         term.write(b"see https://example.com/a/long/address, ok");
         for (col, row) in [(6, 1), (3, 2)] {
-            assert_eq!(
-                term.link_at(col, row).as_deref(),
-                Some("https://example.com/a/long/address")
-            );
+            let wrapped = term.link_at(col, row).expect("a wrapped link");
+            assert_eq!(wrapped.link, "https://example.com/a/long/address");
+            assert_eq!(wrapped.in_row(1), Some(4..20));
+            assert_eq!(wrapped.in_row(2), Some(0..18));
         }
         assert_eq!(term.link_at(90, 90), None);
     }
