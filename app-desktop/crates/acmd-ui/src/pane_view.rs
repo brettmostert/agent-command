@@ -463,7 +463,7 @@ fn render_pane_leaf(
                 .font(TextStyle::new(10.5, 400.0).family(Family::Mono))
                 .color(t.text_muted)
                 .help(cwd.to_string())
-                .truncate()
+                .truncate_head()
                 .shrink()
                 .max_w(160.0),
         );

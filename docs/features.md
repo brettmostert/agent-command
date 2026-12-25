@@ -93,7 +93,7 @@ Open them with ⇧⌘J, or **Scheduled** in the status bar.
 
 ## Navigation and editing
 
-- **Keyboard:** ⇧⌘B moves the keyboard to the sidebar, and so does clicking a group. The sidebar, the Inbox, the popup and Scheduled share their list keys:
+- **Keyboard:** ⇧⌘B moves the keyboard to the sidebar, and so does clicking a group. Clicking a session gives the keyboard to its terminal instead. A line at the foot of the sidebar says so, and while the sidebar has the keyboard it lists the keys, with a number on each session that 1 to 9 open. The sidebar, the Inbox, the popup and Scheduled share their list keys:
   - the arrow keys, ⌃J and ⌃K, or j and k move;
   - X marks, and Return opens;
   - Tab goes to the next that needs you (a session in the sidebar, an unread message in the Inbox);

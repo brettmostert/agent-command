@@ -87,6 +87,13 @@ impl Window {
         self.rt.find(key).is_some()
     }
 
+    pub fn has_text(&self, words: &str) -> bool {
+        self.rt
+            .elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some(words))
+    }
+
     pub fn frame(&mut self) {
         self.rt.settle_all();
         self.rt.frame(1.0 / 60.0);
@@ -224,6 +231,25 @@ fn groups_collapse_and_expand_from_the_keyboard() {
     assert!(w.rt.find("sess-a").is_some());
     w.press(Key::Enter, Mods::NONE);
     assert_eq!(w.rt.find("sess-a"), None);
+}
+
+#[test]
+fn the_sidebar_shows_its_keys_while_it_has_the_keyboard() {
+    let mut w = Window::new(snapshot());
+    assert!(!w.has("row-number-a"));
+    let keys = &w.rt.state.app.keymap;
+    let there = keys.shortcut_label(KeyAction::FocusSidebar);
+    let there = there.expect("it has a shortcut");
+    assert!(w.has_text(&there), "it says how to get there");
+    w.click("sess-bb");
+    w.click("sidebar-keys");
+    assert_eq!(w.cursor(), Some("bb"));
+    assert!(w.has("row-number-a") && w.has("row-number-dddd"));
+    assert!(w.has_text("mark"));
+    w.press(Key::Down, Mods::NONE);
+    assert_eq!(w.cursor(), Some("group:web"));
+    w.press(Key::Escape, Mods::NONE);
+    assert!(!w.has("row-number-a"));
 }
 
 #[test]
