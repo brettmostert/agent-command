@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.137.0](https://github.com/brettmostert/agent-command/compare/v0.136.0...v0.137.0) (2026-12-25)
+
+
+### Features
+
+* choose the terminal's font in the desktop app, give an action several shortcuts, see which link ⌘-click opens, and resume any session, with the latest first ([#375](https://github.com/brettmostert/agent-command/issues/375)) ([fb0446a](https://github.com/brettmostert/agent-command/commit/fb0446a7ee9eccc8c80a296437f448c2c22a75a0))
+* every group colour in the desktop app, a job's details to read before editing it, whole session threads in the Inbox, and lists as tall as the window ([#373](https://github.com/brettmostert/agent-command/issues/373)) ([e8930a3](https://github.com/brettmostert/agent-command/commit/e8930a38bf1ac993d588f79bd9b90b45955ab0a2))
+* show the sidebar's keys in the desktop app, with numbers on sessions, and count plain terminals as terminals ([#372](https://github.com/brettmostert/agent-command/issues/372)) ([8f2d13d](https://github.com/brettmostert/agent-command/commit/8f2d13d3127d0e07f444a41b63799508f95d6708))
+
 ## [0.136.0](https://github.com/brettmostert/agent-command/compare/v0.135.2...v0.136.0) (2026-12-25)
 
 
