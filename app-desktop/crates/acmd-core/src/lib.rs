@@ -76,7 +76,8 @@ pub use status::{
 };
 pub use takeover::{TakeOverDialog, TakeOverRow, can_be_taken_over};
 pub use transcript::{
-    TRANSCRIPT_FOLD_LINES, ToolCallEntry, TranscriptState, TranscriptTurn, fold_transcript_output,
+    TRANSCRIPT_FOLD_LINES, ToolCallEntry, TranscriptPage, TranscriptState, TranscriptTurn,
+    fold_transcript_output, subagent_title,
 };
 pub use unarchive::{Archived, Unarchive, UnarchiveDialog};
 pub use upkeep::{
@@ -125,7 +126,6 @@ pub enum ActiveOverlay {
     },
     Inbox,
     ReplyPopup,
-    Transcript,
     Scheduled,
     HarnessPicker,
     Move(MoveDialog),
@@ -210,6 +210,8 @@ pub struct DesktopPrefs {
     pub changes_popped_out: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changes_window_place: Option<WindowPlace>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transcript_window_place: Option<WindowPlace>,
     #[serde(default = "default_true")]
     pub tray_enabled: bool,
     #[serde(default)]
@@ -277,6 +279,7 @@ impl Default for DesktopPrefs {
             changes_collapsed: false,
             changes_popped_out: false,
             changes_window_place: None,
+            transcript_window_place: None,
             tray_enabled: true,
             open_at_login: false,
             show_release_notes_after_updates: true,
@@ -324,7 +327,8 @@ pub struct AppState {
     pub popup: ReplyPopupState,
     pub speech: SpeechController,
     pub changes: ChangesState,
-    pub transcript: Option<TranscriptState>,
+    /// The open transcripts, by [`TranscriptState::key`].
+    pub transcripts: std::collections::BTreeMap<String, TranscriptState>,
     pub scheduled: ScheduledState,
     pub new_session: NewSessionDraft,
     pub fanout: FanOutDraft,
@@ -354,7 +358,7 @@ impl Default for AppState {
             popup: ReplyPopupState::default(),
             speech: SpeechController::default(),
             changes: ChangesState::default(),
-            transcript: None,
+            transcripts: std::collections::BTreeMap::new(),
             scheduled: ScheduledState::default(),
             new_session: NewSessionDraft::default(),
             fanout: FanOutDraft::default(),

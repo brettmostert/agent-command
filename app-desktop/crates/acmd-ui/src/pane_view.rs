@@ -470,8 +470,6 @@ fn render_pane_leaf(
     }
 
     let tr_sid = session_id.to_string();
-    let tr_name = display_name.clone();
-    let tr_host = (!host.is_empty()).then(|| host.to_string());
     let pid_changes = pane_id.to_string();
     let pid_split_h = pane_id.to_string();
     let pid_split_v = pane_id.to_string();
@@ -484,7 +482,7 @@ fn render_pane_leaf(
             t.hover,
             t.text_secondary,
             move |ui: &mut UiState| {
-                ui.open_transcript(&tr_sid, &tr_name, None, tr_host.clone());
+                ui.open_transcript(&tr_sid, None);
             },
         ))
         .child(pane_btn(

@@ -14,6 +14,7 @@ acmd-ipc.workspace = true
 acmd-platform.workspace = true
 acmd-vt.workspace = true
 acmd-wire.workspace = true
+chrono.workspace = true
 rune-core.workspace = true
 rune-kit.workspace = true
 rune-notify.workspace = true

@@ -42,7 +42,7 @@ Run Claude Code and Antigravity sessions, and terminals, side by side, in a nati
 - **Notifications** when a session needs you, fails or finishes a long turn, including background work Claude started.
 - **Mute** a session or a group, so it opens no popup and posts no notification in this app.
 - **Read aloud:** a local voice ([Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) via ONNX Runtime) reads messages aloud on macOS, Linux, and Windows.
-- **Dock and menu bar:** the unread count on the Dock icon, and a menu bar icon that opens the Inbox, jobs, a new session or Settings from any app.
+- **Dock and menu bar:** the unread count on the Dock icon, menus with every shortcut on macOS, and a menu bar icon that opens the Inbox, jobs, a new session or Settings from any app.
 
 **Scheduled jobs** (⇧⌘J)
 

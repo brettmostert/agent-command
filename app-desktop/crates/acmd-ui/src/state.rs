@@ -11,8 +11,8 @@ use acmd_core::{
     FocusDirection, HEALTH_ACMD_OLDER, HEALTH_SETUP_REFRESH, InboxFilter, KeyAction, KeyCombo,
     PaletteCommand, PaletteContext, PaletteItem, PaletteSection, Picked, PopupOpens, PopupStyle,
     ReleaseChange, ReleaseEntry, ReportDraft, ReportKind, Runs, SettingsSection, SidebarViewMode,
-    SplitDirection, TranscriptState, filter_palette, is_agent_session, next_inbox_selection,
-    visible_inbox_items,
+    SplitDirection, TranscriptPage, TranscriptState, filter_palette, is_agent_session,
+    next_inbox_selection, visible_inbox_items,
 };
 use acmd_ipc::{DaemonClient, Paths};
 use acmd_platform::{
@@ -117,6 +117,12 @@ pub struct UiState {
     pub changes_focused: bool,
     /// Changes in its own window, while it's open.
     pub changes_window: Option<rune::WindowHandle>,
+    /// The open transcripts' windows, by their keys.
+    pub transcript_windows: BTreeMap<String, rune::WindowHandle>,
+    /// The menu bar's lines, as they were last set.
+    pub menu_shown: Vec<crate::menu_bar::MenuLine>,
+    /// What a scene shows in place of the main window.
+    pub scene_view: Option<fn(&Self, &mut rune::Cx<Self>) -> rune::El>,
     pub sidebar_marked: BTreeSet<String>,
     /// The row the sidebar's keyboard cursor is on: a session's id, or a
     /// group's cursor id.
@@ -252,6 +258,9 @@ impl UiState {
             sidebar_focused: false,
             changes_focused: false,
             changes_window: None,
+            transcript_windows: BTreeMap::new(),
+            menu_shown: Vec::new(),
+            scene_view: None,
             sidebar_marked: BTreeSet::new(),
             sidebar_cursor: None,
             selected_group: None,
@@ -447,6 +456,7 @@ impl UiState {
         if let Some(paths) = &self.paths {
             drop(self.app.prefs.save(&paths.desktop_prefs()));
         }
+        self.sync_menu_bar();
     }
 
     /// Applies a theme palette immediately and optionally persists it to preferences and `ghostty.conf`.
@@ -681,6 +691,7 @@ impl UiState {
             .prune_missing(|id| live_ids.iter().any(|live| live == id));
         self.ensure_visible_terminals_attached();
         self.sync_platform_surfaces();
+        self.sync_menu_bar();
     }
 
     /// Shows the session asked for before the daemon's snapshot had it.
@@ -1897,135 +1908,6 @@ impl UiState {
             self.send_daemon_op("session.explain", val);
             self.app.changes.clear_selection();
             self.toast = Some("Sent selected lines to session".to_string());
-        }
-    }
-
-    // ── Phase 4: Transcript Viewer ─────────────────────────────────────────────
-
-    /// Opens the Transcript viewer for a session or sub-agent and begins live polling.
-    pub fn open_transcript(
-        &mut self,
-        session_id: &str,
-        session_name: &str,
-        agent_id: Option<String>,
-        host: Option<String>,
-    ) {
-        let already_same = self.app.transcript.as_ref().is_some_and(|t| {
-            t.session_id == session_id && t.agent_id == agent_id && !t.entries.is_empty()
-        });
-        if !already_same {
-            let mut tr = TranscriptState::open(session_id, session_name, agent_id, host);
-            if let Some(hname) = self
-                .session(session_id)
-                .map(|s| s.harness_name.clone())
-                .filter(|n| !n.trim().is_empty())
-            {
-                tr.harness_title = hname;
-            }
-            self.app.transcript = Some(tr);
-        }
-        self.app.overlay = ActiveOverlay::Transcript;
-        self.refresh_transcript();
-    }
-
-    /// Polls `session.transcript` for live updates (`after: end`).
-    pub fn refresh_transcript(&mut self) {
-        if self.demo_mode || rune::is_headless() {
-            return;
-        }
-        let Some(tr) = self.app.transcript.as_mut() else {
-            return;
-        };
-        let Some(client) = self.daemon_client.clone() else {
-            return;
-        };
-        let Some(handle) = self.handle.clone() else {
-            return;
-        };
-        let sid = tr.session_id.clone();
-        let agent = tr.agent_id.clone();
-        let host = tr.host.clone();
-        let after = (tr.end > 0).then_some(tr.end);
-        tr.loading = true;
-
-        thread::spawn(move || {
-            let req = json!({
-                "id": sid,
-                "agent": agent,
-                "host": host,
-                "after": after,
-                "limit": 80,
-            });
-            let res: Result<Transcript, _> = client.call("session.transcript", Some(&req), None);
-            handle.update(move |ui, _| {
-                let mut refetch_fresh = false;
-                if let Some(tr_mut) = &mut ui.app.transcript {
-                    match res {
-                        Ok(page) => {
-                            let conv_changed = after.is_some()
-                                && !page.conversation.is_empty()
-                                && !tr_mut.conversation.is_empty()
-                                && page.conversation != tr_mut.conversation;
-                            tr_mut.apply_transcript(page, false);
-                            if conv_changed {
-                                tr_mut.end = 0;
-                                refetch_fresh = true;
-                            }
-                        }
-                        Err(e) => {
-                            tr_mut.loading = false;
-                            tr_mut.problem = Some(e.to_string());
-                        }
-                    }
-                }
-                if refetch_fresh {
-                    ui.refresh_transcript();
-                }
-            });
-        });
-    }
-
-    /// Loads older historical transcript entries using `next_cursor`.
-    pub fn load_older_transcript(&mut self) {
-        if self.demo_mode || rune::is_headless() {
-            self.toast = Some("Demo: loaded full transcript".to_string());
-            return;
-        }
-        let Some(tr) = self.app.transcript.as_ref() else {
-            return;
-        };
-        if !tr.has_more_older() {
-            return;
-        }
-        let Some(client) = self.daemon_client.clone() else {
-            return;
-        };
-        let Some(handle) = self.handle.clone() else {
-            return;
-        };
-        let req = json!({
-            "id": tr.session_id,
-            "agent": tr.agent_id,
-            "host": tr.host,
-            "cursor": tr.next_cursor,
-            "limit": 80,
-        });
-        thread::spawn(move || {
-            let res: Result<Transcript, _> = client.call("session.transcript", Some(&req), None);
-            handle.update(move |ui, _| {
-                if let Some(tr_mut) = &mut ui.app.transcript
-                    && let Ok(page) = res
-                {
-                    tr_mut.apply_transcript(page, true);
-                }
-            });
-        });
-    }
-
-    /// Polls live transcript every 1.5 s while Transcript overlay is visible.
-    pub fn poll_transcript_if_open(&mut self) {
-        if matches!(self.app.overlay, ActiveOverlay::Transcript) && !self.demo_mode {
-            self.refresh_transcript();
         }
     }
 
@@ -3287,10 +3169,7 @@ impl UiState {
                 }
             }
             PaletteCommand::OpenTranscript(id) => {
-                let (name, host) = self
-                    .session(&id)
-                    .map_or_else(|| (id.clone(), None), |s| (s.name.clone(), s.host.clone()));
-                self.open_transcript(&id, &name, None, host);
+                self.open_transcript(&id, None);
             }
             PaletteCommand::InboxForSession(id) => {
                 self.open_inbox();
@@ -3410,10 +3289,7 @@ impl UiState {
             KeyAction::FocusChanges => self.focus_changes(),
             KeyAction::OpenTranscript => {
                 if let Some(sid) = self.focused_session_id().map(str::to_string) {
-                    let (name, host) = self
-                        .session(&sid)
-                        .map_or_else(|| (sid.clone(), None), |s| (s.name.clone(), s.host.clone()));
-                    self.open_transcript(&sid, &name, None, host);
+                    self.open_transcript(&sid, None);
                 }
             }
             KeyAction::OpenRemoteHosts => self.open_remote_browser(None),
@@ -3602,6 +3478,12 @@ impl UiState {
 
     /// Stops active speech (best effort) and exits the desktop app cleanly.
     pub fn quit_app(&mut self) {
+        self.stop_speech_to_quit();
+        std::process::exit(0);
+    }
+
+    /// Stops what's being read aloud, as the app is about to go.
+    pub fn stop_speech_to_quit(&mut self) {
         if self.app.speech.is_speaking()
             && !self.demo_mode
             && let Some(client) = &self.daemon_client
@@ -3615,7 +3497,6 @@ impl UiState {
                 )
                 .ok();
         }
-        std::process::exit(0);
     }
 
     /// True if the focused session is an agent session (not a shell terminal).
@@ -4106,12 +3987,30 @@ impl UiState {
         });
 
         // Demo Transcript with turns, collapsible tool group, and sub-agent link.
-        let mut tr =
-            TranscriptState::open("sess-a1b2c3d4e5f6", "Phase 4 Agent Workflows", None, None);
-        tr.apply_transcript(
+        let entry = |seq: i64, kind: &str, text: &str| Entry {
+            seq,
+            kind: kind.to_string(),
+            text: Some(text.to_string()),
+            time: Some(format!("2026-12-24T14:{:02}:00Z", 18 + seq)),
+            ..Entry::default()
+        };
+        let tool = |seq: i64, name: &str, summary: &str, input: &str| Entry {
+            tool: Some(name.to_string()),
+            tool_id: Some(format!("tool-{seq}")),
+            summary: Some(summary.to_string()),
+            input: Some(input.to_string()),
+            ..entry(seq, "tool", "")
+        };
+        let result = |seq: i64, of: i64, text: &str| Entry {
+            tool_id: Some(format!("tool-{of}")),
+            ..entry(seq, "result", text)
+        };
+        let mut tr = TranscriptState::open("sess-a1b2c3d4e5f6", None, None);
+        tr.apply(
+            TranscriptPage::Newest,
             Transcript {
-                id: "sess-a1b2c3d4e5f6".to_string(),
-                end: 4,
+                conversation: "demo".to_string(),
+                end: 7,
                 subagents: Some(vec![Subagent {
                     id: "sub-1".to_string(),
                     r#type: Some("research".to_string()),
@@ -4120,42 +4019,33 @@ impl UiState {
                     ..Subagent::default()
                 }]),
                 entries: vec![
-                    Entry {
-                        seq: 1,
-                        kind: "user".to_string(),
-                        time: Some("14:18".to_string()),
-                        text: Some("Build Phase 4: Changes drawer, Transcripts, Scheduled Jobs, and Workflows.".to_string()),
-                        ..Entry::default()
-                    },
-                    Entry {
-                        seq: 2,
-                        kind: "tool".to_string(),
-                        tool: Some("Read".to_string()),
-                        summary: Some("acmd-wire/src/wire_gen.rs".to_string()),
-                        text: Some("Loaded Diff, Transcript, Job, and FanOut wire types.".to_string()),
-                        ..Entry::default()
-                    },
-                    Entry {
-                        seq: 3,
-                        kind: "tool".to_string(),
-                        tool: Some("Bash".to_string()),
-                        summary: Some("cargo test -p acmd-core".to_string()),
-                        text: Some("test result: ok. 21 passed; 0 failed".to_string()),
-                        ..Entry::default()
-                    },
-                    Entry {
-                        seq: 4,
-                        kind: "assistant".to_string(),
-                        time: Some("14:22".to_string()),
-                        text: Some("Implemented **Changes**, **Transcripts**, **Scheduled Jobs**, and **Workflow modals** with full headless test coverage.".to_string()),
-                        ..Entry::default()
-                    },
+                    entry(
+                        1,
+                        "prompt",
+                        "Give every transcript a window of its own, and run the tests.",
+                    ),
+                    tool(2, "Read", "acmd-wire/src/wire_gen.rs", "{\"limit\": 80}"),
+                    result(3, 2, "pub struct Transcript { … }"),
+                    tool(
+                        4,
+                        "Bash",
+                        "cargo test -p acmd-core",
+                        "cargo test -p acmd-core",
+                    ),
+                    result(5, 4, "test result: ok. 21 passed; 0 failed"),
+                    entry(
+                        6,
+                        "reply",
+                        "Every transcript has **its own window** now, and the tests pass.",
+                    ),
                 ],
                 ..Transcript::default()
             },
-            false,
         );
-        self.app.transcript = Some(tr);
+        tr.toggle_tool_group(4);
+        tr.toggle_tool(4);
+        let key = TranscriptState::key(&tr.session_id, None);
+        self.app.transcripts.insert(key, tr);
 
         // Demo Scheduled Job run history.
         self.app.scheduled.runs = vec![JobRun {
@@ -4414,7 +4304,7 @@ mod tests {
         assert_eq!(ui.app.open_inbox_count(), 2);
         assert!(ui.app.speech.is_ready());
         assert!(ui.app.changes.selected_file().is_some());
-        assert!(ui.app.transcript.is_some());
+        assert_eq!(ui.app.transcripts.len(), 1);
         let term = ui
             .terminals
             .get("sess-a1b2c3d4e5f6")

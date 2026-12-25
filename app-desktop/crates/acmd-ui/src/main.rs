@@ -3,6 +3,7 @@
 mod changes_actions;
 mod changes_view;
 mod choosers;
+mod clock;
 mod context_menu;
 mod entity_form;
 mod fanout;
@@ -14,8 +15,10 @@ mod inbox_keys;
 mod inbox_view;
 mod job_form;
 mod keys;
+mod launch;
 mod markdown_view;
 mod marks;
+mod menu_bar;
 mod move_dialog;
 mod new_session;
 #[cfg(test)]
@@ -47,8 +50,11 @@ mod terminal_tests;
 mod terminal_view;
 mod theme;
 mod transcript_view;
+mod transcripts;
 mod unarchive;
 mod upkeep_views;
+#[cfg(test)]
+mod window_tests;
 mod windows;
 mod workflows_view;
 
@@ -74,6 +80,9 @@ use crate::status_bar::{build_status_bar, build_status_popovers};
 use crate::theme::JETBRAINS_MONO_TTF;
 
 fn view(state: &UiState, cx: &mut Cx<UiState>) -> El {
+    if let Some(scene) = state.scene_view {
+        return scene(state, cx);
+    }
     let t = state.ui_theme;
     let insets = cx.chrome_insets();
     let leading_inset = insets.leading.max(if cfg!(target_os = "macos") {
@@ -286,8 +295,7 @@ fn handle_key_preview(ui: &mut UiState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             ui.submit_fanout();
             return true;
         }
-        ActiveOverlay::Transcript
-        | ActiveOverlay::FanOut
+        ActiveOverlay::FanOut
         | ActiveOverlay::FanOutPrompt(_)
         | ActiveOverlay::ResumeBrowser
         | ActiveOverlay::RemoteBrowser
@@ -325,9 +333,7 @@ fn handle_key_preview(ui: &mut UiState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         ActiveOverlay::None => {}
     }
 
-    let covered = !matches!(ui.app.overlay, ActiveOverlay::None)
-        || ui.crud_modal.is_some()
-        || ui.context_menu.is_some();
+    let covered = ui.covered();
 
     if ui.sidebar_focused && !covered && !tx.text_focused() && ui.sidebar_key(ev, tx) {
         return true;
@@ -424,7 +430,7 @@ fn seed_changes_strip_scene(ui: &mut UiState) {
 
 fn seed_transcript_scene(ui: &mut UiState) {
     ui.seed_demo_state();
-    ui.app.overlay = ActiveOverlay::Transcript;
+    ui.scene_view = Some(transcript_view::transcript_window_view);
 }
 
 fn seed_scheduled_scene(ui: &mut UiState) {
@@ -624,25 +630,24 @@ fn main() {
         return;
     }
 
-    // Rotate app.log (3-day retention, 20 MiB cap) on launch.
-    if !rune::is_headless() {
-        let log_file = app_log_path(&paths.state_dir);
-        let _ = rotate_app_log(&log_file, SystemTime::now());
-    }
-
     // Register bundled JetBrains Mono alongside Rune's built-in Inter UI font.
     drop(rune::text::add_static_font(JETBRAINS_MONO_TTF));
 
     let args: Vec<String> = std::env::args().collect();
     let demo_flag = args.iter().any(|a| a == "--demo");
-    let initial_session: Option<String> = args
-        .windows(2)
-        .find(|w| w[0] == "--session")
-        .map(|w| w[1].clone())
-        .or_else(|| {
-            args.iter()
-                .find_map(|a| a.strip_prefix("--session=").map(ToString::to_string))
-        });
+    let initial_session = launch::session_asked_for(&args);
+    // On macOS the system does this for the installed app.
+    if !demo_flag && !rune::is_headless() {
+        let own_daemon = std::env::var_os("ACMD_RUNTIME_DIR").is_some();
+        if !rune::single_instance(&launch::instance_id(&paths.runtime_dir, own_daemon)) {
+            return;
+        }
+    }
+    // Rotate app.log (3-day retention, 20 MiB cap) on launch.
+    if !rune::is_headless() {
+        let log_file = app_log_path(&paths.state_dir);
+        let _ = rotate_app_log(&log_file, SystemTime::now());
+    }
     let identity = ClientIdentity::load_or_create(&paths.client_id_file());
     let socket = paths.socket();
     let client = Arc::new(DaemonClient::new(
@@ -672,7 +677,9 @@ fn main() {
         ui
     })
     .app_id(APP_ID)
-    .keep_running();
+    .keep_running()
+    .on_open_args(|ui, args, _| launch::started_again(ui, &args))
+    .on_quit(|ui, _| ui.stop_speech_to_quit());
 
     let handle = app.handle();
     let handle_focus = handle.clone();
@@ -705,6 +712,7 @@ fn main() {
         if !demo_flag {
             ui.sync_changes_window();
         }
+        ui.sync_menu_bar();
         if check_rn {
             ui.load_and_check_release_notes();
         }
@@ -758,12 +766,15 @@ fn main() {
                 thread::sleep(Duration::from_millis(500));
                 tick = tick.wrapping_add(1);
                 if tick.is_multiple_of(3) {
-                    // 1.5 s live Transcript poll when open.
-                    h_poll.update(|ui, _| ui.poll_transcript_if_open());
+                    // 1.5 s, for the open transcripts.
+                    h_poll.update(|ui, _| ui.follow_transcripts());
                 }
                 if tick.is_multiple_of(4) {
                     // 2.0 s visibility-gated Changes poll when open & window focused.
-                    h_poll.update(|ui, _| ui.poll_changes_if_visible());
+                    h_poll.update(|ui, _| {
+                        ui.poll_changes_if_visible();
+                        ui.sync_menu_bar();
+                    });
                 }
                 if tick.is_multiple_of(10) {
                     // 5.0 s Remote Settings / Remote Browser auto-refresh while open.

@@ -277,6 +277,18 @@ impl UiState {
             .map(|h| h.id.clone())
     }
 
+    /// The name of the harness a plain new session runs on this machine.
+    #[must_use]
+    pub fn default_harness_name(&self) -> Option<String> {
+        let chosen = self
+            .daemon_setting("default_harness")
+            .and_then(Value::as_str);
+        let all = self.app.snapshot.as_ref()?.harnesses.as_ref()?;
+        let mut agents = all.iter().filter(|h| h.installed && h.kind != "terminal");
+        let named = agents.clone().find(|h| Some(h.id.as_str()) == chosen);
+        named.or_else(|| agents.next()).map(|h| h.name.clone())
+    }
+
     /// What the dialog has chosen to run, with the default by its own id.
     fn chosen_runs(&self, offered: &[Harness]) -> Runs {
         match (&self.app.new_session.runs, self.default_harness_id(offered)) {

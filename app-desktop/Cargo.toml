@@ -32,6 +32,7 @@ acmd-core = { path = "crates/acmd-core" }
 acmd-platform = { path = "crates/acmd-platform" }
 
 # Shared dependencies
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 libc = "0.2"
 parking_lot = "0.12"
 serde = { version = "1", features = ["derive"] }

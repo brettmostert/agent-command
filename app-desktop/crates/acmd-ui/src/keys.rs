@@ -40,3 +40,36 @@ pub fn chord_of(ev: &KeyEvent) -> Option<KeyCombo> {
     let held = ev.mods.cmd || ev.mods.ctrl || ev.mods.alt || ev.mods.logo;
     held.then(|| combo_of(ev)).flatten()
 }
+
+/// A combination as the toolkit reads it, such as "cmd+shift+p".
+pub fn accelerator(combo: &KeyCombo) -> String {
+    let held = [
+        (combo.ctrl, "ctrl+"),
+        (combo.alt, "alt+"),
+        (combo.shift, "shift+"),
+        (combo.cmd, "cmd+"),
+    ];
+    let mut out: String = held.iter().filter(|(on, _)| *on).map(|(_, m)| *m).collect();
+    out.push_str(&combo.key);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use acmd_core::{KeyAction, Keymap};
+    use rune::Shortcut;
+
+    use super::accelerator;
+
+    #[test]
+    fn the_toolkit_reads_every_default_shortcut_held_with_a_modifier() {
+        for combo in KeyAction::all()
+            .iter()
+            .flat_map(|a| Keymap::defaults(true).bindings_for(*a).to_vec())
+            .filter(|c| c.cmd || c.ctrl || c.alt)
+        {
+            let words = accelerator(&combo);
+            assert!(words.parse::<Shortcut>().is_ok(), "{words}");
+        }
+    }
+}
