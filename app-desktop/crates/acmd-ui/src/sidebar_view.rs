@@ -10,7 +10,8 @@
 use acmd_core::activity::{in_words, inactive_for, unix_now};
 use acmd_core::{
     Archived, ConfirmDialog, HostFilter, KeyAction, MoveTo, SetLink, SidebarRow, SidebarViewMode,
-    build_sidebar_rows, build_strip_buckets, entity_key, group_cursor_id, moves::session_group_key,
+    build_sidebar_rows, build_strip_buckets, entity_key, group_cursor_id, listed_session_ids,
+    moves::session_group_key,
 };
 use rune::tok::{Family, TextStyle};
 use rune::{Color, Cursor, Drag, El, Mods, Phase, ScrollSpec, col, el, row, spacer, text};
@@ -189,9 +190,14 @@ fn build_expanded_sidebar(state: &UiState) -> El {
         .map(|s| build_sidebar_rows(s, &state.app.sidebar))
         .unwrap_or_default();
     let focused_id = state.focused_session_id().unwrap_or("").to_string();
+    let numbered = if state.sidebar_focused {
+        listed_session_ids(&rows)
+    } else {
+        Vec::new()
+    };
     let focus_active = state.app.sidebar.focused_group.is_some();
 
-    // 1. Sidebar header ("Sessions" + Focus + Collapse; window title sits in top titlebar)
+    // 1. Sidebar header ("Sessions" + Focus + New + Collapse; window title sits in top titlebar)
     let title_bar = row()
         .key("sidebar-header")
         .w_full()
@@ -225,6 +231,18 @@ fn build_expanded_sidebar(state: &UiState) -> El {
             |ui: &mut UiState| ui.toggle_focus_mode(),
         ))
         .child(header_chip(
+            "btn-new-session",
+            "+ New",
+            "Start a new agent or terminal session",
+            false,
+            t.accent,
+            t.surface,
+            t.hover,
+            t.text_primary,
+            t.text_primary,
+            |ui: &mut UiState| ui.open_new_session(),
+        ))
+        .child(header_chip(
             "btn-collapse-sidebar",
             "«",
             "Collapse sidebar to status strip",
@@ -243,7 +261,7 @@ fn build_expanded_sidebar(state: &UiState) -> El {
     // 2. Workspaces switcher bar (All workspaces + every active workspace)
     let workspaces_bar = build_workspaces_bar(state);
 
-    // 3. View mode, sort, and + New controls
+    // 3. View mode, sort, and + Group controls
     let view_label = match state.app.sidebar.view {
         SidebarViewMode::Groups => "Groups",
         SidebarViewMode::List => "List",
@@ -340,35 +358,21 @@ fn build_expanded_sidebar(state: &UiState) -> El {
         );
     }
 
-    controls = controls
-        .child(spacer())
-        .child(header_chip(
-            "btn-new-group",
-            "+ Group",
-            "Create a new group or folder",
-            false,
-            t.accent,
-            t.surface,
-            t.hover,
-            t.text_primary,
-            t.text_secondary,
-            |ui: &mut UiState| {
-                let (host, workspace) = ui.new_group_home();
-                ui.open_group_crud_modal(None, host, workspace, false, "", "", "blue");
-            },
-        ))
-        .child(header_chip(
-            "btn-new-session",
-            "+ New",
-            "Start a new agent or terminal session",
-            false,
-            t.accent,
-            t.surface,
-            t.hover,
-            t.text_primary,
-            t.text_primary,
-            |ui: &mut UiState| ui.open_new_session(),
-        ));
+    controls = controls.child(spacer()).child(header_chip(
+        "btn-new-group",
+        "+ Group",
+        "Create a new group or folder",
+        false,
+        t.accent,
+        t.surface,
+        t.hover,
+        t.text_primary,
+        t.text_secondary,
+        |ui: &mut UiState| {
+            let (host, workspace) = ui.new_group_home();
+            ui.open_group_crud_modal(None, host, workspace, false, "", "", "blue");
+        },
+    ));
 
     // 4. Scrollable workspaces / groups / sessions tree
     let mut list = col()
@@ -406,7 +410,7 @@ fn build_expanded_sidebar(state: &UiState) -> El {
         );
     } else {
         for (idx, item) in rows.into_iter().enumerate() {
-            list = list.child(render_sidebar_row(state, item, idx, &focused_id));
+            list = list.child(render_sidebar_row(state, item, idx, &focused_id, &numbered));
         }
     }
 
@@ -460,6 +464,7 @@ fn build_expanded_sidebar(state: &UiState) -> El {
         .child(controls)
         .child(list)
         .children(build_marks_bar(state))
+        .child(build_key_hints(state))
         .child(sidebar_footer);
 
     // 5. Draggable resize handle on the right edge of the sidebar
@@ -694,6 +699,62 @@ fn cursor_border(is_cursor: bool, t: crate::theme::UiTheme) -> Color {
     }
 }
 
+/// The keys the sidebar answers while it has the keyboard, else the one that
+/// gives it the keyboard: a click on a session gives that to its terminal.
+fn build_key_hints(state: &UiState) -> El {
+    let t = state.ui_theme;
+    let label = |action| state.app.keymap.shortcut_label(action).unwrap_or_default();
+    let hints: Vec<(String, &str)> = if state.sidebar_focused {
+        vec![
+            (
+                label(KeyAction::ListUp) + &label(KeyAction::ListDown),
+                "move",
+            ),
+            (label(KeyAction::ListOpen), "show"),
+            ("1-9".to_string(), "show"),
+            (label(KeyAction::ListMark), "mark"),
+            (label(KeyAction::ListMove), "move to…"),
+            (label(KeyAction::ListBack), "back"),
+        ]
+    } else {
+        vec![(label(KeyAction::FocusSidebar), "to move with the keys")]
+    };
+    let part = |(keys, what): (String, &'static str)| {
+        row()
+            .gap(4.0)
+            .center_y()
+            .child(
+                text(keys)
+                    .font(TextStyle::new(10.0, 600.0).family(Family::Mono))
+                    .color(t.text_secondary),
+            )
+            .child(
+                text(what)
+                    .font(TextStyle::new(10.5, 400.0))
+                    .color(t.text_muted),
+            )
+    };
+    row()
+        .key("sidebar-keys")
+        .role("button")
+        .label("Move in the sidebar with the keyboard")
+        .w_full()
+        .px(10.0)
+        .py(5.0)
+        .gap(9.0)
+        .flex_wrap()
+        .border_sides([1.0, 0.0, 0.0, 0.0], t.border_subtle)
+        .hover(t.hover)
+        .cursor(Cursor::Pointer)
+        .on_press(|ui: &mut UiState| ui.enter_sidebar())
+        .children(
+            hints
+                .into_iter()
+                .filter(|(keys, _)| !keys.is_empty())
+                .map(part),
+        )
+}
+
 /// What's marked, and what can be done with it.
 fn build_marks_bar(state: &UiState) -> Option<El> {
     if state.sidebar_marked.is_empty() {
@@ -763,7 +824,14 @@ fn build_marks_bar(state: &UiState) -> Option<El> {
     )
 }
 
-fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id: &str) -> El {
+/// `numbered` are the sessions 1 to 9 show, while those keys work.
+fn render_sidebar_row(
+    state: &UiState,
+    item: SidebarRow,
+    idx: usize,
+    focused_id: &str,
+    numbered: &[String],
+) -> El {
     let t = state.ui_theme;
     match item {
         SidebarRow::WorkspaceHeader {
@@ -894,7 +962,7 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
                 ),
                 "schedule" => ("◷", "Scheduled job runs".to_string()),
                 "fanout" => ("⑂", "Fan-out group".to_string()),
-                _ => ("▪", "Session group".to_string()),
+                _ => ("", "Session group".to_string()),
             };
             let group_tint = group_color_from_name(color.as_deref());
             let indent = 10.0 + f32::from(depth) * LEVEL_INDENT;
@@ -935,11 +1003,15 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
                 .children(
                     is_marked.then(|| text("✓").font(TextStyle::new(10.0, 700.0)).color(t.accent)),
                 )
-                .child(
+                .child(if kind_icon.is_empty() {
+                    el().size(6.5, 6.5)
+                        .radius(3.25)
+                        .fill(group_tint.unwrap_or(t.text_muted))
+                } else {
                     text(kind_icon)
                         .font(TextStyle::new(10.5, 550.0))
-                        .color(group_tint.unwrap_or(t.text_muted)),
-                )
+                        .color(group_tint.unwrap_or(t.text_muted))
+                })
                 .child(
                     text(name.clone())
                         .font(TextStyle::new(11.5, 650.0))
@@ -1382,6 +1454,15 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
                     },
                 ));
             }
+            // The key that shows it, while the sidebar has the keyboard.
+            if let Some(n) = numbered.iter().take(9).position(|n| *n == id) {
+                top = top.child(
+                    text((n + 1).to_string())
+                        .key(format!("row-number-{id}"))
+                        .font(TextStyle::new(10.5, 700.0).family(Family::Mono))
+                        .color(t.status_waiting),
+                );
+            }
 
             // Bottom line: [working folder (left)] ... [harness name (right, under status)]
             let mut bottom = row().w_full().pl(19.0).center_y().gap(6.0);
@@ -1393,7 +1474,7 @@ fn render_sidebar_row(state: &UiState, item: SidebarRow, idx: usize, focused_id:
                     text(folder_display)
                         .font(TextStyle::new(10.5, 400.0))
                         .color(t.text_muted)
-                        .truncate()
+                        .truncate_head()
                         .shrink(),
                 );
             }

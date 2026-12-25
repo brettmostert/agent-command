@@ -49,7 +49,7 @@ pub fn is_agent_session(session: &Session) -> bool {
         || session
             .agent
             .as_deref()
-            .is_some_and(|a| !a.is_empty() && a != "terminal")
+            .is_some_and(|a| !matches!(a, "" | "none" | "terminal"))
 }
 
 /// Exact macOS `StatusSummary.parts` computation:
@@ -130,5 +130,18 @@ mod tests {
         assert_eq!(parts[1].text, "2 busy");
         assert!(!parts[1].needs_you);
         assert_eq!(summarize_sessions(&list), "2 needs you · 2 busy");
+    }
+
+    #[test]
+    fn a_terminal_is_an_agent_session_only_with_an_agent_in_it() {
+        let session = |harness: &str, agent: Option<&str>| Session {
+            harness_kind: harness.to_string(),
+            agent: agent.map(str::to_string),
+            ..Session::default()
+        };
+        assert!(is_agent_session(&session("claude", Some("claude"))));
+        assert!(is_agent_session(&session("terminal", Some("claude"))));
+        assert!(!is_agent_session(&session("terminal", Some("none"))));
+        assert!(!is_agent_session(&session("terminal", None)));
     }
 }
